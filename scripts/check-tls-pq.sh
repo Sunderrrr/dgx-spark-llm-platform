@@ -20,11 +20,22 @@ if openssl list -tls1_3-groups 2>/dev/null | grep -qiE "mlkem|kyber"; then clien
 
 echo "· endpoint: $HOST:$PORT"
 echo "  local client: openssl $(openssl version | awk '{print $2}'), ML-KEM: $client_pq"
+# A POSITIVE test first: ask for the hybrid group and nothing else. A server that
+# supports it completes the handshake; one that does not fails it. This does not
+# depend on how a particular OpenSSL words its "Server Temp Key" line, which TLS
+# 1.3 makes optional.
+if [ "$client_pq" = yes ] &&
+   openssl s_client -connect "$HOST:$PORT" -servername "$HOST" -tls1_3 \
+     -groups X25519MLKEM768 </dev/null >/dev/null 2>&1; then
+  echo "  verdict: hybrid post-quantum key exchange (X25519MLKEM768 accepted)"
+  exit 0
+fi
+
 out=$(openssl s_client -connect "$HOST:$PORT" -servername "$HOST" -tls1_3 </dev/null 2>/dev/null \
-      | grep -E "^(New, |Protocol|Peer signature|Server Temp Key)" )
+      | grep -E "^(New, |Protocol|Peer signature|Server Temp Key|Peer Temp Key)" )
 
 proto=$(printf '%s\n' "$out" | sed -n 's/^Protocol *: *//p' | head -1)
-group=$(printf '%s\n' "$out" | sed -n 's/^Server Temp Key: *//p' | head -1)
+group=$(printf '%s\n' "$out" | sed -n -e 's/^Server Temp Key: *//p' -e 's/^Peer Temp Key: *//p' | head -1)
 echo "  protocol: ${proto:-?}"
 echo "  key exchange: ${group:-?}"
 

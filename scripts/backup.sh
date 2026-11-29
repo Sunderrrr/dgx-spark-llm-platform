@@ -110,7 +110,8 @@ tar -C "$DATA" -czf "$ARCHIVE" . || fail "archive creation failed"
 gpg --batch --yes --quiet --symmetric --cipher-algo AES256 --s2k-digest-algo SHA512 \
     --s2k-count 65011712 --passphrase-fd 3 3<<<"$BACKUP_PASSPHRASE" \
     --output "$ARCHIVE.gpg" "$ARCHIVE" || fail "archive encryption failed"
-sha256sum "$ARCHIVE.gpg" | awk '{print $1}' > "$ARCHIVE.gpg.sha256"
+# The digest travels WITH the archive, so it is computed again where the archive
+# is installed: a sidecar written in $TMP is deleted by the trap before the copy.
 rm -f "$ARCHIVE" "$DATA/secrets.tar.gz"
 ARCHIVE="$ARCHIVE.gpg"
 NAME="$NAME.gpg"
@@ -135,6 +136,10 @@ KEPT_LOCAL=""
 if [ "$DEST" != "s3" ] || [ -n "$UPLOAD_ERROR" ]; then
   install -d -m 0700 "$LOCAL_DIR"
   install -m 0600 "$ARCHIVE" "$LOCAL_DIR/$NAME"
+  # Written next to the installed copy, over that copy: verifying the file that
+  # actually stays on disk is the only check that means anything.
+  sha256sum "$LOCAL_DIR/$NAME" | awk '{print $1}' > "$LOCAL_DIR/$NAME.sha256"
+  chmod 0600 "$LOCAL_DIR/$NAME.sha256"
   KEPT_LOCAL=1
 fi
 # Retention: the KEEP_LOCAL most recent archives (one per night) — applied

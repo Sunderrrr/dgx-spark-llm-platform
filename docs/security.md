@@ -142,3 +142,28 @@ everything (the key is in `.env`, root-only, and the portal reads it at startup)
 and the encryption does not cover the conversation text, the memory facts or the
 ranking data — those are personal but not credentials, and encrypting them would
 break the SQL that filters and ranks on them without protecting a secret.
+
+## Quantum readiness, primitive by primitive
+
+"Post-quantum" is not one switch. This is the inventory of every primitive the
+repository actually uses, and what each needs:
+
+| primitive | where | quantum status | action |
+|---|---|---|---|
+| **AES-256-GCM** (at rest) | `portal-rs/src/secretbox.rs`, backups | safe: Grover halves the key to 128 bits | none |
+| **scrypt** (passwords) | `portal-rs/src/auth.rs` | safe (memory-hard, Grover only halves) | none |
+| **SHA-256 / HMAC-SHA256** | sessions, CSRF, digests, `hf` | safe at 128 bits post-Grover | none |
+| **TLS 1.3 key exchange** | Traefik 3.8 (Go 1.27) → containers, and Cloudflare at the edge | **Shor breaks X25519/ECDHE**; Go 1.24+ and current browsers negotiate the hybrid **X25519MLKEM768** by default | verify the negotiated group end to end; Cloudflare's edge is already hybrid, the origin leg is Traefik's |
+| **RSA/ECDSA signatures** | OIDC `id_token` verification (`portal-rs/src/sso.rs`), WebAuthn passkeys (`webauthn.rs`) | **Shor breaks both** | provider-side: the IdP must publish ML-DSA keys and browsers must sign with them; nothing this repository can do alone |
+| **SSH keys** (operator) | not in the repository | Shor breaks Ed25519/RSA | operator-side, and out of scope here |
+
+`scripts/check-tls-pq.sh` reports what the public endpoint and the local OpenSSL
+actually negotiate, so the TLS row can be checked instead of assumed. Measured on
+2026-11-29: the host's OpenSSL is 3.0.13, which cannot even *offer* ML-KEM, so the
+handshake it negotiates is X25519 whatever the server supports — the script now
+says "inconclusive" instead of blaming the server. Traefik 3.8 is built with Go
+1.27, which enables the X25519MLKEM768 hybrid by default for TLS 1.3: the origin
+leg is ready, and the browser leg depends on Cloudflare, which has offered the
+hybrid since 2023. The check that means something is the one made from a browser. The
+signature rows are the real long-term work: they belong to the identity provider
+and to the WebAuthn stack, and a portal cannot outrun them.

@@ -38,6 +38,15 @@ LOCAL_DIR=/var/backups/dgx/archives
 STATE=/var/backups/dgx/state.json
 STAMP=$(date +%Y-%m-%d_%H%M)
 NAME="dgx-$STAMP.tar.gz"
+# The archive holds .env and secrets/, i.e. every credential of the platform, and
+# it is uploaded to a bucket and kept on disk. It is therefore encrypted with a
+# symmetric cipher before it leaves the box: AES-256 (Grover halves it to 128
+# bits, still out of reach) with an iterated SHA-512 key derivation. The
+# passphrase lives in .env and never appears in argv or in the archive name.
+BACKUP_PASSPHRASE=${BACKUP_PASSPHRASE:-$(grep -E '^BACKUP_PASSPHRASE=' "${DGX_ROOT}/.env" 2>/dev/null | cut -d= -f2-)}
+if [ -z "$BACKUP_PASSPHRASE" ]; then
+  fail "BACKUP_PASSPHRASE is empty: refusing to write an unencrypted archive of .env and secrets/ (see docs/operations.md)"
+fi
 TMP=$(mktemp -d /tmp/dgx-backup.XXXXXX)
 DATA="$TMP/data"
 mkdir "$DATA"
@@ -97,6 +106,14 @@ cp "${DGX_ROOT}/.env" "$DATA/env" 2>/dev/null || true
 tar -C "${DGX_ROOT}" -czf "$DATA/secrets.tar.gz" secrets 2>/dev/null || true
 
 tar -C "$DATA" -czf "$ARCHIVE" . || fail "archive creation failed"
+# Encrypt in place: AES-256, iterated SHA-512 S2K, integrity via a sidecar digest.
+gpg --batch --yes --quiet --symmetric --cipher-algo AES256 --s2k-digest-algo SHA512 \
+    --s2k-count 65011712 --passphrase-fd 3 3<<<"$BACKUP_PASSPHRASE" \
+    --output "$ARCHIVE.gpg" "$ARCHIVE" || fail "archive encryption failed"
+sha256sum "$ARCHIVE.gpg" | awk '{print $1}' > "$ARCHIVE.gpg.sha256"
+rm -f "$ARCHIVE" "$DATA/secrets.tar.gz"
+ARCHIVE="$ARCHIVE.gpg"
+NAME="$NAME.gpg"
 SIZE=$(du -h "$ARCHIVE" | cut -f1)
 
 S3_RESULT=""

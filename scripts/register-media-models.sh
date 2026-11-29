@@ -76,6 +76,6 @@ register dictation openai/whisper-1  audio_transcription '"input_cost_per_second
 # Video: LiteLLM's `video_generation` mode speaks `/videos`, `/videos/{id}` and
 # `/videos/{id}/content` to an `openai/...` model; the portal translates those to
 # the ComfyUI workflow (docs/api.md).
-register video     openai/video      video_generation   '"input_cost_per_second": 0.002'
+register video     openai/video      video_generation   '"output_cost_per_second": 0.002'
 register voice     openai/tts-1      audio_speech       '"input_cost_per_second": 0.0001'
 echo "Done. Verify with: ./scripts/register-media-models.sh --check"

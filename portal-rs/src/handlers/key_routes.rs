@@ -90,7 +90,7 @@ pub async fn keys_form(State(state): State<AppState>, headers: HeaderMap, body: 
                 return answer(StatusCode::SERVICE_UNAVAILABLE, json!({"ok": false, "error": "La clé n'a pas pu être créée : le service de clés (LiteLLM) n'a pas répondu. Réessaie dans un instant."}));
             };
             match sqlx::query("INSERT OR REPLACE INTO api_keys (username, key_alias, key_value, created_at) VALUES (?,?,?,?)")
-                .bind(user).bind(&alias).bind(&new_key).bind(keys::iso(&chrono::Local::now().naive_local()))
+                .bind(user).bind(&alias).bind(keys::seal_key(&new_key)).bind(keys::iso(&chrono::Local::now().naive_local()))
                 .execute(pool).await
             {
                 Ok(_) => {
@@ -102,18 +102,15 @@ pub async fn keys_form(State(state): State<AppState>, headers: HeaderMap, body: 
         }
         Some("revoke") => {
             let k = raw("key");
-            let owns = sqlx::query_scalar::<_, i64>("SELECT 1 FROM api_keys WHERE key_value=? AND username=?").bind(k).bind(user).fetch_optional(pool).await;
-            match owns {
-                Err(_) => return server_error(),
-                Ok(None) => return answer(StatusCode::NOT_FOUND, json!({"ok": false, "error": "Clé introuvable sur ce compte."})),
-                Ok(Some(_)) => {}
-            }
+            let Some(stored) = keys::stored_key_of(pool, user, &k).await else {
+                return answer(StatusCode::NOT_FOUND, json!({"ok": false, "error": "Clé introuvable sur ce compte."}));
+            };
             // The key travels in the body, never in a URL.
             let revoked = litellm_post("/key/delete", json!({"keys": [k]}), 5).await.is_some_and(|r| r.status().is_success());
             if !revoked {
                 return answer(StatusCode::SERVICE_UNAVAILABLE, json!({"ok": false, "error": "La clé n'a PAS pu être révoquée : LiteLLM n'a pas répondu. Elle est encore valide, réessaie."}));
             }
-            match sqlx::query("DELETE FROM api_keys WHERE key_value=? AND username=?").bind(k).bind(user).execute(pool).await {
+            match sqlx::query("DELETE FROM api_keys WHERE key_value=? AND username=?").bind(&stored).bind(user).execute(pool).await {
                 Ok(_) => {
                     crate::handlers::keys_cache_invalidate(&session.username);
                     answer(StatusCode::OK, json!({"ok": true}))
@@ -123,12 +120,9 @@ pub async fn keys_form(State(state): State<AppState>, headers: HeaderMap, body: 
         }
         Some("rename") => {
             let k = raw("key");
-            let owns = sqlx::query_scalar::<_, Option<String>>("SELECT key_alias FROM api_keys WHERE key_value=? AND username=?").bind(k).bind(user).fetch_optional(pool).await;
-            match owns {
-                Err(_) => return server_error(),
-                Ok(None) => return answer(StatusCode::NOT_FOUND, json!({"ok": false, "error": "Clé introuvable sur ce compte."})),
-                Ok(Some(_)) => {}
-            }
+            let Some(stored) = keys::stored_key_of(pool, user, &k).await else {
+                return answer(StatusCode::NOT_FOUND, json!({"ok": false, "error": "Clé introuvable sur ce compte."}));
+            };
             let alias = key_alias(raw("key_name").trim_matches(memory::py_is_space));
             if alias.is_empty() {
                 return answer(StatusCode::BAD_REQUEST, json!({"ok": false, "error": "Le nom doit contenir au moins un caractère (lettres, chiffres, - ou _)."}));
@@ -144,7 +138,7 @@ pub async fn keys_form(State(state): State<AppState>, headers: HeaderMap, body: 
             if !renamed {
                 return answer(StatusCode::SERVICE_UNAVAILABLE, json!({"ok": false, "error": "Le nom n'a PAS pu être changé : LiteLLM n'a pas répondu. La clé est intacte, réessaie."}));
             }
-            match sqlx::query("UPDATE api_keys SET key_alias=? WHERE key_value=? AND username=?").bind(&alias).bind(k).bind(user).execute(pool).await {
+            match sqlx::query("UPDATE api_keys SET key_alias=? WHERE key_value=? AND username=?").bind(&alias).bind(&stored).bind(user).execute(pool).await {
                 Ok(_) => answer(StatusCode::OK, json!({"ok": true, "key_alias": alias})),
                 Err(_) => server_error(),
             }

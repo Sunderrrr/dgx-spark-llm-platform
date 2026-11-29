@@ -22,6 +22,14 @@ set -u
 cd "$(dirname "$0")/.." || exit 2
 
 RED=$'\033[31m'; GRN=$'\033[32m'; YEL=$'\033[33m'; RST=$'\033[0m'
+# Never print the value that tripped the gate: a file:line, the match length and a
+# short hash identify it for the author without publishing the secret to a log.
+redacted() {
+  local line="$1" hash
+  hash=$(printf '%s' "$line" | sha256sum | cut -c1-12)
+  printf 'match redacted (sha256:%s, %d chars)' "$hash" "${#line}"
+}
+
 fail() { printf '%s✗ %s%s\n' "$RED" "$1" "$RST" >&2; }
 ok()   { printf '%s✓ %s%s\n' "$GRN" "$1" "$RST"; }
 info() { printf '%s• %s%s\n' "$YEL" "$1" "$RST"; }
@@ -107,7 +115,7 @@ for range in "${ranges[@]}"; do
     content=${line#+}
     if printf '%s' "$content" | grep -qEi "$PLACEHOLDER_RE"; then continue; fi
     if printf '%s' "$content" | grep -qE "$SECRET_VALUE_RE"; then
-      fail "Secret-looking value in added line: $(printf '%.80s' "$content")"; secret_hit=1
+      fail "Secret-looking value in added line: $(redacted "$content")"; secret_hit=1
     fi
   done < <(git diff --diff-filter=AM -U0 "$range" 2>/dev/null | grep -E '^\+[^+]')
 done

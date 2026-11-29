@@ -377,7 +377,7 @@ pub(crate) fn body_fields(headers: &HeaderMap, body: &axum::body::Bytes) -> Hash
 /// `user_lifecycle._revoke_keys`: every key revoked at LiteLLM, the rows
 /// forgotten whatever happened. (ok, failed, total).
 pub(crate) async fn revoke_keys(pool: &sqlx::SqlitePool, username: &str) -> (usize, usize, usize) {
-    let values: Vec<String> = sqlx::query_scalar("SELECT key_value FROM api_keys WHERE username=?").bind(username).fetch_all(pool).await.unwrap_or_default();
+    let values: Vec<String> = sqlx::query_scalar::<_, String>("SELECT key_value FROM api_keys WHERE username=?").bind(username).fetch_all(pool).await.unwrap_or_default().into_iter().map(|s| crate::keys::open_key(&s)).collect();
     let mut ok = 0;
     for v in &values {
         if super::key_routes::revoke_key(v).await {

@@ -71,12 +71,13 @@ fn conversation(data: &serde_json::Map<String, Value>, cap: usize) -> Option<Vec
 
 /// `_non_stream`: one completion on the viewer's newest key; the text, or the refusal.
 async fn non_stream(state: &AppState, username: &str, messages: Value, model: &str, max_tokens: i64, temperature: f64) -> Result<String, String> {
-    let key: Option<String> = sqlx::query_scalar("SELECT key_value FROM api_keys WHERE username = ? ORDER BY created_at DESC LIMIT 1")
+    let key: Option<String> = sqlx::query_scalar::<_, String>("SELECT key_value FROM api_keys WHERE username = ? ORDER BY created_at DESC LIMIT 1")
         .bind(username)
         .fetch_optional(state.db.pool())
         .await
         .ok()
-        .flatten();
+        .flatten()
+        .map(|s| crate::keys::open_key(&s));
     let Some(key) = key else { return Err("Aucune clé API — crée une clé (budget de compte).".to_string()) };
     let base = std::env::var("LITELLM_URL").unwrap_or_else(|_| "http://litellm:4000".to_string());
     let call = async {

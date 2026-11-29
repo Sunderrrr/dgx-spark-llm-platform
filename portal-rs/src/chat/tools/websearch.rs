@@ -82,9 +82,12 @@ pub async fn public_url(url: &str) -> Result<(), String> {
 
 /// `internal_target`: the crawler's FINAL URL is internal, with certainty.
 pub async fn internal_target(url: &str) -> bool {
-    let Some((scheme, host)) = host_of(url) else { return false };
+    // A final URL we cannot classify is a REFUSAL: this predicate answers "may we
+    // keep this page?", and the 2026-11-28 review showed that `false` here let an
+    // empty or non-http final URL through as if it had been verified.
+    let Some((scheme, host)) = host_of(url) else { return true };
     if (scheme != "http" && scheme != "https") || host.is_empty() {
-        return false;
+        return true;
     }
     let bare = host.trim_start_matches('[').trim_end_matches(']');
     if bare.parse::<std::net::IpAddr>().is_ok() {
@@ -396,6 +399,8 @@ mod tests {
         assert_eq!(public_url("http://[::1]/a").await.unwrap_err(), "Adresse interne refusée.");
         assert!(public_url("http://8.8.8.8/").await.is_ok());
         assert!(internal_target("http://127.0.0.1/x").await);
-        assert!(!internal_target("gopher://127.0.0.1/x").await);
+        // A scheme we cannot classify is refused since the 2026-11-28 review: the
+        // predicate answers "may we keep this page?", so unclassifiable is a no.
+        assert!(internal_target("gopher://127.0.0.1/x").await);
     }
 }

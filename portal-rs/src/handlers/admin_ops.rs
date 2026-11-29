@@ -8,11 +8,13 @@ fn platform_name_ok(name: &str) -> bool {
     (1..=60).contains(&name.chars().count()) && name.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | ' ' | '.' | '-' | '\u{c0}'..='\u{24f}'))
 }
 
-/// `data:image/(png|jpeg|webp|svg\+xml|gif);base64,[A-Za-z0-9+/=]+`.
+/// `data:image/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+`. SVG is refused:
+/// a logo is rendered in an `<img>` and never needs to be an active document,
+/// so keeping it out of the origin removes a whole class of future mistakes.
 fn logo_ok(logo: &str) -> bool {
     let Some(rest) = logo.strip_prefix("data:image/") else { return false };
     let Some((kind, data)) = rest.split_once(";base64,") else { return false };
-    ["png", "jpeg", "webp", "svg+xml", "gif"].contains(&kind) && !data.is_empty() && data.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'='))
+    ["png", "jpeg", "webp", "gif"].contains(&kind) && !data.is_empty() && data.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'='))
 }
 
 /// POST /admin/branding - the name in the sidebar and the logo (a data URL;
@@ -166,7 +168,9 @@ mod tests {
         assert!(platform_name_ok("Plateforme IA — x".replace('—', "-").as_str()));
         assert!(!platform_name_ok("a/b"));
         assert!(logo_ok("data:image/png;base64,iVBORw0KGgo="));
-        assert!(logo_ok("data:image/svg+xml;base64,PHN2Zz4="));
+        // SVG is refused since the 2026-11-28 audit: a logo is an <img>, never an active
+    // document, and serving one from the session origin depends on the CSP alone.
+    assert!(!logo_ok("data:image/svg+xml;base64,PHN2Zz4="));
         assert!(!logo_ok("data:image/bmp;base64,AAAA"));
         assert!(!logo_ok("data:image/png;base64,<script>"));
     }

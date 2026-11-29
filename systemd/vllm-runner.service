@@ -7,7 +7,10 @@ Type=simple
 User=vllmrunner
 Group=vllmrunner
 WorkingDirectory=/var/lib/vllm-runner
-EnvironmentFile=/root/ai-platform/.env
+# Only what the runner reads — not the platform's .env, which holds the gateway
+# master key, the database password and the directory credentials. install.sh
+# writes this file; a missing one is a start failure, never a silent fallback.
+EnvironmentFile=/etc/vllm-runner/runner.env
 # Locations of the models, binaries and caches on this machine (written by
 # install.sh from $HOME). Read after .env; the leading - means optional.
 EnvironmentFile=-/etc/vllm-runner/paths.env

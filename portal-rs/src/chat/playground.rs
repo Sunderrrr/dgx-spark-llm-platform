@@ -180,7 +180,7 @@ pub async fn playground_chat(state: AppState, headers: HeaderMap, body: axum::bo
     let effort = raw_effort
         .map(|v| crate::memory::py_strip(&history::py_str(v)).to_lowercase())
         .filter(|e| matches!(e.as_str(), "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"));
-    let key: Option<String> = sqlx::query_scalar("SELECT key_value FROM api_keys WHERE username = ? ORDER BY created_at DESC LIMIT 1").bind(&user).fetch_optional(state.db.pool()).await.ok().flatten();
+    let key: Option<String> = sqlx::query_scalar::<_, String>("SELECT key_value FROM api_keys WHERE username = ? ORDER BY created_at DESC LIMIT 1").bind(&user).fetch_optional(state.db.pool()).await.ok().flatten().map(|s| crate::keys::open_key(&s));
     let Some(user_key) = key else { return sse(notice("no_api_key", json!({}), true)) };
     if let Some(reset) = gauges::quota_exceeded_reset(&state.db, state.spend.as_ref(), &user).await {
         return sse(notice("quota_exceeded", json!({"reset": reset}), true));

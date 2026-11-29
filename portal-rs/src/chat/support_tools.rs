@@ -254,7 +254,7 @@ pub async fn exec(state: &AppState, name: &str, args: &Value, username: &str, fu
         }
         "revoke_api_key" => {
             let alias = arg(args, "alias");
-            let key: Option<String> = sqlx::query_scalar("SELECT key_value FROM api_keys WHERE username=? AND key_alias=?").bind(username).bind(&alias).fetch_optional(pool).await.ok().flatten();
+            let key: Option<String> = sqlx::query_scalar::<_, String>("SELECT key_value FROM api_keys WHERE username=? AND key_alias=?").bind(username).bind(&alias).fetch_optional(pool).await.ok().flatten().map(|s| crate::keys::open_key(&s));
             let Some(key) = key else { return (format!("Aucune clé « {alias} » pour cet utilisateur."), false) };
             if crate::handlers::revoke_key(&key).await {
                 let _ = sqlx::query("DELETE FROM api_keys WHERE username=? AND key_alias=?").bind(username).bind(&alias).execute(pool).await;

@@ -268,12 +268,13 @@ pub fn validate(body: &Value) -> Result<Value, String> {
 /// The user's most recent API key: the portal calls LiteLLM with it so the
 /// decision call is billed, budgeted and logged like a chat call.
 async fn user_key(pool: &sqlx::SqlitePool, username: &str) -> Option<String> {
-    sqlx::query_scalar("SELECT key_value FROM api_keys WHERE username = ? ORDER BY created_at DESC LIMIT 1")
+    sqlx::query_scalar::<_, String>("SELECT key_value FROM api_keys WHERE username = ? ORDER BY created_at DESC LIMIT 1")
         .bind(username)
         .fetch_optional(pool)
         .await
         .ok()
         .flatten()
+        .map(|stored| crate::keys::open_key(&stored))
 }
 
 /// `POST /api/decisions/run`: validate, then ask LiteLLM. Every failure is a

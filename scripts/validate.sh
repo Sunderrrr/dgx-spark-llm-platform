@@ -69,7 +69,7 @@ mkdir -p "$LOGDIR"
 START=$(date +%s)
 NUM=0
 FAILURES=()
-GROUP_OK=0; GROUP_TOTAL=0
+GROUP_OK=0; GROUP_TOTAL=0; BUSY_SKIPS=()
 
 group_wanted() { case ",$GROUPS_WANTED," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
 
@@ -87,6 +87,28 @@ refuse() {
   printf '%s·%s %s\n' "$YELLOW" "$RST" "$1"
   printf '  %s✗%s %s — not run: %s\n' "$RED" "$RST" "$1" "$2"
   FAILURES+=("$1 (not run)")
+}
+
+
+# Average duration of the gateway's recent requests, in seconds (0 when idle or
+# when the query fails). A journey that needs the model has an ABSOLUTE timeout,
+# and on a box serving real users a 240 s budget for one thinking answer is not a
+# property of the code — it is a property of the queue. Measuring the queue lets
+# the run say "not run: the machine was serving users" instead of "broken".
+busy_avg_seconds() {
+  docker exec litellm-postgres psql -U litellm -d litellm -Atc \
+    'select coalesce(round(avg(extract(epoch from ("endTime"-"startTime")))),0) from "LiteLLM_SpendLogs" where "startTime" > now() - interval '"'"'15 minutes'"'"';' \
+    2>/dev/null | tr -d ' ' | head -1
+}
+
+# skip_busy <label> <reason>: neither green nor red — the check did not run.
+skip_busy() {
+  NUM=$((NUM + 1)); GROUP_TOTAL=$((GROUP_TOTAL + 1))
+  local file; file=$(log_path "$1")
+  printf '%s\n' "$2" >"$file"
+  printf '%s·%s %s\n' "$YELLOW" "$RST" "$1"
+  printf '  %s⊘%s %s — skipped: %s\n' "$YELLOW" "$RST" "$1" "$2"
+  BUSY_SKIPS+=("$1")
 }
 
 # ── Run one check, bounded in time, logged ──────────────────────────────────
@@ -285,6 +307,27 @@ if group_wanted 1; then
   # skips the gate's other sections, already run above (i18n, npm test).
   run_check "1.6 Secret scan (whole tracked tree)" 600 \
     bash -c 'SECRETS_ONLY=1 SCAN_TREE=1 ./scripts/pre-push-check.sh < /dev/null'
+  # The secret columns must not be readable in the database file: with a key
+  # configured, every api_keys value carries the `v1:` envelope. Catches both a
+  # key that never reached the process and a row written before the switch-on.
+  run_check "1.7 At-rest encryption (api_keys sealed)" 60 \
+    bash -c '. ./scripts/config.sh 2>/dev/null; if ! grep -qE "^PORTAL_DB_KEY=." .env 2>/dev/null; then echo "PORTAL_DB_KEY absent: nothing is encrypted (documented state)"; exit 0; fi; docker run --rm -v ai-platform_portal_data:/data python:3.12-slim python3 -c "
+import sqlite3,sys
+rows=[r[0] for r in sqlite3.connect('/data/portal.db').execute('SELECT key_value FROM api_keys')]
+plain=[v for v in rows if not v.startswith('v1:')]
+print('sealed:', len(rows)-len(plain), '/', len(rows))
+sys.exit(1 if plain else 0)"'
+
+  # The runner must read its own environment, not the platform .env: that file is
+  # where the gateway master key and the directory credentials live (run-5, high).
+  # The runner must read its own environment, not the platform .env: that file is
+  # where the gateway master key and the directory credentials live (run-5, high).
+  # The REPO is what this gate judges: an installed unit older than the repository
+  # is a deployment step left to do, printed as a warning, not a code failure —
+  # rewriting the unit needs a runner restart, i.e. a window.
+  run_check "1.8 Runner unit uses its own env file" 30 \
+    bash -c 'repo=systemd/vllm-runner.service; grep -q "^EnvironmentFile=.*/ai-platform/.env" "$repo" && { echo "the REPOSITORY unit still loads the platform .env"; exit 1; }; grep -q "runner.env" "$repo" || { echo "the repository unit does not name runner.env"; exit 1; }; inst=/etc/systemd/system/vllm-runner.service; if [ -f "$inst" ] && grep -q "^EnvironmentFile=.*/ai-platform/.env" "$inst"; then echo "WARNING: the installed unit is stale — run ./install.sh, then restart the runner in a window"; else echo "repository and installed unit both read runner.env"; fi'
+
   # Static analysis: pinned tools in their own venv (scripts/check-tools.sh).
   if TOOLS=$(./scripts/check-tools.sh 2>"$LOGDIR/tools-install.log"); then
     export TOOLS
@@ -359,6 +402,14 @@ if group_wanted 3; then
   )
   for entry in "${JOURNEYS[@]}"; do
     IFS='|' read -r label name limit flags <<<"$entry"
+    if [[ "$flags" == *m* ]]; then
+      busy=$(busy_avg_seconds)
+      busy_limit=${VALIDATE_BUSY_SECONDS:-60}
+      if [ -n "$busy" ] && [ "$busy" -gt "$busy_limit" ] 2>/dev/null; then
+        skip_busy "$label" "the gateway is serving users (average ${busy} s per request over 15 min, budget ${busy_limit} s) — a timeout would measure the queue, not the code"
+        continue
+      fi
+    fi
     if [[ "$flags" == *m* ]] && ! wait_for_model; then
       refuse "$label" "the served model is « $(model_state | cut -d' ' -f1) » after ${MODEL_WAIT_S} s"
       continue
@@ -400,6 +451,13 @@ fi
 # ════════════════════════════════════════════════════════════════════════════
 DURATION=$(( $(date +%s) - START ))
 printf '%s════════════════════════════════════════════════════════════════%s\n' "$BOLD" "$RST"
+if [ ${#FAILURES[@]} -eq 0 ] && [ ${#BUSY_SKIPS[@]} -gt 0 ]; then
+  printf '%s⚠ OVERALL VERDICT: PARTIAL — %s journey(s) skipped because the machine was serving users%s\n' "$YELLOW" "${#BUSY_SKIPS[@]}" "$RST"
+  for b in "${BUSY_SKIPS[@]}"; do printf '   %s⊘%s %s\n' "$YELLOW" "$RST" "$b"; done
+  printf '  duration: %s s — logs: %s\n' "$DURATION" "$LOGDIR"
+  printf '  re-run when it is calm: VALIDATE_BUSY_SECONDS=9999 ./scripts/validate.sh\n'
+  exit 2
+fi
 if [ ${#FAILURES[@]} -eq 0 ]; then
   printf '%s✓ OVERALL VERDICT: ALL GREEN — the service works normally%s\n' "$GREEN" "$RST"
   printf '  duration: %s s — logs: %s\n' "$DURATION" "$LOGDIR"

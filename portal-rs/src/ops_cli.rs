@@ -28,7 +28,12 @@ pub async fn run_from_args(db_url: &str) -> Option<i32> {
 
 async fn run(command: &str, args: &[String], db_url: &str) -> i32 {
     if command == "seal-secrets" {
-        return seal_secrets(db_url).await;
+        // `--undo` exists because the MCP read sites do not decrypt yet: sealing
+        // their headers breaks the servers, so the migration must be reversible
+        // until the plumbing lands (Kody, PR #30).
+        let undo = args.iter().any(|a| a == "--undo");
+        let only = args.iter().position(|a| a == "--only").and_then(|i| args.get(i + 1)).cloned();
+        return seal_secrets(db_url, !undo, only.as_deref()).await;
     }
     if command == "create-demo-account" {
         // Writes to the database, so it opens it read-write (not the read-only connection below).
@@ -172,7 +177,7 @@ async fn write_demo_account(pool: &SqlitePool, username: &str, hash: &str) -> Re
 /// `seal-secrets`: encrypt, in place, the values the secret columns still hold in
 /// clear. Idempotent: a value that already starts with `v1:` is left alone. Prints
 /// counts only — never a value, never a prefix.
-async fn seal_secrets(db_url: &str) -> i32 {
+async fn seal_secrets(db_url: &str, seal: bool, only: Option<&str>) -> i32 {
     let pool = match SqlitePool::connect(db_url).await {
         Ok(p) => p,
         Err(e) => {
@@ -185,6 +190,9 @@ async fn seal_secrets(db_url: &str) -> i32 {
         return 1;
     };
     for (table, column) in [("api_keys", "key_value"), ("mcp_servers", "auth_header")] {
+        if only.is_some_and(|o| o != table) {
+            continue;
+        }
         let rows: Vec<(i64, String)> =
             match sqlx::query_as(&format!("SELECT rowid, {column} FROM {table} WHERE {column} != ''"))
                 .fetch_all(&pool)
@@ -196,20 +204,34 @@ async fn seal_secrets(db_url: &str) -> i32 {
                     return 1;
                 }
             };
-        let mut sealed = 0usize;
+        let serialized = format!("{table}.{column}");
+        let (mut sealed, mut failed) = (0usize, 0usize);
         for (rowid, stored) in rows {
-            if stored.starts_with("v1:") {
+            let already = stored.starts_with("v1:");
+            if seal == already {
                 continue;
             }
-            let sealed_value = sb.seal(&format!("{table}.{column}"), &stored);
-            let _ = sqlx::query(&format!("UPDATE {table} SET {column} = ? WHERE rowid = ?"))
-                .bind(&sealed_value)
+            let new_value = if seal { sb.seal(&serialized, &stored) } else { sb.open(&serialized, &stored) };
+            // A seal that returns its input is a failure (no RNG, AEAD error), not a
+            // success: counting it would report a migration that never happened.
+            if seal && new_value == stored {
+                failed += 1;
+                continue;
+            }
+            match sqlx::query(&format!("UPDATE {table} SET {column} = ? WHERE rowid = ?"))
+                .bind(&new_value)
                 .bind(rowid)
                 .execute(&pool)
-                .await;
-            sealed += 1;
+                .await
+            {
+                Ok(r) if r.rows_affected() == 1 => sealed += 1,
+                _ => failed += 1,
+            }
         }
-        println!("{table}.{column}: {sealed} sealed");
+        if failed > 0 {
+            eprintln!("{table}.{column}: {failed} FAILED (left untouched)");
+        }
+        println!("{table}.{column}: {sealed} {}", if seal { "sealed" } else { "opened" });
     }
     0
 }

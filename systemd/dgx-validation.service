@@ -7,4 +7,14 @@ After=network-online.target docker.service
 [Service]
 Type=oneshot
 WorkingDirectory=/root/ai-platform
+# It runs repository code (cargo, npm, playwright): give it only what it
+# needs. ProtectSystem=strict keeps /root readable but read-only except the
+# paths below; the .env under /root stays readable only because root owns it.
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+ReadWritePaths=/root/ai-platform/runtime /root/ai-platform/.cache /var/lib/dgx-monitor
 ExecStart=/bin/bash -c "/root/ai-platform/scripts/validate.sh 2>&1 | tee /root/ai-platform/runtime/validation/courante.log"

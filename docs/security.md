@@ -104,3 +104,41 @@ passwords (hashed in `local_users`). See
 ## Reporting a vulnerability
 
 See [`SECURITY.md`](../SECURITY.md) §4.
+
+## Encryption at rest, and the post-quantum question
+
+The SQLite file holds values that must never be readable by whoever gets a copy
+of it: API keys (they are live bearer credentials to the gateway), MCP auth
+headers (third-party tokens), and the configuration secrets (LDAP bind password,
+OIDC client secret, SMTP password, S3 secret).
+
+Those columns go through `portal-rs/src/secretbox.rs`: **AES-256-GCM**, one
+random 96-bit nonce per value, associated data set to the column name so a
+ciphertext cannot be moved to another column, and a versioned envelope
+(`v1:<base64(nonce||ciphertext||tag)>`). Plaintext rows written before the key
+existed still read, which is what makes the migration a matter of re-writing the
+rows rather than a cut-over.
+
+The key lives in `PORTAL_DB_KEY` (base64, exactly 32 bytes) and is generated with
+`openssl rand -base64 32`. Without it the portal starts and logs one warning:
+writes stay in clear. With a malformed key it also starts, logs an error, and
+keeps clear — a typo must not brick the platform, but it must be visible.
+
+**Is it quantum-safe?** For data at rest the only primitive involved is the
+symmetric cipher: there is no key exchange and no signature to break, so
+Shor's algorithm does not apply. Grover's algorithm gives a quadratic speed-up
+on brute force, which turns the 256-bit key into 128 bits of classical
+equivalent security — still out of reach, and the reason AES-256 rather than
+AES-128 is used here. What *is* quantum-vulnerable in this platform is the
+transport (the TLS key exchange) and the signature schemes, and neither is
+in this repository: Cloudflare and Traefik terminate TLS, and the OIDC
+`id_token` signatures are verified with the provider's RSA/EC keys. A move to
+post-quantum there means ML-KEM in the handshake and ML-DSA/SLH-DSA signatures,
+which is a deployment decision (TLS 1.3 hybrid groups are already the default in
+current browsers), not a change to this file.
+
+Two limits worth knowing: an attacker who holds the database *and* the key reads
+everything (the key is in `.env`, root-only, and the portal reads it at startup);
+and the encryption does not cover the conversation text, the memory facts or the
+ranking data — those are personal but not credentials, and encrypting them would
+break the SQL that filters and ranks on them without protecting a secret.

@@ -90,6 +90,22 @@ pub async fn admin_users_create(State(state): State<AppState>, headers: HeaderMa
     if sqlx::query_scalar::<_, i64>("SELECT 1 FROM local_users WHERE username=?").bind(&username).fetch_optional(pool).await.ok().flatten().is_some() {
         return bad(StatusCode::CONFLICT, "Cet utilisateur existe déjà.");
     }
+    // A name the directory already knows must not be shadowed: a local row wins at
+    // login, so creating one would sign the admin in as that person and hand over
+    // their keys (audit run-5, medium). The directory is authoritative for its own
+    // names; moving one to a local account is a deliberate migration, not a create.
+    for table in ["user_sources", "sso_identities"] {
+        let taken = sqlx::query_scalar::<_, i64>(&format!("SELECT 1 FROM {table} WHERE username=?"))
+            .bind(&username)
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten()
+            .is_some();
+        if taken {
+            return bad(StatusCode::CONFLICT, "Ce nom appartient à l'annuaire : le migrer explicitement plutôt que le créer.");
+        }
+    }
     let group = Some(field(&form, "group")).filter(|g| !g.is_empty());
     if group.is_some() && local_group(pool, group.as_deref()).await.is_none() {
         return bad(StatusCode::BAD_REQUEST, "Groupe inconnu.");

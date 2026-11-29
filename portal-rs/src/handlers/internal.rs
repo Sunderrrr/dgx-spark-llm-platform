@@ -68,7 +68,9 @@ pub async fn internal_authcheck(State(state): State<AppState>, connect: Option<a
         .map(|a| a[7..].to_string())
         .unwrap_or_default();
     if !token.is_empty() {
-        let owner: Option<String> = sqlx::query_scalar("SELECT username FROM api_keys WHERE key_value=?").bind(&token).fetch_optional(pool).await.ok().flatten();
+        let owner: Option<String> = crate::keys::find_key(&state.db.pool(), &token)
+            .await
+            .map(|(u, _)| u);
         if let Some(user) = owner {
             if is_admin_username(pool, &user).await {
                 return (StatusCode::OK, "").into_response();

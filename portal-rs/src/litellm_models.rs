@@ -8,7 +8,7 @@ fn base() -> String {
     crate::probes::litellm_url().trim_end_matches('/').to_string()
 }
 
-fn key() -> String {
+fn master_key() -> String {
     std::env::var("LITELLM_MASTER_KEY").unwrap_or_default()
 }
 
@@ -18,13 +18,13 @@ fn engine_base() -> String {
 }
 
 async fn post(path: &str, body: &Value, secs: u64) -> Option<reqwest::Response> {
-    crate::sidecars::http().post(format!("{}{path}", base())).bearer_auth(key()).json(body).timeout(Duration::from_secs(secs)).send().await.ok()
+    crate::sidecars::http().post(format!("{}{path}", base())).bearer_auth(master_key()).json(body).timeout(Duration::from_secs(secs)).send().await.ok()
 }
 
 /// `_litellm_model_entry(name)`: (id, full entry) of the route of that name.
 async fn entry(name: &str) -> (Option<String>, Option<Value>) {
     let got = async {
-        let r = crate::sidecars::http().get(format!("{}/model/info", base())).bearer_auth(key()).timeout(Duration::from_secs(5)).send().await.ok()?;
+        let r = crate::sidecars::http().get(format!("{}/model/info", base())).bearer_auth(master_key()).timeout(Duration::from_secs(5)).send().await.ok()?;
         r.json::<Value>().await.ok()
     }
     .await;
@@ -69,7 +69,7 @@ fn engine_api_key(engine: &str) -> String {
 /// `_litellm_upsert`: (re)create the route `public_name` → `upstream` on the
 /// engine; the previous entry is put back when the creation is refused.
 async fn upsert(public_name: &str, upstream: &str, max_input: i64, max_output: i64, api_key: &str, kwargs: Option<serde_json::Value>, caps: &EngineCaps) -> bool {
-    if key().is_empty() {
+    if master_key().is_empty() {
         return false;
     }
     // The template kwargs are only present when the LAUNCH set some: the app
@@ -135,7 +135,7 @@ async fn upsert(public_name: &str, upstream: &str, max_input: i64, max_output: i
 pub async fn registered(name: &str) -> bool {
     let Ok(r) = crate::sidecars::http()
         .get(format!("{}/v1/models", base()))
-        .bearer_auth(key())
+        .bearer_auth(master_key())
         .timeout(std::time::Duration::from_secs(10))
         .send()
         .await
@@ -233,7 +233,7 @@ fn decisions_base() -> String {
 /// Costs are stamped at 1 like the chat models: the platform bills tokens, not
 /// a vendor price. No `chat_template_kwargs` here — there is no chat template.
 pub async fn register_decisions(name: &str) -> bool {
-    if key().is_empty() {
+    if master_key().is_empty() {
         return false;
     }
     let body = json!({
@@ -263,7 +263,7 @@ pub async fn register_decisions(name: &str) -> bool {
 
 /// `_unregister_litellm_model(name)`: true when no route of that name is left.
 pub async fn unregister(name: &str) -> bool {
-    if key().is_empty() {
+    if master_key().is_empty() {
         return false;
     }
     let (Some(id), _) = entry(name).await else { return true };

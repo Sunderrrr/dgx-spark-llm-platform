@@ -20,13 +20,16 @@ const USAGE: &str = "usage: portal backup-settings | backup-upload <name> <keep>
 pub async fn run_from_args(db_url: &str) -> Option<i32> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let command = args.first()?.clone();
-    if !matches!(command.as_str(), "backup-settings" | "backup-upload" | "media-sweep" | "create-demo-account") {
+    if !matches!(command.as_str(), "backup-settings" | "backup-upload" | "media-sweep" | "create-demo-account" | "seal-secrets") {
         return None;
     }
     Some(run(&command, &args[1..], db_url).await)
 }
 
 async fn run(command: &str, args: &[String], db_url: &str) -> i32 {
+    if command == "seal-secrets" {
+        return seal_secrets(db_url).await;
+    }
     if command == "create-demo-account" {
         // Writes to the database, so it opens it read-write (not the read-only connection below).
         return create_demo_account(args, db_url).await;
@@ -164,6 +167,51 @@ async fn write_demo_account(pool: &SqlitePool, username: &str, hash: &str) -> Re
     .execute(&mut *tx)
     .await?;
     tx.commit().await
+}
+
+/// `seal-secrets`: encrypt, in place, the values the secret columns still hold in
+/// clear. Idempotent: a value that already starts with `v1:` is left alone. Prints
+/// counts only — never a value, never a prefix.
+async fn seal_secrets(db_url: &str) -> i32 {
+    let pool = match SqlitePool::connect(db_url).await {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("cannot open the database: {e}");
+            return 1;
+        }
+    };
+    let Some(sb) = crate::secretbox::global() else {
+        eprintln!("PORTAL_DB_KEY is not set or unusable: nothing sealed");
+        return 1;
+    };
+    for (table, column) in [("api_keys", "key_value"), ("mcp_servers", "auth_header")] {
+        let rows: Vec<(i64, String)> =
+            match sqlx::query_as(&format!("SELECT rowid, {column} FROM {table} WHERE {column} != ''"))
+                .fetch_all(&pool)
+                .await
+            {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("{table}: {e}");
+                    return 1;
+                }
+            };
+        let mut sealed = 0usize;
+        for (rowid, stored) in rows {
+            if stored.starts_with("v1:") {
+                continue;
+            }
+            let sealed_value = sb.seal(&format!("{table}.{column}"), &stored);
+            let _ = sqlx::query(&format!("UPDATE {table} SET {column} = ? WHERE rowid = ?"))
+                .bind(&sealed_value)
+                .bind(rowid)
+                .execute(&pool)
+                .await;
+            sealed += 1;
+        }
+        println!("{table}.{column}: {sealed} sealed");
+    }
+    0
 }
 
 #[cfg(test)]

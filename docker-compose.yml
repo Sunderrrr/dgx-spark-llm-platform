@@ -295,6 +295,8 @@ services:
       # Scrape secret for GET /metrics. Unset leaves it at 403: an address
       # test cannot tell the host from a container (Docker SNAT, measured 2026-11-23).
       METRICS_TOKEN: ${METRICS_TOKEN:-}
+      # At-rest key for the secret columns (see docs/security.md).
+      PORTAL_DB_KEY: ${PORTAL_DB_KEY:-}
       # The media gateway's own secret. It used to be RUNNER_TOKEN: the gateway
       # then held runner authority (audit 2026-11-23, run 2).
       MEDIA_TOKEN: ${MEDIA_TOKEN:-}

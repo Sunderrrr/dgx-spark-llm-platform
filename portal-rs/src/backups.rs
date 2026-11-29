@@ -54,7 +54,7 @@ async fn archives(cfg: &s3::Config) -> Result<Vec<String>, String> {
         .await?
         .into_iter()
         .map(|(k, _, _)| k)
-        .filter(|k| k.ends_with(".tar.gz"))
+        .filter(|k| k.ends_with(".tar.gz") || k.ends_with(".tar.gz.gpg"))
         .collect();
     found.sort_by(|a, b| b.cmp(a));
     Ok(found)
@@ -63,7 +63,10 @@ async fn archives(cfg: &s3::Config) -> Result<Vec<String>, String> {
 /// `upload(name, keep, stream)`: stores one archive, checks it is in the bucket
 /// with the size it was sent with, then keeps only the `keep` most recent ones.
 pub async fn upload(con: &mut SqliteConnection, name: &str, keep: i64, data: Vec<u8>) -> Result<Value, String> {
-    if !name.ends_with(".tar.gz") || name.contains('/') {
+    // Two shapes are legitimate: the historical plain archive, and the encrypted
+    // one (`.tar.gz.gpg`) the nightly script now produces — a backup of `.env` and
+    // `secrets/` is never uploaded in clear (audit run-5, quantum work).
+    if !(name.ends_with(".tar.gz") || name.ends_with(".tar.gz.gpg")) || name.contains('/') {
         return Err(format!("unexpected archive name '{name}'"));
     }
     let cfg = s3::Config::load_conn(con)

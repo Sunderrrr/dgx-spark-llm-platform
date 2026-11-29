@@ -524,6 +524,19 @@ root** on the host (access to the docker socket + the 600 `.env`).
   The portal also writes a `.db_initialized` marker: marker present + empty
   database at startup → infra alert. Restoration: download the archive, then
   `docker cp` of the `.db`/SQL dump and `pg_restore`/`psql`.
+
+The nightly archive is **encrypted** (AES-256, see `docs/security.md`): it holds
+`.env` and `secrets/`, so it never leaves the box in clear. Restoring means
+decrypting first, with the passphrase from `BACKUP_PASSPHRASE` in `.env`:
+
+```bash
+gpg --batch --decrypt --passphrase-file <(grep '^BACKUP_PASSPHRASE=' .env | cut -d= -f2-) \
+    dgx-<stamp>.tar.gz.gpg | tar -xzf - -C /tmp/restore
+sha256sum -c dgx-<stamp>.tar.gz.gpg.sha256   # sits next to the archive, written over the copy on disk
+```
+
+Losing `BACKUP_PASSPHRASE` makes every archived secret unreadable; keep a copy
+with the database key, outside the machine.
   **Timeout trap, measured 2026-10-29**: the client used ONE 60 s timeout for every call to S3,
   uploads included. The archive grew from 38 to 65 MB, the
   upload took longer than a minute, and the backup failed with the useless

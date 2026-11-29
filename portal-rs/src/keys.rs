@@ -126,6 +126,38 @@ pub async fn key_infos(pool: Option<&PgPool>, keys: &[String]) -> HashMap<String
         .collect()
 }
 
+/// The stored form of a key value: sealed when a key is configured, unchanged
+/// otherwise. Every write goes through this.
+pub fn seal_key(raw: &str) -> String {
+    crate::secretbox::seal_opt(crate::secretbox::global(), "api_keys.key_value", raw)
+}
+
+/// The plaintext of one stored value.
+pub fn open_key(stored: &str) -> String {
+    crate::secretbox::open_opt(crate::secretbox::global(), "api_keys.key_value", stored)
+}
+
+/// Finds the account owning a plaintext key, and the stored form to delete it
+/// by. The comparison happens here rather than in SQL because the column is
+/// sealed: a `WHERE key_value = ?` cannot match a ciphertext.
+pub async fn find_key(db: &SqlitePool, plaintext: &str) -> Option<(String, String)> {
+    let rows: Vec<(String, String)> = sqlx::query_as("SELECT username, key_value FROM api_keys")
+        .fetch_all(db)
+        .await
+        .ok()?;
+    rows.into_iter().find(|(_, stored)| open_key(stored) == plaintext)
+}
+
+/// The stored form of one of `username`'s keys, given its plaintext.
+pub async fn stored_key_of(db: &SqlitePool, username: &str, plaintext: &str) -> Option<String> {
+    let rows: Vec<String> = sqlx::query_scalar("SELECT key_value FROM api_keys WHERE username = ?")
+        .bind(username)
+        .fetch_all(db)
+        .await
+        .ok()?;
+    rows.into_iter().find(|stored| open_key(stored) == plaintext)
+}
+
 /// `get_user_keys`: the viewer's keys, newest first, with LiteLLM's figures.
 pub async fn user_keys(db: &SqlitePool, pg: Option<&PgPool>, username: &str) -> Value {
     let local = match sqlx::query(
@@ -138,12 +170,16 @@ pub async fn user_keys(db: &SqlitePool, pg: Option<&PgPool>, username: &str) -> 
         Ok(rows) => rows,
         Err(_) => return json!([]),
     };
-    let values: Vec<String> = local.iter().map(|r| r.get::<String, _>("key_value")).collect();
+    let values: Vec<String> = local
+        .iter()
+        .map(|r| crate::secretbox::open_opt(crate::secretbox::global(), "api_keys.key_value", &r.get::<String, _>("key_value")))
+        .collect();
     let infos = key_infos(pg, &values).await;
     let out: Vec<Value> = local
         .iter()
         .map(|r| {
-            let key: String = r.get("key_value");
+            let stored: String = r.get("key_value");
+            let key: String = crate::secretbox::open_opt(crate::secretbox::global(), "api_keys.key_value", &stored);
             let info = infos.get(&key);
             let mut item = Map::new();
             item.insert("key_alias".into(), json!(r.get::<Option<String>, _>("key_alias")));

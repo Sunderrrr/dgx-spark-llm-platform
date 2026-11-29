@@ -145,7 +145,7 @@ pub async fn support_chat(state: AppState, headers: HeaderMap, body: axum::body:
     }
     let running = crate::models::running_models().await;
     let Some(model) = running.first().cloned() else { return sse(StatusCode::OK, notice("no_model_running", json!({}), true)) };
-    let key: Option<String> = sqlx::query_scalar("SELECT key_value FROM api_keys WHERE username = ? ORDER BY created_at DESC LIMIT 1").bind(&user).fetch_optional(state.db.pool()).await.ok().flatten();
+    let key: Option<String> = sqlx::query_scalar::<_, String>("SELECT key_value FROM api_keys WHERE username = ? ORDER BY created_at DESC LIMIT 1").bind(&user).fetch_optional(state.db.pool()).await.ok().flatten().map(|s| crate::keys::open_key(&s));
     let Some(user_key) = key else { return sse(StatusCode::OK, notice("no_api_key", json!({}), true)) };
     if let Some(reset) = gauges::quota_exceeded_reset(&state.db, state.spend.as_ref(), &user).await {
         return sse(StatusCode::OK, notice("quota_exceeded", json!({"reset": reset}), true));

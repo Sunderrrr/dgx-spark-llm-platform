@@ -222,6 +222,21 @@ done
 # sidecar (Kody, PR 17: the old guard skipped it when neither the unit nor the
 # directory existed).
 install -d /etc/systemd/system/nvidia-cdi-refresh.path.d
+# The runner gets its own environment: RUNNER_TOKEN and the Hugging Face token
+# are all it reads, and a unit that loaded the platform .env exposed the gateway
+# master key, the database password and the directory credentials to any process
+# of the runner's uid (audit run-5, high). Generated once, never overwritten.
+if [ ! -f /etc/vllm-runner/runner.env ]; then
+  install -d -m 0750 /etc/vllm-runner
+  {
+    printf 'RUNNER_TOKEN=%s\n' "$(grep -E '^RUNNER_TOKEN=' .env | cut -d= -f2-)"
+    if grep -qE '^HF_TOKEN=' .env; then grep -E '^HF_TOKEN=' .env; fi
+  } > /etc/vllm-runner/runner.env
+  chmod 0640 /etc/vllm-runner/runner.env
+  chown root:vllmrunner /etc/vllm-runner/runner.env
+  echo "wrote /etc/vllm-runner/runner.env"
+fi
+
 install -m 0644 systemd/nvidia-cdi-refresh.path.d/dgx-driver-libs.conf \
   /etc/systemd/system/nvidia-cdi-refresh.path.d/dgx-driver-libs.conf
 if systemctl cat earlyoom.service >/dev/null 2>&1; then

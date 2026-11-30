@@ -43,8 +43,17 @@ impl SecretBox {
             Ok(v) if !v.trim().is_empty() => v,
             _ => return Ok(None),
         };
+        // Both base64 dialects, with or without padding: an `openssl rand -base64 32`
+        // loses its `=` in a copy-paste, and a URL-safe token is 43 characters with no
+        // padding at all. Refusing those would be a format quiz, not a security control.
+        let trimmed = raw.trim();
+        let mut padded = trimmed.to_string();
+        while padded.len() % 4 != 0 {
+            padded.push('=');
+        }
         let bytes = base64::engine::general_purpose::STANDARD
-            .decode(raw.trim())
+            .decode(&padded)
+            .or_else(|_| base64::engine::general_purpose::URL_SAFE.decode(&padded))
             .map_err(|e| format!("PORTAL_DB_KEY is not valid base64: {e}"))?;
         let array: [u8; 32] = bytes
             .try_into()
@@ -181,6 +190,17 @@ mod tests {
     fn legacy_plaintext_passes_through() {
         let sb = boxed();
         assert_eq!(sb.open("c", "sk-legacy"), "sk-legacy");
+    }
+
+    #[test]
+    fn accepts_base64url_without_padding() {
+        // 32 bytes, base64url, no padding: 43 characters.
+        let key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([3u8; 32]);
+        assert_eq!(key.len(), 43);
+        std::env::set_var("PORTAL_DB_KEY", &key);
+        let parsed = SecretBox::from_env();
+        std::env::remove_var("PORTAL_DB_KEY");
+        assert!(parsed.unwrap().is_some());
     }
 
     #[test]

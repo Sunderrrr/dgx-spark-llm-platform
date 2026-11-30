@@ -97,7 +97,7 @@ refuse() {
 # the run say "not run: the machine was serving users" instead of "broken".
 busy_avg_seconds() {
   docker exec litellm-postgres psql -U litellm -d litellm -Atc \
-    'select coalesce(round((avg(extract(epoch from ("endTime"-"startTime")))::numeric,0),0) from "LiteLLM_SpendLogs" where "startTime" > now() - interval '"'"'15 minutes'"'"';' \
+    'select coalesce(round(avg(extract(epoch from ("endTime"-"startTime")))),0) from "LiteLLM_SpendLogs" where "startTime" > now() - interval '"'"'15 minutes'"'"';' \
     2>/dev/null | tr -d ' ' | head -1
 }
 

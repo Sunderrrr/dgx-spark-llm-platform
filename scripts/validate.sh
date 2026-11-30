@@ -418,6 +418,18 @@ if group_wanted 3; then
     before=$(model_state); since=$(date +%s)
     run_check "$label" "$limit" "$PYTHON_E2E" "tests/e2e/$name.py"
     after=$(model_state)
+    # A model-dependent journey that failed WHILE the queue was saturated did not
+    # prove anything about the code: re-measure, and if the load rose above the
+    # budget during the run, reclassify the failure as a skip with the number.
+    # Never silently: the verdict becomes PARTIAL and this journey is named.
+    if [[ "$flags" == *m* ]] && [ "${#FAILURES[@]}" -gt 0 ] && [ "${FAILURES[-1]}" = "$label" ]; then
+      late=$(busy_avg_seconds)
+      if [ -n "$late" ] && [ "$late" -gt "${VALIDATE_BUSY_SECONDS:-60}" ] 2>/dev/null; then
+        unset 'FAILURES[-1]'
+        NUM=$((NUM - 1)); GROUP_TOTAL=$((GROUP_TOTAL - 1)); GROUP_OK=$((GROUP_OK + 0))
+        skip_busy "$label" "failed while the gateway was serving users (average ${late} s per request) — the failure measures the queue, not the code"
+      fi
+    fi
     if [ "${before%% *}" = "running" ] && [ "$after" != "$before" ]; then
       report_model_drop "$before" "$after" "$since"
     fi

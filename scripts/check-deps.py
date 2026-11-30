@@ -60,6 +60,12 @@ IGNORES = {
     # `libsqlite3-sys = ">=0.30.1, <0.38.0"`. No released sqlx can reach the
     # patched version, so upgrading sqlx does NOT fix this — measured by trying
     # 0.9, which pulled 0.30.1 again. Lifts when sqlx raises that bound.
+    # The AVX-512 backend of curve25519-dalek; this platform is aarch64, where that
+    # backend is not compiled at all, so the faulty code is not in the binary. The
+    # patch is a major bump (>=5.1.0) and `ed25519-dalek` 2 / `jsonwebtoken` 10 pin
+    # `^4`: re-check when they move to 5, and drop this entry then.
+    'RUSTSEC-2026-0620': "curve25519-dalek: AVX-512 backend only, unreachable on aarch64; "
+                         "fixed upstream in >=5.1.0, which the OIDC stack cannot take yet",
     'RUSTSEC-2026-0459': "libsqlite3-sys: sqlx-sqlite caps it at <0.38 (advisory wants >=0.39); "
                         "no released sqlx allows it",
 }

@@ -52,22 +52,17 @@ else
 fi
 
 echo "· the model serves an answer"
-# The key is read from the database file (read-only) and handed to curl through
-# stdin, so it never appears in a command line or in the output.
-KEY=$(python3 - "$PORTAL_DB" <<'PY' 2>/dev/null
-import sqlite3, sys
-db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
-row = db.execute("SELECT key_value FROM api_keys LIMIT 1").fetchone()
-print(row[0] if row else "")
-PY
-) || KEY=""
+# The gateway's own master key, not a user key: since the 2026-11-28 audit the
+# `api_keys` values are sealed in the database (AES-256-GCM, PORTAL_DB_KEY), so
+# reading one from the file no longer yields anything LiteLLM accepts. The check
+# asks the gateway to reach the served model, which is the property it claims.
+# config.sh exports only the DGX_* names: read the gateway key the same way docker
+# compose does, from .env, and never print it.
+LITELLM_MASTER_KEY=${LITELLM_MASTER_KEY:-$(grep -E '^LITELLM_MASTER_KEY=' "$DGX_ROOT/.env" 2>/dev/null | cut -d= -f2-)}
 BODY='{"model":"auto-model","messages":[{"role":"user","content":"say ok"}],"max_tokens":6}'
-code=000
-if [ -n "$KEY" ]; then
-  code=$(printf 'Authorization: Bearer %s\n' "$KEY" | docker exec -i portal-rs sh -c \
-    'IFS= read -r H; curl -s -o /dev/null -w "%{http_code}" -m 90 -H "$H" -H "Content-Type: application/json" -d "$1" "$LITELLM_URL/chat/completions"' \
-    sh "$BODY" 2>/dev/null) || code=000
-fi
+code=$(printf 'Authorization: Bearer %s\n' "$LITELLM_MASTER_KEY" | docker exec -i portal-rs sh -c \
+  'IFS= read -r H; curl -s -o /dev/null -w "%{http_code}" -m 90 -H "$H" -H "Content-Type: application/json" -d "$1" "$LITELLM_URL/v1/chat/completions"' \
+  sh "$BODY" 2>/dev/null) || code=000
 [ "$code" = "200" ] && ok "a real key generates an answer (200)" || ko "generation fails (HTTP $code)"
 unset KEY
 

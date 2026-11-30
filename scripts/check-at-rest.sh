@@ -13,7 +13,15 @@ if ! grep -qE '^PORTAL_DB_KEY=.' "$ROOT/.env" 2>/dev/null; then
   exit 0
 fi
 
-docker run --rm -v ai-platform_portal_data:/data python:3.12-slim python3 -c '
+# The volume name depends on the compose project: ask the container where its
+# /app/data actually lives instead of assuming `ai-platform_…`.
+VOL=$(docker inspect portal-rs -f '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Name}}{{end}}{{end}}' 2>/dev/null)
+if [ -z "$VOL" ]; then
+  echo "cannot find the portal's data volume (is portal-rs running?)"
+  exit 2
+fi
+
+docker run --rm -v "$VOL":/data python:3.12-slim python3 -c '
 import sqlite3, sys
 rows = [r[0] for r in sqlite3.connect("/data/portal.db").execute("SELECT key_value FROM api_keys")]
 plain = [v for v in rows if not v.startswith("v1:")]

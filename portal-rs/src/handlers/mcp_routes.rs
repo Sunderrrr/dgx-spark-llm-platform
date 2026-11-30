@@ -78,7 +78,7 @@ pub async fn mcp_form(State(state): State<AppState>, headers: HeaderMap, body: a
                 Err(e) => return refuse(&e),
             };
             match sqlx::query("INSERT INTO mcp_servers (username, name, url, auth_header, description, allowed_tools, enabled, created_at) VALUES (?,?,?,?,?,?,1,?)")
-                .bind(user).bind(&name).bind(&url).bind(&auth_header).bind(&description).bind(&allowed)
+                .bind(user).bind(&name).bind(&url).bind(crate::mcp::seal_auth(auth_header.as_deref())).bind(&description).bind(&allowed)
                 .bind(keys::iso(&chrono::Local::now().naive_local()))
                 .execute(pool).await
             {

@@ -367,6 +367,7 @@ pub async fn extra_tools(state: &AppState, username: &str, ldap: &str) -> (Vec<V
     let servers: Vec<(i64, Option<String>, Option<String>, Option<String>, Option<String>)> =
         sqlx::query_as("SELECT id, name, url, auth_header, allowed_tools FROM mcp_servers WHERE username=? AND enabled=1").bind(username).fetch_all(pool).await.unwrap_or_default();
     for (id, name, url, auth, allowed) in servers {
+        let auth = crate::mcp::open_auth(auth.as_deref());
         let mut discovered = crate::mcp::list_tools_cached(id, url.as_deref().unwrap_or(""), auth.as_deref(), ldap).await;
         let allow: std::collections::HashSet<String> = allowed.unwrap_or_default().split(',').map(|t| crate::memory::py_strip(t).to_string()).filter(|t| !t.is_empty()).collect();
         if !allow.is_empty() {
@@ -401,6 +402,7 @@ pub async fn extra_tools(state: &AppState, username: &str, ldap: &str) -> (Vec<V
 pub async fn exec_mcp(pool: &SqlitePool, server_id: i64, tool: &str, args: &Value, username: &str, ldap: &str) -> (String, bool) {
     let row: Option<(Option<String>, Option<String>)> = sqlx::query_as("SELECT url, auth_header FROM mcp_servers WHERE id=? AND username=? AND enabled=1").bind(server_id).bind(username).fetch_optional(pool).await.ok().flatten();
     let Some((url, auth)) = row else { return ("Serveur MCP introuvable.".into(), false) };
+    let auth = crate::mcp::open_auth(auth.as_deref());
     let mut c = crate::mcp::Client::new(url.as_deref().unwrap_or(""), auth.as_deref(), ldap);
     let called = async {
         c.initialize().await?;

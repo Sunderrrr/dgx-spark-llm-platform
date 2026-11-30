@@ -23,6 +23,18 @@ pub struct Client {
     session: Option<String>,
 }
 
+/// The stored auth header, decrypted. `mcp_servers.auth_header` is sealed like
+/// the API keys; every consumer goes through this so a raw read cannot leak the
+/// ciphertext into an HTTP header (the 2026-11-29 migration briefly did).
+pub fn open_auth(stored: Option<&str>) -> Option<String> {
+    stored.map(|v| crate::secretbox::open_opt(crate::secretbox::global(), "mcp_servers.auth_header", v))
+}
+
+/// The stored form to write: sealed when a key is configured.
+pub fn seal_auth(value: Option<&str>) -> Option<String> {
+    value.map(|v| crate::secretbox::seal_opt(crate::secretbox::global(), "mcp_servers.auth_header", v))
+}
+
 impl Client {
     pub fn new(url: &str, auth: Option<&str>, ldap_host: &str) -> Client {
         Client { url: url.to_string(), auth: auth.map(str::to_string), ldap_host: ldap_host.to_string(), session: None }

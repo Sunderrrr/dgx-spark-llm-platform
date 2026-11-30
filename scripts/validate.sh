@@ -310,13 +310,7 @@ if group_wanted 1; then
   # The secret columns must not be readable in the database file: with a key
   # configured, every api_keys value carries the `v1:` envelope. Catches both a
   # key that never reached the process and a row written before the switch-on.
-  run_check "1.7 At-rest encryption (api_keys sealed)" 60 \
-    bash -c '. ./scripts/config.sh 2>/dev/null; if ! grep -qE "^PORTAL_DB_KEY=." .env 2>/dev/null; then echo "PORTAL_DB_KEY absent: nothing is encrypted (documented state)"; exit 0; fi; docker run --rm -v ai-platform_portal_data:/data python:3.12-slim python3 -c "
-import sqlite3,sys
-rows=[r[0] for r in sqlite3.connect('/data/portal.db').execute('SELECT key_value FROM api_keys')]
-plain=[v for v in rows if not v.startswith('v1:')]
-print('sealed:', len(rows)-len(plain), '/', len(rows))
-sys.exit(1 if plain else 0)"'
+  run_check "1.7 At-rest encryption (api_keys sealed)" 60 ./scripts/check-at-rest.sh
 
   # The runner must read its own environment, not the platform .env: that file is
   # where the gateway master key and the directory credentials live (run-5, high).

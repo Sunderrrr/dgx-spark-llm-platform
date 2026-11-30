@@ -36,7 +36,6 @@ code=$(curl -s -o /dev/null -w '%{http_code}' -m 15 "$API/v1/models")
 # The probes run from portal-rs, the container that now answers the site: it
 # sits on the same networks and carries the same upstream addresses.
 # The database is the portal-rs data volume, read on the host.
-PORTAL_DB="$(docker inspect portal-rs -f '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Source}}{{end}}{{end}}' 2>/dev/null)/portal.db"
 
 echo "· the portal reaches the host engines"
 # The portal's URLs target 172.19.0.1 (see the subnet note in

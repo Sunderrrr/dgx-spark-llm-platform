@@ -114,7 +114,7 @@ pub async fn admin_config_post(State(state): State<AppState>, headers: HeaderMap
             .get(secret)
             .map(|v| !crate::memory::py_strip(v).is_empty())
             .unwrap_or(false);
-        if !current.is_empty() && current != new_destination && secret_stored && !secret_resent {
+        if current != new_destination && secret_stored && !secret_resent {
             return Json(json!({
                 "ok": false,
                 "error": format!(
@@ -123,11 +123,16 @@ pub async fn admin_config_post(State(state): State<AppState>, headers: HeaderMap
             }))
             .into_response();
         }
-        if destination == "oidc_metadata_url"
-            && secret_stored
-            && !new_destination.starts_with("https://")
-            && !new_destination.starts_with("http://localhost")
-        {
+        let local_http = new_destination
+            .strip_prefix("http://")
+            .and_then(|rest| rest.split('/').next())
+            .is_some_and(|authority| {
+                authority == "localhost"
+                    || authority.starts_with("localhost:")
+                    || authority == "127.0.0.1"
+                    || authority.starts_with("127.0.0.1:")
+            });
+        if destination == "oidc_metadata_url" && secret_stored && !new_destination.starts_with("https://") && !local_http {
             return Json(json!({
                 "ok": false,
                 "error": "Une métadonnées OIDC doit être en https quand un secret client est enregistré."
@@ -597,20 +602,30 @@ mod tests {
     #[test]
     fn moving_a_destination_requires_the_secret_again() {
         let blocked = |current: &str, new: &str, stored: bool, resent: bool| {
-            !current.is_empty() && current != new && stored && !resent
+            current != new && stored && !resent
         };
         assert!(blocked("ldap://old:389", "ldap://attacker:389", true, false));
         assert!(!blocked("ldap://old:389", "ldap://attacker:389", true, true));
         assert!(!blocked("ldap://old:389", "ldap://old:389", true, false));
         assert!(!blocked("", "ldap://new:389", false, false));
+        // An empty stored destination is still a move: the secret would follow it.
+        assert!(blocked("", "ldap://attacker:389", true, false));
     }
 
     #[test]
     fn oidc_metadata_must_be_https_when_a_secret_is_stored() {
+        // The authority is compared, not a prefix: `localhost.evil.com` is a public
+        // host that a `starts_with("http://localhost")` would happily accept.
         let refused = |url: &str, stored: bool| {
-            stored && !url.starts_with("https://") && !url.starts_with("http://localhost")
+            let local = url
+                .strip_prefix("http://")
+                .and_then(|rest| rest.split('/').next())
+                .is_some_and(|a| a == "localhost" || a.starts_with("localhost:") || a == "127.0.0.1" || a.starts_with("127.0.0.1:"));
+            stored && !url.starts_with("https://") && !local
         };
         assert!(refused("http://attacker/metadata", true));
+        assert!(refused("http://localhost.evil.com/metadata", true));
+        assert!(!refused("http://localhost:9000/metadata", true));
         assert!(!refused("https://idp/metadata", true));
         assert!(!refused("http://attacker/metadata", false));
     }

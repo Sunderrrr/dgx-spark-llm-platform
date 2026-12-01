@@ -93,6 +93,53 @@ pub async fn admin_config_post(State(state): State<AppState>, headers: HeaderMap
         Err(r) => return r,
     };
     let pool = state.db.pool();
+    // A destination is where a WRITE-ONLY secret is sent: the admin can change the
+    // host but cannot read back the credential it will carry. Moving the destination
+    // must therefore require re-supplying that secret in the same request — otherwise
+    // the form is a way to forward a secret the interface refuses to show (audit
+    // run-5, high). Each pair is (destination, its secret).
+    for (destination, secret) in [
+        ("ldap_uri", "ldap_bind_pw"),
+        ("oidc_metadata_url", "oidc_client_secret"),
+        ("smtp_host", "smtp_pass"),
+    ] {
+        let Some(raw) = form.get(destination) else { continue };
+        let new_destination = crate::memory::py_strip(raw).to_string();
+        if new_destination.is_empty() || new_destination == CLEAR {
+            continue;
+        }
+        let current = stored(pool, destination).await;
+        let secret_stored = !stored(pool, secret).await.is_empty();
+        let secret_resent = form
+            .get(secret)
+            .map(|v| !crate::memory::py_strip(v).is_empty())
+            .unwrap_or(false);
+        if current != new_destination && secret_stored && !secret_resent {
+            return Json(json!({
+                "ok": false,
+                "error": format!(
+                    "Changer {destination} alors qu'un {secret} est enregistré enverrait ce secret à une nouvelle destination : ressaisis le secret dans le même formulaire."
+                )
+            }))
+            .into_response();
+        }
+        let local_http = new_destination
+            .strip_prefix("http://")
+            .and_then(|rest| rest.split('/').next())
+            .is_some_and(|authority| {
+                authority == "localhost"
+                    || authority.starts_with("localhost:")
+                    || authority == "127.0.0.1"
+                    || authority.starts_with("127.0.0.1:")
+            });
+        if destination == "oidc_metadata_url" && secret_stored && !new_destination.starts_with("https://") && !local_http {
+            return Json(json!({
+                "ok": false,
+                "error": "Une métadonnées OIDC doit être en https quand un secret client est enregistré."
+            }))
+            .into_response();
+        }
+    }
     let mut changed = 0;
     for (name, _, secret, _) in CONFIGURABLE {
         let Some(raw) = form.get(name) else { continue };
@@ -543,4 +590,43 @@ pub async fn admin_storage_migrate(State(state): State<AppState>, headers: Heade
         write_status(&st);
     });
     Json(json!({"ok": true, "migration": answer})).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The rule under test: moving a destination that carries a write-only secret
+    /// requires re-supplying the secret in the same request. Expressed as a plain
+    /// predicate so it can be checked without a database or a session.
+    #[test]
+    fn moving_a_destination_requires_the_secret_again() {
+        let blocked = |current: &str, new: &str, stored: bool, resent: bool| {
+            current != new && stored && !resent
+        };
+        assert!(blocked("ldap://old:389", "ldap://attacker:389", true, false));
+        assert!(!blocked("ldap://old:389", "ldap://attacker:389", true, true));
+        assert!(!blocked("ldap://old:389", "ldap://old:389", true, false));
+        assert!(!blocked("", "ldap://new:389", false, false));
+        // An empty stored destination is still a move: the secret would follow it.
+        assert!(blocked("", "ldap://attacker:389", true, false));
+    }
+
+    #[test]
+    fn oidc_metadata_must_be_https_when_a_secret_is_stored() {
+        // The authority is compared, not a prefix: `localhost.evil.com` is a public
+        // host that a `starts_with("http://localhost")` would happily accept.
+        let refused = |url: &str, stored: bool| {
+            let local = url
+                .strip_prefix("http://")
+                .and_then(|rest| rest.split('/').next())
+                .is_some_and(|a| a == "localhost" || a.starts_with("localhost:") || a == "127.0.0.1" || a.starts_with("127.0.0.1:"));
+            stored && !url.starts_with("https://") && !local
+        };
+        assert!(refused("http://attacker/metadata", true));
+        assert!(refused("http://localhost.evil.com/metadata", true));
+        assert!(!refused("http://localhost:9000/metadata", true));
+        assert!(!refused("https://idp/metadata", true));
+        assert!(!refused("http://attacker/metadata", false));
+    }
 }

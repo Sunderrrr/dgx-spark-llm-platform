@@ -237,6 +237,12 @@ if [ ! -f /etc/vllm-runner/runner.env ]; then
   echo "wrote /etc/vllm-runner/runner.env"
 fi
 
+# The firewall follows netbird's STOP through PartOf; this drop-in makes it
+# follow the START too, so a VPN restart no longer leaves the host unfiltered.
+install -d -m 0755 /etc/systemd/system/netbird.service.d
+install -m 0644 systemd/netbird.service.d/50-vllm-restrict.conf \
+  /etc/systemd/system/netbird.service.d/50-vllm-restrict.conf
+
 install -m 0644 systemd/nvidia-cdi-refresh.path.d/dgx-driver-libs.conf \
   /etc/systemd/system/nvidia-cdi-refresh.path.d/dgx-driver-libs.conf
 if systemctl cat earlyoom.service >/dev/null 2>&1; then

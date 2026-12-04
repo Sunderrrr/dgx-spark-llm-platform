@@ -2,7 +2,16 @@
 # Deploy = build + replace + VERIFY. Never the first two alone.
 #
 # « we should have a verification pipeline whenever we change something »
-# — the gap this closes is simple and it bit us: `docker compose up -d` prints
+# — the gap this closes is simple and it bit us: `# The gateway container runs as the image's uid (65532) since 1.110: it must be
+# able to write its log and its in-flight database, both on the shared runtime
+# directory. Namespaced before recreating the container, so a rebuild cannot
+# bring the crash loop back ("can't create /run/dgx/litellm.log").
+install -d -m 1777 runtime
+touch runtime/litellm.log runtime/inflight.db
+chown 65532:65532 runtime/litellm.log runtime/inflight.db 2>/dev/null || true
+chmod 664 runtime/litellm.log runtime/inflight.db 2>/dev/null || true
+
+docker compose up -d` prints
 # « Started » whether the platform works or not. This refuses to call a deploy
 # done until `scripts/smoke.sh` says the RUNNING service does its job, and it
 # prints the rollback line when it does not.

@@ -300,10 +300,16 @@ impl Database {
 
     /// model_configs (engine, vllm_args) of a catalog model.
     pub async fn model_config(&self, name: &str) -> Result<Option<(Option<String>, Option<String>)>> {
-        Ok(sqlx::query_as("SELECT engine, vllm_args FROM model_configs WHERE name = ?")
-            .bind(name)
-            .fetch_optional(&self.pool)
-            .await?)
+        // The runner reports the model it was given, which for a local GGUF is the
+        // `local:` id, not the catalogue name the admin typed. Matching both is what
+        // keeps the dashboard showing the real context (it fell back to 32k/16k).
+        Ok(sqlx::query_as(
+            "SELECT engine, vllm_args FROM model_configs WHERE name = ? OR hf_model_id = ?",
+        )
+        .bind(name)
+        .bind(name)
+        .fetch_optional(&self.pool)
+        .await?)
     }
 
     /// stats.accumulate_generated_tokens, READ-ONLY: the same total, never

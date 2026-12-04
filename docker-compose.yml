@@ -83,7 +83,9 @@ services:
     # during a chat call, none after. Note: the CHAT hooks only — a
     # `/v1/systemone` call does not go through them (measured), so the admin
     # in-flight panel stays chat-only.
-    image: ghcr.io/berriai/litellm@sha256:11175975a3093e05e92faee2fe2fe3412a3ae2fcaa849eb0fe25d5f0d8bcb2e9
+    # The image's own uid: the log below is chowned to it at deploy time.
+    user: "65532:65532"
+    image: ghcr.io/berriai/litellm@sha256:f45d23b4cd2a243191fb5c314df53d350c94ce99c97428b8ada1c2ecfde12b30
     container_name: litellm
     restart: unless-stopped
     # Run tini as PID 1: the Prisma bootstrap spawns node helpers, and without
@@ -176,7 +178,10 @@ services:
         size=$${size:-0}
         case "$$size" in *[!0-9]*) size=0 ;; esac
         if [ "$$size" -gt 20000000 ]; then mv /run/dgx/litellm.log /run/dgx/litellm.log.1; fi
-        exec /app/docker/prod_entrypoint.sh --config /app/config.yaml --port 4001 >> /run/dgx/litellm.log 2>&1
+        # The 1.110+ image renamed this file (`prod_entrypoint.sh` is gone, exit
+        # 127) and runs as 65532 instead of root. The entrypoint takes an optional
+        # COMPONENT first; without one it runs the proxy.
+        exec /app/docker-entrypoint.sh --config /app/config.yaml --port 4001 >> /run/dgx/litellm.log 2>&1
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:

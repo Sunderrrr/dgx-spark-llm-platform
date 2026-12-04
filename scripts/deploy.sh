@@ -18,6 +18,16 @@ cd ${DGX_ROOT}
 
 SERVICES=${*:-"portal-rs dgx-portal-frontend"}
 
+# The gateway container runs as the image's uid (65532) since 1.110: it must be
+# able to write its log and its in-flight database, both on the shared runtime
+# directory. Done before recreating the container, so a rebuild cannot bring the
+# crash loop back ("can't create /run/dgx/litellm.log").
+install -d -m 1777 runtime
+touch runtime/litellm.log runtime/inflight.db
+chown 65532:65532 runtime/litellm.log runtime/inflight.db 2>/dev/null || true
+chmod 664 runtime/litellm.log runtime/inflight.db 2>/dev/null || true
+
+
 echo "· build: $SERVICES"
 # The heap is capped in the Dockerfile: a build must never push the served
 # model into swap (CLAUDE.md, « Any heavy build is memory-capped »).

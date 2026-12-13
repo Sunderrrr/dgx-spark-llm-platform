@@ -11,8 +11,14 @@ use portal_rs::{AppState, Database, handlers};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    // Setup logging
-    tracing_subscriber::fmt::init();
+    // Setup logging. CLI commands (`portal backup-settings`, `seal-secrets`) print
+    // JSON on stdout for a shell to parse: logs go to stderr so a one-time
+    // diagnostic can never corrupt that output — which it did, the day the backup
+    // settings started decrypting a sealed secret.
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
+        .init();
     
     dotenvy::dotenv().ok();
     

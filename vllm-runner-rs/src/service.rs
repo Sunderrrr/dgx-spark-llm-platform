@@ -27,6 +27,10 @@ pub struct Config {
     pub min_free_gib: f64,
     pub critical_free_gib: f64,
     pub stable_seconds: u64,
+    /// How long a start may stay in "starting" before the watchdog calls it
+    /// failed. A 60 GB GGUF takes ~60 s to load; a start that outlives this is
+    /// not slow, it is dead.
+    pub start_timeout_s: u64,
     pub max_auto_retries: i64,
     pub hf_home: String,
 }
@@ -48,6 +52,7 @@ impl Config {
             min_free_gib: env("MIN_FREE_TO_LAUNCH_GIB", "30").parse().unwrap_or(30.0),
             critical_free_gib: env("CRITICAL_FREE_GIB", "2").parse().unwrap_or(2.0),
             stable_seconds: env("RESUME_STABLE_SECONDS", "600").parse().unwrap_or(600),
+            start_timeout_s: env("START_TIMEOUT_S", "900").parse().unwrap_or(900),
             max_auto_retries: 3,
             hf_home: env("HF_HOME", &format!("{home}/.cache/huggingface")),
         })
@@ -114,6 +119,13 @@ pub fn model_id_shape_ok(id: &str) -> bool {
     hf_re().is_match(id) || local_re().is_match(id) || abs_re().is_match(id)
 }
 
+impl Config {
+    /// The "starting" budget, defaulting to 15 minutes.
+    pub fn start_timeout(&self) -> Duration {
+        Duration::from_secs(if self.start_timeout_s == 0 { 900 } else { self.start_timeout_s })
+    }
+}
+
 impl App {
     /// `_append`, for the callers outside the reader threads.
     pub fn log(&self, line: &str) {
@@ -153,6 +165,7 @@ impl App {
             s.model = Some(name.to_string());
             s.engine = Some(engine.to_string());
             s.status = "starting".into();
+            s.starting_since = Some(std::time::Instant::now());
         }
         let stamp = (self.log_stamp_clock)();
         let mut run_log = state::open_run_log(&self.cfg.log_dir, name, engine, &stamp);
@@ -176,7 +189,21 @@ impl App {
         }
         let env = launch_env::build(engine, &model_env, &self.cfg.hf_home, &|k| std::env::var(k).ok());
         let cwd = if engine == "exllamav3" { Some(self.cfg.paths.tabby_dir.as_str()) } else { None };
-        let proc = self.sup.spawn(&cmd, &env, cwd, run_log).map_err(|e| e.to_string())?;
+        let proc = match self.sup.spawn(&cmd, &env, cwd, run_log) {
+            Ok(p) => p,
+            Err(e) => {
+                // The old path returned Err with `status` still "starting": the
+                // watchdog skipped it forever and the dashboard claimed a start
+                // that had already failed.
+                {
+                    let mut s = self.sup.lock();
+                    s.status = "error".into();
+                    s.starting_since = None;
+                }
+                self.log(&format!("[runner] the engine could not be started: {e}"));
+                return Err(e.to_string());
+            }
+        };
         if let Err(e) = state::save_last_launch(&self.cfg.state_file, hf_id, name, &original, engine) {
             self.log(&format!("[runner] could not save state for auto-resume: {e}"));
         }
@@ -190,9 +217,10 @@ impl App {
         self.log(&format!("[runner] Memory released: {free_text} GiB free (waited {:.0}s) — relaunching the model", waited.as_secs_f64()));
     }
 
-    /// `_launch_memory_ok`: wait for the memory, then refuse under the floor.
+    /// `_launch_memory_ok`: refuse under the floor. The caller decides whether a
+    /// release wait is needed — `launch` waits only when something is running,
+    /// and the watchdog is the one that must always wait for a dead model's pool.
     pub fn launch_memory_ok(&self, context: &str) -> bool {
-        self.wait_mem_release_logged();
         let free = state::mem_available_gib();
         if let Some(f) = free.filter(|f| *f < self.cfg.min_free_gib) {
             self.log(&format!(
@@ -214,6 +242,7 @@ impl App {
             kill(&p);
             let mut s = self.sup.lock();
             s.status = "stopped".into();
+            s.starting_since = None;
             s.model = None;
             return "stopped";
         }
@@ -251,20 +280,31 @@ impl App {
         // 2026-11-23 a launch with 28 GiB free sailed through this check (it did
         // not exist here), the engine's CUDA allocation drove MemAvailable to 0,
         // and the kernel OOM killer — blind to GPU memory — killed the desktop
-        // instead. `stop` frees the previous model first, so the wait is short.
-        let _ = self.stop();
+        // instead.
+        //
+        // Order, and why: check BEFORE stopping. A refusal must not cost the model
+        // that is serving — and it did: `stop()` clears `last_model.json`, so a 409
+        // left the platform with no model AND auto-resume disarmed. The wait for
+        // the driver to hand the previous pool back only happens when something is
+        // actually running, which is exactly when it is needed.
+        let running = self.sup.lock().proc.as_ref().is_some_and(|p| p.alive());
+        if running {
+            self.wait_mem_release_logged();
+        }
         if !self.launch_memory_ok("launch") {
             return err(
                 409,
                 serde_json::json!({
                     "error": format!(
-                        "Mémoire insuffisante : {} Go libres, plancher {:.0} Go. Arrête un service ou réduis le contexte.",
+                        "Mémoire insuffisante : {} Go libres, plancher {:.0} Go. Arrête un service ou réduis le con",
                         state::mem_available_gib().unwrap_or(0.0).round() as i64,
                         self.cfg.min_free_gib
                     )
                 }),
             );
         }
+        // Only now: the memory is there, so the old model can go.
+        let _ = self.stop();
         let _ops = lock(&self.ops);
         match self.start_process(&hf_id, &name, &tokens, &engine) {
             Ok(proc) => {
@@ -306,9 +346,23 @@ pub fn watchdog(app: Arc<App>) {
         }
         let Some(last) = state::load_last_launch(&app.cfg.state_file) else { continue };
         {
-            let s = app.sup.lock();
-            if s.proc.as_ref().is_some_and(|p| p.alive()) || s.status == "starting" {
+            let mut s = app.sup.lock();
+            if s.proc.as_ref().is_some_and(|p| p.alive()) {
                 continue;
+            }
+            if s.status == "starting" {
+                // A spawn that returns Err never resets `starting`, and the old
+                // watchdog therefore skipped it FOREVER: no error, no resume, a
+                // dashboard stuck on « starting ». A start that outlives the
+                // launch budget is a failed start.
+                let stale = s.starting_since.is_some_and(|t| t.elapsed() >= app.cfg.start_timeout());
+                if !stale {
+                    continue;
+                }
+                s.status = "error".into();
+                s.model = None;
+                let line = "[runner] start timed out — the engine never answered; marking the launch failed";
+                app.log(line);
             }
         }
         let fails = state::read_resume_fails(&app.cfg.resume_file);
@@ -330,7 +384,9 @@ pub fn watchdog(app: Arc<App>) {
                 continue;
             }
         };
-        // the memory wait and the floor happen outside the lifecycle lock
+        // A dead model's CUDA pool comes back with a delay: the watchdog is the
+        // caller that must always wait, then apply the floor.
+        app.wait_mem_release_logged();
         if !app.launch_memory_ok("auto-resume") {
             state::write_resume_fails(&app.cfg.resume_file, fails + 1);
             continue;

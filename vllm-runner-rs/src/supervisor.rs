@@ -41,12 +41,18 @@ pub struct Shared {
     pub status: String,
     pub auto_retries: i64,
     pub running_since: Option<Instant>,
+    /// When the CURRENT start began. The watchdog needs it to bound the
+    /// "starting" state: without it a spawn that fails once is forever.
+    pub starting_since: Option<Instant>,
+    /// Set by the memory guard just before it kills the engine, so the exit is
+    /// reported as `oom` instead of a clean stop.
+    pub killed_for_memory: bool,
     pub generation: u64,
 }
 
 impl Default for Shared {
     fn default() -> Self {
-        Shared { logs: LogBuffer::default(), proc: None, model: None, engine: None, status: "stopped".into(), auto_retries: 0, running_since: None, generation: 0 }
+        Shared { logs: LogBuffer::default(), proc: None, model: None, engine: None, status: "stopped".into(), auto_retries: 0, running_since: None, generation: 0, starting_since: None, killed_for_memory: false }
     }
 }
 
@@ -59,6 +65,9 @@ pub struct Supervisor {
     /// documented default when unset. The kernel's OOM killer cannot see GPU
     /// memory, so this guard is what stops our own engine before the box dies.
     pub critical_free_gib: f64,
+    /// Where `events.log` lives: the per-startup log directory, so an exit reason
+    /// survives the in-memory buffer that the next start clears.
+    pub event_dir: std::path::PathBuf,
 }
 
 /// `_CRITICAL_FREE_GIB` default (2.0): `service.rs` parses the operator's
@@ -72,11 +81,18 @@ impl Default for Supervisor {
             next_gen: AtomicU64::new(1),
             probe_addr: "127.0.0.1:8000".into(),
             critical_free_gib: DEFAULT_CRITICAL_FREE_GIB,
+            event_dir: std::env::temp_dir(),
         }
     }
 }
 
 impl Supervisor {
+    /// Point `events.log` at the runner's log directory.
+    pub fn with_event_dir(mut self, dir: impl Into<std::path::PathBuf>) -> Supervisor {
+        self.event_dir = dir.into();
+        self
+    }
+
     /// A supervisor whose readiness probe targets `addr`, with the operator's
     /// runtime floor. The decision service is a second engine on its own port:
     /// same lifecycle, same guards, other socket. `next_gen` stays private, so
@@ -165,6 +181,8 @@ impl Supervisor {
                         let mut s = self.lock();
                         if s.proc.as_ref().is_some_and(|c| c.gen == proc.gen) {
                             s.status = "running".into();
+                    s.starting_since = None;
+                            s.starting_since = None;
                             s.running_since = Some(Instant::now());
                             s.auto_retries = 0;
                         }
@@ -191,8 +209,31 @@ impl Supervisor {
         proc.exited.store(true, Ordering::SeqCst);
         let mut s = self.lock();
         if s.proc.as_ref().is_some_and(|c| c.gen == proc.gen) && s.status != "stopped" {
-            s.status = if matches!(code, Some(0) | Some(-15) | Some(-9)) { "stopped".into() } else { "error".into() };
+            // The guard kills with SIGKILL; mapping that to "stopped" made an
+            // out-of-memory kill look like a deliberate stop (measured 2026-11-24,
+            // and again on 2026-12-04: the model was "stopped" with no reason
+            // anywhere, because the explanation lived in a buffer the next start
+            // cleared). -9 gets its own word.
+            s.status = if s.killed_for_memory {
+                "oom".into()
+            } else {
+                match code {
+                    Some(0) | Some(-15) => "stopped".into(),
+                    Some(-9) => "killed".into(),
+                    _ => "error".into(),
+                }
+            };
         }
+        // Persisted: the in-memory buffer is cleared by the next start.
+        crate::state::append_event(
+            &self.event_dir,
+            &format!(
+                "{} exit code {} status {}",
+                s.model.clone().unwrap_or_else(|| "?".into()),
+                code.map(|c| c.to_string()).unwrap_or_else(|| "None".into()),
+                s.status
+            ),
+        );
         s.logs.append(&format!("[runner] Process exited (code {})", code.map(|c| c.to_string()).unwrap_or_else(|| "None".into())));
     }
 
@@ -203,6 +244,7 @@ impl Supervisor {
                 let mut s = self.lock();
                 if s.proc.as_ref().is_some_and(|c| c.gen == proc.gen) {
                     s.status = "running".into();
+                    s.starting_since = None;
                     s.running_since = Some(Instant::now());
                     s.auto_retries = 0;
                 }
@@ -221,6 +263,7 @@ impl Supervisor {
                     self.lock().logs.append(&format!(
                         "[runner] CRITICAL MEMORY: {free:.1} GiB available — force-stopping the model to avoid a machine-wide OOM."
                     ));
+                    self.lock().killed_for_memory = true;
                     kill_group(proc.pid, libc::SIGKILL);
                     return;
                 }

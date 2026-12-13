@@ -168,6 +168,26 @@ pub fn wait_mem_release<F: FnMut() -> Option<f64>, S: FnMut(Duration)>(mut read:
     (start.elapsed(), free)
 }
 
+
+/// A line that must outlive the process: exits, guard kills, refused launches.
+///
+/// The in-memory log is cleared at every start, so the REASON a model died was
+/// gone by the time anyone looked (2026-12-04: a guard kill reported as a clean
+/// stop, with the explanation overwritten ten seconds later). This file is small,
+/// appended to, and rotated at 1 MB.
+pub fn append_event(log_dir: &std::path::Path, line: &str) {
+    let path = log_dir.join("events.log");
+    if let Ok(meta) = std::fs::metadata(&path) {
+        if meta.len() > 1_048_576 {
+            let _ = std::fs::rename(&path, log_dir.join("events.log.1"));
+        }
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        use std::io::Write;
+        let _ = writeln!(f, "{line}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

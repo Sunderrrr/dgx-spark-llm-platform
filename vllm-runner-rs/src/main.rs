@@ -567,7 +567,7 @@ async fn main() {
     let decisions = Arc::new(Decisions::new(DecisionsCfg::from_env(&cfg)));
     // Same reason: the guard must carry the operator's CRITICAL_FREE_GIB, not
     // the supervisor's default.
-    let sup = Arc::new(Supervisor::with_floor(cfg.critical_free_gib));
+    let sup = Arc::new(Supervisor::with_floor(cfg.critical_free_gib).with_event_dir(cfg.log_dir.clone()));
     let app = Arc::new(App { cfg, sup, ops: Mutex::new(()), log_stamp_clock: service::file_stamp });
     service::announce_start(&app);
     {
@@ -633,6 +633,7 @@ mod tests {
             min_free_gib: 30.0,
             critical_free_gib: 2.0,
             stable_seconds: 600,
+            start_timeout_s: 900,
             max_auto_retries: 3,
             hf_home: String::new(),
         }

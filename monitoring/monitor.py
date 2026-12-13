@@ -35,6 +35,7 @@ import json
 import os
 import smtplib
 import sys
+import urllib.request
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
@@ -185,6 +186,52 @@ def _container_up(name):
         return False
 
 
+
+def _runner_token():
+    """The Bearer token: the runner's own env file first, then `.env`."""
+    for path in ("/etc/vllm-runner/runner.env", ENV_FILE):
+        try:
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    if line.startswith("RUNNER_TOKEN="):
+                        return line.split("=", 1)[1].strip()
+        except OSError:
+            continue
+    return ""
+
+
+def _model_expected_but_down():
+    """Is a model recorded as the last one, but nothing serving it?
+
+    The runner's /status answers 200 whatever the state, so the probe above only
+    proves the DAEMON is alive. Three failed auto-resumes, a memory refusal or a
+    guard kill leave the platform with no model and every monitored unit green.
+    Returns (down: bool, detail: str).
+    """
+    state_file = "/var/lib/vllm-runner/last_model.json"
+    try:
+        with open(state_file, encoding="utf-8") as f:
+            expected = (json.load(f) or {}).get("hf_model_id")
+    except (OSError, ValueError):
+        return False, "no launch recorded"
+    if not expected:
+        return False, "no launch recorded"
+    token = _runner_token()
+    if not token:
+        return False, "runner token unavailable"
+    req = urllib.request.Request(
+        "http://127.0.0.1:8001/status", headers={"Authorization": "Bearer " + token}
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            status = (json.loads(r.read().decode() or "{}") or {}).get("status") or "?"
+    except Exception as e:  # noqa: BLE001 - an unreachable runner is the next probe's job
+        return False, f"runner unreachable ({e.__class__.__name__})"
+    if status in ("running", "starting"):
+        return False, f"{expected} {status}"
+    return True, f"{expected} expected, runner says {status}"
+
+
 def probe(watermark=None):
     """Return {key: {"up": bool, "detail": str}}."""
     state = {}
@@ -198,6 +245,8 @@ def probe(watermark=None):
     # Nightly backup: it must be fresh, otherwise it is an incident — we go
     # through the same sticky mechanism (1 alert per incident, recovery email on
     # return).
+    down, mdetail = _model_expected_but_down()
+    state["served-model"] = {"up": not down, "detail": mdetail}
     bu, bdetail, binfo = _backup_fresh()
     state["backup"] = {"up": bu, "detail": bdetail, **binfo}
     # Data integrity: the watermark (stored in the state) feeds the massive

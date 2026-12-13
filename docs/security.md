@@ -112,7 +112,17 @@ of it: API keys (they are live bearer credentials to the gateway), MCP auth
 headers (third-party tokens), and the configuration secrets (LDAP bind password,
 OIDC client secret, SMTP password, S3 secret).
 
-Those columns go through `portal-rs/src/secretbox.rs`: **AES-256-GCM**, one
+Sealing is a property of the **key**, not of the column: `settings` stores the
+SMTP port (`cfg_smtp_port`) next to the SMTP password, so the boundary is
+`portal-rs/src/config_store.rs`, which names the seven credential keys
+(`CONFIG_STORE::SECRET_KEYS`) and is the only way in and out — the panel's writer
+seals, and the six readers (LDAP, SSO, SMTP, S3, Discord, the panel) open through
+it. `portal seal-secrets --only settings` migrates the rows, and
+`scripts/check-at-rest.sh` fails while any of the seven is in clear. Sealing the
+whole column instead would encrypt the port and break every reader that does not
+decrypt: that mistake is why the list is explicit.
+
+Those values go through `portal-rs/src/secretbox.rs`: **AES-256-GCM**, one
 random 96-bit nonce per value, associated data set to the column name so a
 ciphertext cannot be moved to another column, and a versioned envelope
 (`v1:<base64(nonce||ciphertext||tag)>`). Plaintext rows written before the key

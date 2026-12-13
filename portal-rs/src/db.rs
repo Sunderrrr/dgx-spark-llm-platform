@@ -163,7 +163,11 @@ impl Database {
         })
     }
 
-    /// Read a setting from the database
+    /// Read a setting from the database, decrypted when it is a credential.
+    ///
+    /// Sealing is a property of the key, not of the column: `open_value` returns a
+    /// value that carries no `v1:` envelope unchanged, so this accessor stays
+    /// correct for `cfg_smtp_port` and for a database that is not migrated yet.
     pub async fn get_setting(&self, key: &str) -> Result<Option<String>> {
         let row: Option<(String,)> = sqlx::query_as(
             "SELECT value FROM settings WHERE key = ?"
@@ -172,7 +176,7 @@ impl Database {
         .fetch_optional(&self.pool)
         .await?;
 
-        Ok(row.map(|(v,)| v))
+        Ok(row.map(|(v,)| crate::config_store::open_value(&v)))
     }
 
     /// A setting that is set: an empty or blank value counts as unset, like

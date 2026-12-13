@@ -98,7 +98,63 @@ impl Database {
             .execute(&pool)
             .await?;
 
+        // The schema. `0001_init.sql` is idempotent (`IF NOT EXISTS`), so the same
+        // file creates the tables on an empty volume and is a no-op on a database
+        // that predates this code — including the live one, which carries the
+        // Flask-era tables. A failure here is fatal on purpose: serving without a
+        // schema gives a portal that answers 500 on every request.
+        sqlx::migrate!("./migrations").run(&pool).await.map_err(|e| {
+            anyhow::anyhow!("the database schema could not be brought up to date: {e}")
+        })?;
+
+        // First start: no owner and no token yet. `api_setup` compares the form to
+        // `settings.setup_token`, and nothing ever wrote it — so the documented
+        // first run ("the login page creates the OWNER account", token "printed in
+        // the portal's log") could not complete. Generate it here, store it, and
+        // print it once. A token that is already set (or an owner that exists) is
+        // left alone: this runs at every boot.
+        Self::ensure_setup_token(&pool).await?;
+
         Ok(Self { pool })
+    }
+
+
+    /// The setup token of a fresh install: generated once, stored, printed once.
+    async fn ensure_setup_token(pool: &SqlitePool) -> Result<()> {
+        let owner: Option<String> =
+            sqlx::query_scalar("SELECT username FROM local_users WHERE is_admin = 1 LIMIT 1")
+                .fetch_optional(pool)
+                .await
+                .ok()
+                .flatten();
+        if owner.is_some() {
+            return Ok(());
+        }
+        let existing: Option<String> =
+            sqlx::query_scalar("SELECT value FROM settings WHERE key = 'setup_token'")
+                .fetch_optional(pool)
+                .await
+                .ok()
+                .flatten();
+        if existing.as_deref().is_some_and(|v| !v.trim().is_empty()) {
+            return Ok(());
+        }
+        // 32 hex characters from the OS RNG. It only authorises the OWNER creation,
+        // which `setup_required` closes as soon as one admin exists.
+        use ring::rand::SecureRandom;
+        let mut bytes = [0u8; 16];
+        ring::rand::SystemRandom::new()
+            .fill(&mut bytes)
+            .map_err(|_| anyhow::anyhow!("the OS random generator refused the setup token"))?;
+        let token = hex::encode(bytes);
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('setup_token', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+            .bind(&token)
+            .execute(pool)
+            .await?;
+        // Printed to stdout exactly once per fresh install: it is a one-time
+        // bootstrap credential, useless after the owner exists.
+        println!("setup token: {token}");
+        Ok(())
     }
 
     pub fn pool(&self) -> &SqlitePool {
@@ -383,5 +439,74 @@ mod tests {
         let m = PasswordManagement::from_parts(false, "");
         assert_eq!(m.management, "unknown");
         assert!(m.sources.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod migration_tests {
+    use super::*;
+
+    /// A fresh database gets the whole schema, and a second run is a no-op: the
+    /// live database applies the same file, where every table already exists.
+    #[tokio::test]
+    async fn the_migration_creates_the_schema_and_is_idempotent() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let dir = std::env::temp_dir().join("portal-migration-test");
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        for table in ["local_users", "model_configs", "settings", "web_sessions", "api_keys", "conversations"] {
+            let n: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",
+            )
+            .bind(table)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(n, 1, "{table} missing");
+        }
+        // The tables the owner bootstrap needs are usable, not just present.
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('probe', 'x')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let _ = dir;
+    }
+
+    /// The token is created once, and never overwritten on the next boot.
+    #[tokio::test]
+    async fn the_setup_token_is_created_once() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        Database::ensure_setup_token(&pool).await.unwrap();
+        let first: String = sqlx::query_scalar("SELECT value FROM settings WHERE key='setup_token'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(first.len(), 32);
+        Database::ensure_setup_token(&pool).await.unwrap();
+        let second: String = sqlx::query_scalar("SELECT value FROM settings WHERE key='setup_token'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(first, second);
+    }
+
+    /// An install that already has an owner never gets a bootstrap token.
+    #[tokio::test]
+    async fn an_owner_disables_the_token() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO local_users (username, password_hash, is_admin, enabled, created_at) \
+             VALUES ('alice', 'x', 1, 1, '2026-01-01T00:00:00')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        Database::ensure_setup_token(&pool).await.unwrap();
+        let n: i64 = sqlx::query_scalar("SELECT count(*) FROM settings WHERE key='setup_token'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(n, 0);
     }
 }

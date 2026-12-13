@@ -19,6 +19,9 @@ export const dictAdmin: Record<string, string> = {
   "Filtrer le catalogue": "Filter the catalog",
   "Nom ou identifiant (ex : llama-3-8b, Qwen)": "Name or identifier (e.g. llama-3-8b, Qwen)",
   "Aucun modèle ne correspond.": "No model matches.",
+  "Aucun modèle pour l'instant.": "No model yet.",
+  "Ajoute-en un : bouton « Ajouter », ou onglet « Recherche » pour partir d'un dépôt Hugging Face.":
+    "Add one: the « Add » button, or the « Search » tab to start from a Hugging Face repository.",
   "Tout replier": "Collapse all",
   "Tout déplier": "Expand all",
   "Accès réservé aux administrateurs": "Administrators only",

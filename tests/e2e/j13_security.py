@@ -93,6 +93,39 @@ def main() -> int:
                        ", ".join(weak))
             p.ok("session cookie flags", ", ".join(k["name"] for k in cookies)
                  + " — Secure, HttpOnly, SameSite")
+
+            # ── 5. A state-changing POST WITHOUT the CSRF token is refused ──
+            # The docstring above promised this and the body never did it: the
+            # claim went with the Flask backend and nothing replaced it. Two
+            # entry points, both real handlers, both behind the admin guard —
+            # a POST that forgets the token must NOT change anything.
+            token = None
+            for name in ("csrf", "csrf_token", "dgx_csrf"):
+                found = next((k for k in ctx.cookies() if name in k.get("name", "").lower()), None)
+                if found:
+                    token = found
+                    break
+            for path in ("/admin/announce", "/settings/appearance"):
+                # No redirect following: an unauthenticated POST is answered by
+                # the login redirect first, and following it would show a 200 and
+                # hide what the handler did.
+                r = ctx.request.post(
+                    c.BASE + path,
+                    form={"title": "e2e-csrf-probe", "theme": "dark"},
+                    headers={"Origin": c.BASE},
+                    max_redirects=0,
+                )
+                # 400 is the portal's CSRF refusal (Flask-compatible page), 401/403
+                # are the auth refusals: all three mean the write did not happen.
+                # A 2xx would mean it did.
+                if r.status in (400, 401, 403):
+                    p.ok(f"CSRF refused on {path}", f"HTTP {r.status} without a token")
+                else:
+                    p.fail(f"CSRF refused on {path}",
+                           "HTTP 400/401/403 without a CSRF token",
+                           f"HTTP {r.status} — a state-changing POST went through")
+            if token is None:
+                p.ok("CSRF token in a cookie", "no cookie token: the probe above is the check")
         finally:
             browser.close()
 

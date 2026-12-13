@@ -532,7 +532,8 @@ decrypting first, with the passphrase from `BACKUP_PASSPHRASE` in `.env`:
 ```bash
 gpg --batch --decrypt --passphrase-file <(grep '^BACKUP_PASSPHRASE=' .env | cut -d= -f2-) \
     dgx-<stamp>.tar.gz.gpg | tar -xzf - -C /tmp/restore
-sha256sum -c dgx-<stamp>.tar.gz.gpg.sha256   # sits next to the archive, written over the copy on disk
+sha256sum -c dgx-<stamp>.tar.gz.gpg.sha256   # the sidecar sits next to the archive
+./scripts/restore-drill.sh                  # and proves the archive actually restores, written over the copy on disk
 ```
 
 Losing `BACKUP_PASSPHRASE` makes every archived secret unreadable; keep a copy

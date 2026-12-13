@@ -138,7 +138,10 @@ if [ "$DEST" != "s3" ] || [ -n "$UPLOAD_ERROR" ]; then
   install -m 0600 "$ARCHIVE" "$LOCAL_DIR/$NAME"
   # Written next to the installed copy, over that copy: verifying the file that
   # actually stays on disk is the only check that means anything.
-  sha256sum "$LOCAL_DIR/$NAME" | awk '{print $1}' > "$LOCAL_DIR/$NAME.sha256"
+  # `hash  filename`, NOT the bare hash: the runbook tells the operator to run
+  # `sha256sum -c`, and GNU refuses a file with only a digest ("no properly
+  # formatted checksum lines found"). Measured on the 2026-12-11 archive.
+  ( cd "$LOCAL_DIR" && sha256sum "$NAME" > "$NAME.sha256" )
   chmod 0600 "$LOCAL_DIR/$NAME.sha256"
   KEPT_LOCAL=1
 fi
@@ -146,10 +149,10 @@ fi
 # whatever the destination, so the fallback copies of a failed upload do not
 # pile up once S3 works again.
 if [ -d "$LOCAL_DIR" ]; then
-  find "$LOCAL_DIR" -maxdepth 1 -name 'dgx-*.tar.gz' -printf '%f\n' | sort -r | tail -n +"$((KEEP_LOCAL + 1))" \
-    | while read -r old; do rm -f "$LOCAL_DIR/$old"; echo "· purged (local): $old"; done
+  find "$LOCAL_DIR" -maxdepth 1 -name 'dgx-*.tar.gz*' ! -name '*.sha256' -printf '%f\n' | sort -r | tail -n +"$((KEEP_LOCAL + 1))" \
+    | while read -r old; do rm -f "$LOCAL_DIR/$old" "$LOCAL_DIR/$old.sha256"; echo "· purged (local): $old"; done
 fi
-LOCAL_COUNT=$(find "$LOCAL_DIR" -maxdepth 1 -name 'dgx-*.tar.gz' 2>/dev/null | wc -l)
+LOCAL_COUNT=$(find "$LOCAL_DIR" -maxdepth 1 -name 'dgx-*.tar.gz*' ! -name '*.sha256' 2>/dev/null | wc -l)
 
 echo "· orphan sweep of the generated files"
 docker exec portal-rs portal media-sweep || echo "  (sweep failed — see the portal logs)"

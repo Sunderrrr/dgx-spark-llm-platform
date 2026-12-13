@@ -13,9 +13,8 @@ postgres_data/
 
 # Databases & dumps
 *.db
-*.sqlite
-*.sqlite3
 *.sql
+*.sqlite3
 *.dump
 
 # Local backups / editor cruft
@@ -74,3 +73,7 @@ runtime/
 *.swo
 *~
 target/
+
+# Schema migrations are source, not artefacts: keep them next to the code
+!portal-rs/migrations/
+!portal-rs/migrations/*.sql

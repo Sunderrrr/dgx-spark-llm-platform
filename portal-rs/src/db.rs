@@ -122,7 +122,12 @@ impl Database {
     /// The setup token of a fresh install: generated once, stored, printed once.
     async fn ensure_setup_token(pool: &SqlitePool) -> Result<()> {
         let owner: Option<String> =
-            sqlx::query_scalar("SELECT username FROM local_users WHERE is_admin = 1 LIMIT 1")
+            sqlx::query_scalar(
+                // `enabled = 1`: the setup gate asks the same question, and a
+                // disabled admin counted as an owner would leave the token empty
+                // while `api_setup` still offers the form — a deadlock.
+                "SELECT username FROM local_users WHERE is_admin = 1 AND enabled = 1 LIMIT 1",
+            )
                 .fetch_optional(pool)
                 .await
                 .ok()
@@ -130,12 +135,14 @@ impl Database {
         if owner.is_some() {
             return Ok(());
         }
+        // A read that FAILS is not an absent token: treating the two the same
+        // overwrote a token the operator already had in hand. The error is fatal
+        // here on purpose — the next boot retries.
         let existing: Option<String> =
             sqlx::query_scalar("SELECT value FROM settings WHERE key = 'setup_token'")
                 .fetch_optional(pool)
                 .await
-                .ok()
-                .flatten();
+                .map_err(|e| anyhow::anyhow!("cannot read the setup token: {e}"))?;
         if existing.as_deref().is_some_and(|v| !v.trim().is_empty()) {
             return Ok(());
         }
@@ -450,7 +457,13 @@ mod migration_tests {
     /// live database applies the same file, where every table already exists.
     #[tokio::test]
     async fn the_migration_creates_the_schema_and_is_idempotent() {
-        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        // ONE connection: an in-memory SQLite gives a separate database per
+        // connection, so a shared pool would test several different schemas.
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
         let dir = std::env::temp_dir().join("portal-migration-test");
         sqlx::migrate!("./migrations").run(&pool).await.unwrap();
         for table in ["local_users", "model_configs", "settings", "web_sessions", "api_keys", "conversations"] {
@@ -463,6 +476,13 @@ mod migration_tests {
             .unwrap();
             assert_eq!(n, 1, "{table} missing");
         }
+        // THE CLAIM THAT PROTECTS THE LIVE DATABASE: the same DDL runs a second
+        // time without failing, on a schema that already exists. Running the
+        // migration once only proves it works on an empty file.
+        sqlx::raw_sql(include_str!("../migrations/0001_init.sql"))
+            .execute(&pool)
+            .await
+            .expect("the migration must be repeatable on an existing schema");
         // The tables the owner bootstrap needs are usable, not just present.
         sqlx::query("INSERT INTO settings (key, value) VALUES ('probe', 'x')")
             .execute(&pool)
@@ -474,7 +494,11 @@ mod migration_tests {
     /// The token is created once, and never overwritten on the next boot.
     #[tokio::test]
     async fn the_setup_token_is_created_once() {
-        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
         sqlx::migrate!("./migrations").run(&pool).await.unwrap();
         Database::ensure_setup_token(&pool).await.unwrap();
         let first: String = sqlx::query_scalar("SELECT value FROM settings WHERE key='setup_token'")
@@ -493,7 +517,11 @@ mod migration_tests {
     /// An install that already has an owner never gets a bootstrap token.
     #[tokio::test]
     async fn an_owner_disables_the_token() {
-        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
         sqlx::migrate!("./migrations").run(&pool).await.unwrap();
         sqlx::query(
             "INSERT INTO local_users (username, password_hash, is_admin, enabled, created_at) \

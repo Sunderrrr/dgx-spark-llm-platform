@@ -116,7 +116,21 @@ export function ModelsTab({ data, act, actionDisabled, setConfirmAction }: Admin
   const ocrCfgs = (data?.ocr_cfgs ?? []).filter((cfg) => match(cfg.name, cfg.hf_model_id));
   const voiceCfgs = (data?.voice_cfgs ?? []).filter((cfg) => match(cfg.name, cfg.repo_id));
   const imageCfgs = (data?.image_model_ids ?? []).filter((cfg) => match(cfg.name, cfg.hf_model_id));
-  const emptyCatalog = <Text type="supporting" color="secondary">{t("Aucun modèle ne correspond.")}</Text>;
+  // Two different empty states, told apart on purpose: "nothing matches" is a
+  // filter result, "no model yet" is a FRESH INSTALL — and the second one used to
+  // say the first, with no way forward. A new install has an empty catalogue
+  // (nothing seeds it), so this is the first screen an operator sees.
+  const filterActive = q.length > 0;
+  const emptyCatalog = filterActive ? (
+    <Text type="supporting" color="secondary">{t("Aucun modèle ne correspond.")}</Text>
+  ) : (
+    <VStack gap={2} vAlign="start">
+      <Text type="supporting" color="secondary">{t("Aucun modèle pour l'instant.")}</Text>
+      <Text type="supporting" color="secondary">
+        {t("Ajoute-en un : bouton « Ajouter », ou onglet « Recherche » pour partir d'un dépôt Hugging Face.")}
+      </Text>
+    </VStack>
+  );
 
   return (
     <VStack gap={6}>

@@ -233,6 +233,49 @@ async fn seal_secrets(db_url: &str, seal: bool, only: Option<&str>) -> i32 {
         }
         println!("{table}.{column}: {sealed} {}", if seal { "sealed" } else { "opened" });
     }
+    // `settings` is NOT a secret column: it holds the SMTP port next to the SMTP
+    // password. Sealing by table would encrypt the port and break every reader
+    // that does not decrypt, so the migration walks the explicit credential list.
+    if only.is_none() || only == Some("settings") {
+        let (mut sealed, mut failed) = (0usize, 0usize);
+        for key in crate::config_store::SECRET_KEYS {
+            let stored: Option<String> =
+                match sqlx::query_scalar("SELECT value FROM settings WHERE key = ?").bind(key).fetch_optional(&pool).await {
+                    Ok(v) => v,
+                    Err(e) => {
+                        eprintln!("settings: {e}");
+                        return 1;
+                    }
+                };
+            let Some(stored) = stored else { continue };
+            if stored.is_empty() {
+                continue;
+            }
+            let already = stored.starts_with("v1:");
+            if seal == already {
+                continue;
+            }
+            let new_value =
+                if seal { sb.seal("settings.value", &stored) } else { sb.open("settings.value", &stored) };
+            if seal && new_value == stored {
+                failed += 1;
+                continue;
+            }
+            match sqlx::query("UPDATE settings SET value = ? WHERE key = ?")
+                .bind(&new_value)
+                .bind(key)
+                .execute(&pool)
+                .await
+            {
+                Ok(r) if r.rows_affected() == 1 => sealed += 1,
+                _ => failed += 1,
+            }
+        }
+        if failed > 0 {
+            eprintln!("settings.value: {failed} FAILED (left untouched)");
+        }
+        println!("settings.value: {sealed} {}", if seal { "sealed" } else { "opened" });
+    }
     0
 }
 

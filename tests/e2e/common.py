@@ -210,6 +210,14 @@ def login(page, p: "Journey | None" = None) -> None:
     """
     check_demo(USER)
     page.goto(f"{BASE}/login", wait_until="domcontentloaded")
+    # Hydration first, fills second: on a desktop session encoding video (NoMachine
+    # took 33 % of a core while this ran), the bundle can land well after the DOM,
+    # and every refill below then feeds nothing. Bounded, and silent on timeout:
+    # the loop underneath is what actually decides.
+    try:
+        page.wait_for_load_state("networkidle", timeout=30000)
+    except Exception:
+        pass
     user_field = page.locator('input[type="text"]').first
     password_field = page.locator('input[type="password"]').first
     submit = page.get_by_role("button", name=re.compile(r"^(Se connecter|Sign in)$", re.I)).first
@@ -231,7 +239,7 @@ def login(page, p: "Journey | None" = None) -> None:
             password_field.click()
             password_field.fill(password())
             try:
-                page.wait_for_function(submit_enabled, timeout=8000)
+                page.wait_for_function(submit_enabled, timeout=15000)
                 break
             except Exception:
                 continue

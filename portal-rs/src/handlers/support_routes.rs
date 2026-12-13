@@ -141,19 +141,31 @@ pub(crate) fn model_sees(args: &str, engine: &str) -> bool {
 /// `_playground_model_limits` and `_playground_model_vision`: each catalog
 /// entry's window and whether it sees; `auto-model` inherits the running model's.
 pub(crate) async fn model_windows(state: &AppState, running: &[String]) -> Result<(serde_json::Map<String, Value>, serde_json::Map<String, Value>), sqlx::Error> {
-    let rows: Vec<(Option<String>, Option<String>, Option<String>)> =
-        sqlx::query_as("SELECT name, vllm_args, engine FROM model_configs").fetch_all(state.db.pool()).await?;
+    // `hf_model_id` comes along: the runner reports a local GGUF under its
+    // `local:` id, which is what the browser asks about, so indexing the maps by
+    // the catalogue name alone left the playground without the model's window and
+    // without its vision flag (image input stayed hidden).
+    let rows: Vec<(Option<String>, Option<String>, Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT name, hf_model_id, vllm_args, engine FROM model_configs")
+            .fetch_all(state.db.pool())
+            .await?;
     let auto = std::env::var("AUTO_MODEL_NAME").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "auto-model".to_string());
     let mut limits = serde_json::Map::new();
     let mut vision = serde_json::Map::new();
-    for (name, args, engine) in &rows {
+    for (name, hf_id, args, engine) in &rows {
         let name = name.clone().unwrap_or_default();
         let args = args.as_deref().unwrap_or("");
         let engine = engine.as_deref().filter(|e| !e.is_empty()).unwrap_or("vllm");
-        if let Some(ctx) = health::effective_ctx(args, engine).filter(|c| *c != 0) {
-            limits.insert(name.clone(), json!(ctx));
+        let sees = json!(model_sees(args, engine));
+        for key in [name, hf_id.clone().unwrap_or_default()] {
+            if key.is_empty() {
+                continue;
+            }
+            if let Some(ctx) = health::effective_ctx(args, engine).filter(|c| *c != 0) {
+                limits.insert(key.clone(), json!(ctx));
+            }
+            vision.insert(key, sees.clone());
         }
-        vision.insert(name, json!(model_sees(args, engine)));
     }
     if let Some(first) = running.first() {
         if let Some(ctx) = limits.get(first).filter(|v| keys::truthy(v)).cloned() {

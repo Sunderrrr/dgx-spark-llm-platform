@@ -163,7 +163,11 @@ impl Database {
         })
     }
 
-    /// Read a setting from the database
+    /// Read a setting from the database, decrypted when it is a credential.
+    ///
+    /// Sealing is a property of the key, not of the column: `open_value` returns a
+    /// value that carries no `v1:` envelope unchanged, so this accessor stays
+    /// correct for `cfg_smtp_port` and for a database that is not migrated yet.
     pub async fn get_setting(&self, key: &str) -> Result<Option<String>> {
         let row: Option<(String,)> = sqlx::query_as(
             "SELECT value FROM settings WHERE key = ?"
@@ -172,7 +176,7 @@ impl Database {
         .fetch_optional(&self.pool)
         .await?;
 
-        Ok(row.map(|(v,)| v))
+        Ok(row.map(|(v,)| crate::config_store::open_value(&v)))
     }
 
     /// A setting that is set: an empty or blank value counts as unset, like
@@ -300,10 +304,16 @@ impl Database {
 
     /// model_configs (engine, vllm_args) of a catalog model.
     pub async fn model_config(&self, name: &str) -> Result<Option<(Option<String>, Option<String>)>> {
-        Ok(sqlx::query_as("SELECT engine, vllm_args FROM model_configs WHERE name = ?")
-            .bind(name)
-            .fetch_optional(&self.pool)
-            .await?)
+        // The runner reports the model it was given, which for a local GGUF is the
+        // `local:` id, not the catalogue name the admin typed. Matching both is what
+        // keeps the dashboard showing the real context (it fell back to 32k/16k).
+        Ok(sqlx::query_as(
+            "SELECT engine, vllm_args FROM model_configs WHERE name = ? OR hf_model_id = ?",
+        )
+        .bind(name)
+        .bind(name)
+        .fetch_optional(&self.pool)
+        .await?)
     }
 
     /// stats.accumulate_generated_tokens, READ-ONLY: the same total, never

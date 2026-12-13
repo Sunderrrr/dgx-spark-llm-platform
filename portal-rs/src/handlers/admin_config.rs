@@ -50,8 +50,10 @@ fn web() -> String {
     std::env::var("DGX_WEB").unwrap_or_else(|_| "https://example.org".into()).trim_end_matches('/').to_string()
 }
 
+/// A configured value, decrypted. Every read of a `cfg_` setting goes through
+/// `config_store`, so sealing the credentials does not blind the panel.
 async fn stored(pool: &sqlx::SqlitePool, name: &str) -> String {
-    sqlx::query_scalar::<_, String>("SELECT value FROM settings WHERE key=?").bind(format!("cfg_{name}")).fetch_optional(pool).await.ok().flatten().unwrap_or_default()
+    crate::config_store::get_or(pool, &format!("cfg_{name}"), "").await
 }
 
 /// GET|POST /admin/config - the settings and where each comes from; a POST
@@ -115,13 +117,16 @@ pub async fn admin_config_post(State(state): State<AppState>, headers: HeaderMap
             .map(|v| !crate::memory::py_strip(v).is_empty())
             .unwrap_or(false);
         if current != new_destination && secret_stored && !secret_resent {
-            return Json(json!({
-                "ok": false,
-                "error": format!(
-                    "Changer {destination} alors qu'un {secret} est enregistré enverrait ce secret à une nouvelle destination : ressaisis le secret dans le même formulaire."
-                )
-            }))
-            .into_response();
+            return (
+                axum::http::StatusCode::CONFLICT,
+                Json(json!({
+                    "ok": false,
+                    "error": format!(
+                        "Changer {destination} alors qu'un {secret} est enregistré enverrait ce secret à une nouvelle destination : ressaisis le secret dans le même formulaire."
+                    )
+                })),
+            )
+                .into_response();
         }
         let local_http = new_destination
             .strip_prefix("http://")
@@ -133,11 +138,14 @@ pub async fn admin_config_post(State(state): State<AppState>, headers: HeaderMap
                     || authority.starts_with("127.0.0.1:")
             });
         if destination == "oidc_metadata_url" && secret_stored && !new_destination.starts_with("https://") && !local_http {
-            return Json(json!({
-                "ok": false,
-                "error": "Une métadonnées OIDC doit être en https quand un secret client est enregistré."
-            }))
-            .into_response();
+            return (
+                axum::http::StatusCode::CONFLICT,
+                Json(json!({
+                    "ok": false,
+                    "error": "Une métadonnée OIDC doit être en https quand un secret client est enregistré."
+                })),
+            )
+                .into_response();
         }
     }
     let mut changed = 0;
@@ -150,10 +158,44 @@ pub async fn admin_config_post(State(state): State<AppState>, headers: HeaderMap
             continue;
         }
         let key = format!("cfg_{name}");
+        // The credentials are sealed on the way in; the rest stay readable.
+        let value = if secret && !value.is_empty() && value != CLEAR {
+            crate::config_store::seal_value(&value)
+        } else {
+            value
+        };
         if !value.is_empty() && value != CLEAR {
             let _ = sqlx::query("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(&key).bind(&value).execute(pool).await;
         } else {
             let _ = sqlx::query("DELETE FROM settings WHERE key=?").bind(&key).execute(pool).await;
+        }
+    }
+    // The https rule used to live inside the per-field loop, so it only fired when
+    // the URL and the secret arrived in the same request. Saving the metadata URL
+    // first, then the client secret, stored an http pair and never re-validated it.
+    // The final state is what leaves this handler, so the final state is what is
+    // checked (audit run-5, high).
+    let final_secret = stored(pool, "oidc_client_secret").await;
+    if !final_secret.is_empty() {
+        let url = stored(pool, "oidc_metadata_url").await;
+        let local_http = url
+            .strip_prefix("http://")
+            .and_then(|rest| rest.split('/').next())
+            .is_some_and(|authority| {
+                authority == "localhost"
+                    || authority.starts_with("localhost:")
+                    || authority == "127.0.0.1"
+                    || authority.starts_with("127.0.0.1:")
+            });
+        if !url.is_empty() && !url.starts_with("https://") && !local_http {
+            return (
+                axum::http::StatusCode::CONFLICT,
+                Json(json!({
+                    "ok": false,
+                    "error": "La métadonnée OIDC doit être en https tant qu'un secret client est enregistré."
+                })),
+            )
+                .into_response();
         }
     }
     crate::sessions::log_audit(pool, &s.username, "config.modifiee", &format!("{changed} valeur(s) — LDAP/SSO/SMTP/sécurité")).await;

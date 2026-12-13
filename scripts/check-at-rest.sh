@@ -23,8 +23,24 @@ fi
 
 docker run --rm -v "$VOL":/data python:3.12-slim python3 -c '
 import sqlite3, sys
-rows = [r[0] for r in sqlite3.connect("/data/portal.db").execute("SELECT key_value FROM api_keys")]
-plain = [v for v in rows if not v.startswith("v1:")]
-print(f"sealed: {len(rows) - len(plain)} / {len(rows)}")
-sys.exit(1 if plain else 0)
+# Two rule sets, and the difference matters: every api_keys value is a credential,
+# while `settings` mixes the SMTP port with the SMTP password. Sealing the whole
+# column would encrypt the port and break the readers, so the gate names the seven
+# keys the admin form marks `secret = true` (config_store::SECRET_KEYS).
+SECRET_SETTINGS = (
+    "cfg_ldap_bind_pw", "cfg_oidc_client_secret", "cfg_smtp_pass",
+    "cfg_discord_webhook_url", "cfg_discord_bot_token",
+    "cfg_discord_client_secret", "cfg_s3_secret_key",
+)
+db = sqlite3.connect("/data/portal.db")
+keys = [r[0] for r in db.execute("SELECT key_value FROM api_keys")]
+plain_keys = [v for v in keys if not v.startswith("v1:")]
+q = "SELECT key, value FROM settings WHERE key IN (%s)" % ",".join("?" * len(SECRET_SETTINGS))
+rows = [(k, v) for k, v in db.execute(q, SECRET_SETTINGS) if v]
+plain_settings = [k for k, v in rows if not v.startswith("v1:")]
+print(f"api_keys: {len(keys) - len(plain_keys)} / {len(keys)} sealed")
+print(f"settings: {len(rows) - len(plain_settings)} / {len(rows)} sealed")
+for k in plain_settings:
+    print(f"  in clear: {k}")
+sys.exit(1 if plain_keys or plain_settings else 0)
 '

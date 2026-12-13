@@ -22,7 +22,9 @@ pub fn admin_url() -> String {
 
 /// `instance_config.setting(name)`: the stored `cfg_<name>`, else the default.
 async fn setting(pool: &SqlitePool, name: &str, default: &str) -> String {
-    let v: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key=?").bind(format!("cfg_{name}")).fetch_optional(pool).await.ok().flatten();
+    // Through the boundary: these keys are credentials as often as they are
+    // hosts, and a sealed value must not reach an LDAP bind or an SMTP login.
+    let v: Option<String> = crate::config_store::get(pool, &format!("cfg_{name}")).await;
     v.filter(|v| !v.is_empty()).unwrap_or_else(|| default.to_string())
 }
 

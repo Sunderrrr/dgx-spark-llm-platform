@@ -42,8 +42,11 @@ fi
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 echo "· decrypt"
-gpg --batch --yes --quiet --pinentry-mode loopback --passphrase "$PASS" \
-    --output "$WORK/archive.tar.gz" --decrypt "$ARCHIVE" 2>/dev/null \
+# The passphrase goes through a file descriptor, never through argv: `gpg
+# --passphrase X` is readable by any local user from `ps` or /proc/<pid>/cmdline,
+# and the passphrase opens every archive.
+gpg --batch --yes --quiet --pinentry-mode loopback --passphrase-fd 3 \
+    --output "$WORK/archive.tar.gz" --decrypt "$ARCHIVE" 3<<<"$PASS" 2>/dev/null \
   || { echo "  ✗ decryption failed"; exit 1; }
 echo "  ✓ decrypted ($(du -h "$WORK/archive.tar.gz" | cut -f1))"
 echo "· unpack"

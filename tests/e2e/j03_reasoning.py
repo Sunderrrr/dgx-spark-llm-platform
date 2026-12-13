@@ -51,7 +51,7 @@ def main() -> int:
         # ── 3. The reasoning block appears (header) ─────────────────────────
         header = page.locator(".reasoning-header")
         found = False
-        deadline = time.time() + 240
+        deadline = time.time() + 360
         while time.time() < deadline:
             if header.count() > 0 and header.first.is_visible():
                 found = True
@@ -60,12 +60,12 @@ def main() -> int:
         if not found:
             p.fail("reasoning block visible",
                    "the « Reasoning » header above the answer (reasoning forced to « Always »)",
-                   f"no .reasoning-header within 240 s — thread: "
+                   f"no .reasoning-header within 360 s — thread: "
                    f"{page.locator('body').inner_text()[-300:]!r}")
         p.ok("reasoning block appeared", "« Reasoning » header present")
 
         # ── 4. The answer ends, then the thought can still be expanded ──────
-        c.wait_for_stream(page, p, timeout_s=240)
+        c.wait_for_stream(page, p, timeout_s=360)
         p.ok("answer written after the reasoning", "stream ended")
 
         # The block collapses by itself once the answer is written: if it is

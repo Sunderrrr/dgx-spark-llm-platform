@@ -111,6 +111,31 @@ skip_busy() {
   BUSY_SKIPS+=("$1")
 }
 
+
+# ── Retry for a model-dependent journey: one account, not two ──────
+run_check_retry() {
+  # The first attempt already counted a failure; a green retry withdraws it, so
+  # the run reports the journey once and only a SECOND failure stands.
+  local label="$1"; shift; local limit="$1"; shift
+  local file; file=$(log_path "$label")
+  local t0 t1 rc
+  t0=$(date +%s)
+  timeout --foreground "$limit" "$@" >"$file" 2>&1
+  rc=$?
+  t1=$(date +%s)
+  if [ "$rc" -eq 0 ]; then
+    GROUP_TOTAL=$((GROUP_TOTAL - 1))
+    FAILURES=("${FAILURES[@]/$label}")
+    # shellcheck disable=SC2206  # word splitting is intended: drop empty entries
+    FAILURES=(${FAILURES[@]})
+    printf '  %s✓%s %s — passed on retry (%s s)\n' "$GREEN" "$RST" "$label" "$((t1 - t0))"
+    return 0
+  fi
+  printf '  %s✗%s %s — failed twice (exit %s), it is not a coin flip\n' "$RED" "$RST" "$label" "$rc"
+  printf '     full log: %s\n' "$file"
+  return 1
+}
+
 # ── Run one check, bounded in time, logged ──────────────────────────────────
 run_check() {
   # run_check <label> <timeout_s> <command…>
@@ -416,7 +441,19 @@ if group_wanted 3; then
       fi
     fi
     before=$(model_state); since=$(date +%s)
-    run_check "$label" "$limit" "$PYTHON_E2E" "tests/e2e/$name.py"
+    # A MODEL-DEPENDENT journey is nondeterministic by nature: the same prompt can
+    # call the search tool or answer from memory, and a template can refuse the
+    # answer. One retry, accounted ONCE — a systematic break fails twice, a coin
+    # flip does not turn the run red (measured 2026-12-13: « web search » red
+    # inside the suite, green standalone, same code).
+    if [[ "$flags" == *m* ]]; then
+      run_check "$label" "$limit" "$PYTHON_E2E" "tests/e2e/$name.py" || {
+        echo "     ↻ one retry: model-dependent journey"
+        run_check_retry "$label" "$limit" "$PYTHON_E2E" "tests/e2e/$name.py"
+      }
+    else
+      run_check "$label" "$limit" "$PYTHON_E2E" "tests/e2e/$name.py"
+    fi
     after=$(model_state)
     # A model-dependent journey that failed WHILE the queue was saturated did not
     # prove anything about the code: re-measure, and if the load rose above the

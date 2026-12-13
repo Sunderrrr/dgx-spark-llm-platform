@@ -49,7 +49,9 @@ impl Config {
                 .await
                 .ok()
                 .flatten();
-            values.insert(name, raw.unwrap_or_default().trim().to_string());
+            // `cfg_s3_secret_key` is sealed: open it here, or every upload signs
+            // with a ciphertext and fails authentication.
+            values.insert(name, crate::config_store::open_value(&raw.unwrap_or_default()).trim().to_string());
         }
         Self::from_values(&values)
     }

@@ -11,7 +11,7 @@ pub fn api() -> String {
 }
 
 pub(crate) async fn setting(pool: &SqlitePool, key: &str) -> String {
-    sqlx::query_scalar::<_, String>("SELECT value FROM settings WHERE key=?").bind(key).fetch_optional(pool).await.ok().flatten().unwrap_or_default()
+    crate::config_store::get(pool, key).await.unwrap_or_default()
 }
 
 /// `_discord_announce(kind, a, b)`: the four announcement kinds, in French.

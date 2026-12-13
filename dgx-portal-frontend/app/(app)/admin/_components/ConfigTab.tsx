@@ -209,8 +209,13 @@ export function ConfigTab() {
         body: body.toString(),
       });
       const d = await r.json().catch(() => ({}));
+      // The server explains a refusal (a destination move without the secret, a
+      // non-https OIDC metadata URL); showing only "échec" left the admin with no
+      // way to comply. The message is server-side French, like the other refusals.
       showToast({
-        body: d?.ok ? t("{s} : enregistré.").replace("{s}", t(section.title)) : t("Échec de l'enregistrement"),
+        body: d?.ok
+          ? t("{s} : enregistré.").replace("{s}", t(section.title))
+          : (typeof d?.error === "string" && d.error) || t("Échec de l'enregistrement"),
         type: d?.ok ? "info" : "error",
       });
       if (d?.ok) {

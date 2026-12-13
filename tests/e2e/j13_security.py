@@ -99,12 +99,16 @@ def main() -> int:
             # claim went with the Flask backend and nothing replaced it. Two
             # entry points, both real handlers, both behind the admin guard —
             # a POST that forgets the token must NOT change anything.
+            # The token the API hands out: the positive control for the two
+            # refusals above. Without it, a journey that refuses everything would
+            # still look green.
             token = None
-            for name in ("csrf", "csrf_token", "dgx_csrf"):
-                found = next((k for k in ctx.cookies() if name in k.get("name", "").lower()), None)
-                if found:
-                    token = found
-                    break
+            r = ctx.request.get(c.BASE + "/api/csrf", max_redirects=0)
+            if r.status == 200:
+                try:
+                    token = (r.json() or {}).get("token")
+                except Exception:  # noqa: BLE001 - a body that is not JSON is no token
+                    token = None
             for path in ("/admin/announce", "/settings/appearance"):
                 # No redirect following: an unauthenticated POST is answered by
                 # the login redirect first, and following it would show a 200 and
@@ -124,8 +128,22 @@ def main() -> int:
                     p.fail(f"CSRF refused on {path}",
                            "HTTP 400/401/403 without a CSRF token",
                            f"HTTP {r.status} — a state-changing POST went through")
-            if token is None:
-                p.ok("CSRF token in a cookie", "no cookie token: the probe above is the check")
+            if token:
+                r = ctx.request.post(
+                    c.BASE + "/settings/appearance",
+                    form={"theme": "dark", "csrf_token": token},
+                    headers={"Origin": c.BASE},
+                    max_redirects=0,
+                )
+                if r.status in (200, 204, 302, 303):
+                    p.ok("CSRF accepted WITH the token", f"HTTP {r.status} — the control passes")
+                else:
+                    p.fail("CSRF accepted WITH the token",
+                           "a 2xx/3xx when the token is supplied",
+                           f"HTTP {r.status} — the platform may refuse every write")
+            else:
+                p.fail("CSRF token issued", "GET /api/csrf returns a token",
+                       f"HTTP {r.status} without a usable token")
         finally:
             browser.close()
 

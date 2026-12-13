@@ -34,6 +34,7 @@
 
 set -eu
 
+MANIFEST_DIR="${MANIFEST_DIR:-/var/backups/dgx/manifests}"
 LOCAL_DIR=/var/backups/dgx/archives
 STATE=/var/backups/dgx/state.json
 STAMP=$(date +%Y-%m-%d_%H%M)
@@ -147,11 +148,19 @@ fi
 # checked by size.
 if [ -f "$LOCAL_DIR/$NAME" ]; then
   ( cd "$LOCAL_DIR" && sha256sum "$NAME" > "$NAME.sha256" )
+  chmod 0600 "$LOCAL_DIR/$NAME.sha256"
 else
-  install -d -m 0700 "$LOCAL_DIR"
-  ( cd "$LOCAL_DIR" && printf '%s  %s\n' "$(sha256sum "$ARCHIVE" | awk '{print $1}')" "$NAME" > "$NAME.sha256" )
+  # The archive went to S3 only: its digest belongs in the MANIFEST directory,
+  # pruned with the bucket's own retention. A sidecar sitting next to an archive
+  # that is not there accumulates one orphan per night and makes `sha256sum -c`
+  # in that directory fail for every unknown file.
+  install -d -m 0700 "$MANIFEST_DIR"
+  printf '%s  %s\n' "$(sha256sum "$ARCHIVE" | awk '{print $1}')" "$NAME" > "$MANIFEST_DIR/$NAME.sha256"
+  chmod 0600 "$MANIFEST_DIR/$NAME.sha256"
+  find "$MANIFEST_DIR" -maxdepth 1 -name 'dgx-*.tar.gz.gpg.sha256' -printf '%f
+' | sort -r \
+    | tail -n +"$((KEEP_S3 + 1))" | while read -r old; do rm -f "$MANIFEST_DIR/$old"; done
 fi
-chmod 0600 "$LOCAL_DIR/$NAME.sha256"
 # Retention: the KEEP_LOCAL most recent archives (one per night) — applied
 # whatever the destination, so the fallback copies of a failed upload do not
 # pile up once S3 works again.

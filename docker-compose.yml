@@ -124,7 +124,11 @@ services:
       - ./litellm/litellm_inflight.py:/app/dgx_inflight.py:ro
       # Turns `reasoning_effort` into thinking (see config.yaml callbacks).
       - ./litellm/thinking_effort.py:/app/dgx_thinking.py:ro
-      - ./runtime:/run/dgx
+      # NOT the whole `runtime/`: that tree also carries `validation/demande.txt`,
+      # the file `dgx-validation.path` watches to start a ROOT validation run. A
+      # process that drives a browser over third-party pages had write access to a
+      # privileged control input (audit run-6, M3). It gets its own state directory.
+      - ./runtime/litellm:/run/dgx
     environment:
       PYTHONPATH: /app
       DGX_INFLIGHT_DB: /run/dgx/inflight.db
@@ -328,7 +332,7 @@ services:
       TZ_DISPLAY: Europe/Paris
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?LITELLM_MASTER_KEY must be set in .env (run setup.sh)}
       PUBLIC_API_URL: ${DGX_API:?set DGX_API in .env (see .env.example)}/v1
-      DGX_INFLIGHT_DB: /run/dgx/inflight.db
+      DGX_INFLIGHT_DB: /run/dgx/litellm/inflight.db
       # Media sidecars, same addresses as the rest of the stack.
       OCR_URL: http://ocr:8000/v1
       VOICE_URL: http://voice:8004
@@ -342,8 +346,10 @@ services:
       CRAWL4AI_URL: http://crawl4ai:11235
     volumes:
       - portal_data:/app/data
-      # The LiteLLM callback's in-flight requests, READ-ONLY.
-      - ./runtime:/run/dgx:ro
+      # The LiteLLM callback's in-flight requests, READ-ONLY, from the gateway's
+      # own directory. The portal keeps the whole `runtime/` for the validation
+      # logs it writes; the gateway no longer does (audit run-6, M3).
+      - ./runtime/litellm:/run/dgx/litellm:ro
       # The validation run's request file and log (admin_config.rs), the host
       # monitor's state and the backups' state (admin_directory.rs).
       - ./runtime/validation:/run/dgx/validation

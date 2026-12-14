@@ -109,12 +109,15 @@ the cause, or say in the pull request why the check itself is wrong.
 ## Conventions
 
 - **Commits** — [Conventional Commits](https://www.conventionalcommits.org/), in
-  French, scoped to the area: `fix(portail): …`, `fix(frontend): …`,
-  `fix(runner): …`, `docs(securite): …`, `chore(infra): …`. The subject line says
+  **English** (the log is public and read by deployers who do not speak French),
+  scoped to the area: `fix(portail): …`, `fix(frontend): …`,
+  `fix(runner): …`, `docs(security): …`, `chore(infra): …`. The subject line says
   what changed. The body says **why**, and includes the measurement that proves it
   when the change is a fix. Small, reviewable commits beat one large one.
-- **Comments and code identifiers** — French, because the operators and the
-  users are French-speaking. Comments explain the *why* and the non-obvious
+- **Comments and code identifiers** — **English**: the repository is public and
+  deployer-neutral, so identifiers, comments, docstrings, logs and test names are
+  English even next to legacy French code. Only what a user READS is bilingual.
+  Gate: `scripts/check-english.py`. Comments explain the *why* and the non-obvious
   measurement, not the *what*.
 - **UI strings** — French first, then the English translation. A user-visible
   string goes through the translation layer. `scripts/check-i18n.py` (run by the
@@ -132,7 +135,7 @@ the cause, or say in the pull request why the check itself is wrong.
 ## Repository layout
 
 Top level: `portal-rs/` (Rust API), `dgx-portal-frontend/` (Next.js app),
-`vllm-runner/` (host model-lifecycle daemon), `systemd/` (units),
+`vllm-runner-rs/` (host model-lifecycle daemon), `systemd/` (units),
 `monitoring/` (host-side checks and backups), one directory per media sidecar
 (`ocr/`, `voice/`, `voice-qwen/`, `asr/`, `image-gen/`),
 `scripts/` (developer tooling), `assets/` (README screenshots).

@@ -2105,7 +2105,7 @@ export default function PlaygroundPage({
               setIsSettingsOpen={setIsSettingsOpen}
               settings={settings}
               setSettings={setSettings}
-              context={modelLimits[model]}
+              context={modelOutputs[model]}
               systemProvenance={systemProvenance}
               setSystemProvenance={setSystemProvenance}
             />

@@ -5,6 +5,16 @@
 //! ~15 s slices, minutes for the biggest prompts). The last list seen is kept
 //! for `GRACE` after the last successful probe; a probe that answers with an
 //! empty list clears it at once — that one IS proof of absence.
+/// The engines the runner can start. ONE list: the admin form, the UI and
+/// `docs/architecture.md` had three different sets, and an `edge0` entry was
+/// silently coerced to `vllm` because the admin knew five of the six.
+pub const ENGINES: [&str; 6] = ["vllm", "vllm-docker", "llamacpp", "ds4", "exllamav3", "edge0"];
+
+/// Is this an engine the runner knows?
+pub fn engine_known(name: &str) -> bool {
+    ENGINES.contains(&name)
+}
+
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 

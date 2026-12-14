@@ -197,6 +197,7 @@ mod tests {
         // 32 bytes, base64url, no padding: 43 characters.
         let key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([3u8; 32]);
         assert_eq!(key.len(), 43);
+        let _env = crate::envlock::take();
         std::env::set_var("PORTAL_DB_KEY", &key);
         let parsed = SecretBox::from_env();
         std::env::remove_var("PORTAL_DB_KEY");
@@ -205,6 +206,7 @@ mod tests {
 
     #[test]
     fn a_bad_key_length_is_an_error_not_a_silent_plaintext() {
+        let _env = crate::envlock::take();
         std::env::set_var("PORTAL_DB_KEY", "AAAA");
         assert!(SecretBox::from_env().is_err());
         std::env::remove_var("PORTAL_DB_KEY");

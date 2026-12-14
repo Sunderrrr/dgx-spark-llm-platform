@@ -106,9 +106,14 @@ pub async fn admin_model_add(State(state): State<AppState>, headers: HeaderMap, 
     let name = catalog_name(&field(&form, "name"));
     let hf_id = field(&form, "hf_model_id");
     let args = field(&form, "vllm_args");
-    let mut engine = crate::memory::py_strip(form.get("engine").map(String::as_str).unwrap_or("vllm")).to_lowercase();
-    if !["vllm", "vllm-docker", "llamacpp", "ds4", "exllamav3"].contains(&engine.as_str()) {
-        engine = "vllm".into();
+    let engine = crate::memory::py_strip(form.get("engine").map(String::as_str).unwrap_or("vllm")).to_lowercase();
+    // Refused, not coerced: an `edge0` entry used to become `vllm` without a word,
+    // and the launch then failed for a reason nobody could see (audit run-6, M1).
+    if !crate::models::engine_known(&engine) {
+        return json_error(
+            &format!("Moteur inconnu : « {} ». Connus : {}.", engine, crate::models::ENGINES.join(", ")),
+            StatusCode::BAD_REQUEST,
+        );
     }
     if name.is_empty() || hf_id.is_empty() {
         return json_error("Nom et HF model ID requis.", StatusCode::BAD_REQUEST);

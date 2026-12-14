@@ -65,3 +65,5 @@ pub struct AppState {
     /// LiteLLM's database (consumption), None when LITELLM_DATABASE_URL is unset.
     pub spend: Option<sqlx::PgPool>,
 }
+
+pub mod envlock;

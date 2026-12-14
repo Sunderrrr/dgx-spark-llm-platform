@@ -22,10 +22,21 @@ SERVICES=${*:-"portal-rs dgx-portal-frontend"}
 # able to write its log and its in-flight database, both on the shared runtime
 # directory. Done before recreating the container, so a rebuild cannot bring the
 # crash loop back ("can't create /run/dgx/litellm.log").
-install -d -m 1777 runtime
-touch runtime/litellm.log runtime/inflight.db
-chown 65532:65532 runtime/litellm.log runtime/inflight.db 2>/dev/null || true
-chmod 664 runtime/litellm.log runtime/inflight.db 2>/dev/null || true
+# Two owners, two purposes: the gateway's state (uid 65532) and the validation
+# control directory, which belongs to root and to the portal (uid 10001) — the
+# gateway used to mount the whole tree and could therefore write the file that
+# starts a ROOT validation run (audit run-6, M3).
+# 0755/0644 on the in-flight database: the gateway (65532) writes it and the
+# portal (10001) READS it, so the directory has to be traversable by both. The
+# validation directory below stays closed — that is the point of the split.
+install -d -m 0755 -o 65532 -g 65532 runtime/litellm 2>/dev/null || true
+touch runtime/litellm/litellm.log runtime/litellm/inflight.db
+chown 65532:65532 runtime/litellm/litellm.log runtime/litellm/inflight.db 2>/dev/null || true
+chmod 644 runtime/litellm/inflight.db 2>/dev/null || true
+chmod 664 runtime/litellm/litellm.log 2>/dev/null || true
+install -d -m 0770 runtime/validation 2>/dev/null || true
+chown -R root:10001 runtime/validation 2>/dev/null || true
+chmod 0770 runtime/validation 2>/dev/null || true
 
 
 echo "· build: $SERVICES"

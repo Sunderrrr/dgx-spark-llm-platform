@@ -167,8 +167,12 @@ pub(crate) async fn model_windows(state: &AppState, running: &[String]) -> Resul
             // `effective_ctx` is the window (input + output reserve), so a prompt
             // at the advertised input limit used to read ~75 % and the send path
             // then refused a request the bar called fine (audit run-6, M2).
-            let (input, output) = health::ctx_split(args, engine);
-            if input != 0 {
+            // Only a model whose window is KNOWN gets an entry. `ctx_split` falls
+            // back to 32 768 when it cannot parse one, so inserting unconditionally
+            // published a fabricated "32k" that the playground then treated as the
+            // real ceiling (finding on #44).
+            if health::effective_ctx(args, engine).is_some_and(|c| c != 0) {
+                let (input, output) = health::ctx_split(args, engine);
                 limits.insert(key.clone(), json!(input));
                 outputs.insert(key.clone(), json!(output));
             }

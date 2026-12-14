@@ -327,17 +327,18 @@ if group_wanted 1; then
   # next to the line, with its reason.
   run_check "1.4 Lint (npx eslint . --max-warnings 0)" 900 \
     bash -c 'cd dgx-portal-frontend && npx eslint . --max-warnings 0'
-  run_check "1.5 i18n coverage (scripts/check-i18n.py)" 300 \
+  run_check "1.5 Server i18n (scripts/check-server-i18n.py)" 120 python3 scripts/check-server-i18n.py
+  run_check "1.6 i18n coverage (scripts/check-i18n.py)" 300 \
     python3 scripts/check-i18n.py
   # The secret scan of pre-push-check.sh over the WHOLE tracked tree: its
   # range scan alone inspects nothing once the work is pushed. SECRETS_ONLY
   # skips the gate's other sections, already run above (i18n, npm test).
-  run_check "1.6 Secret scan (whole tracked tree)" 600 \
+  run_check "1.7 Secret scan (whole tracked tree)" 600 \
     bash -c 'SECRETS_ONLY=1 SCAN_TREE=1 ./scripts/pre-push-check.sh < /dev/null'
   # The secret columns must not be readable in the database file: with a key
   # configured, every api_keys value carries the `v1:` envelope. Catches both a
   # key that never reached the process and a row written before the switch-on.
-  run_check "1.7 At-rest encryption (api_keys sealed)" 60 ./scripts/check-at-rest.sh
+  run_check "1.8 At-rest encryption (api_keys sealed)" 60 ./scripts/check-at-rest.sh
 
   # The runner must read its own environment, not the platform .env: that file is
   # where the gateway master key and the directory credentials live (run-5, high).
@@ -346,7 +347,7 @@ if group_wanted 1; then
   # The REPO is what this gate judges: an installed unit older than the repository
   # is a deployment step left to do, printed as a warning, not a code failure —
   # rewriting the unit needs a runner restart, i.e. a window.
-  run_check "1.8 Runner unit uses its own env file" 30 \
+  run_check "1.9 Runner unit uses its own env file" 30 \
     bash -c 'repo=systemd/vllm-runner.service; grep -q "^EnvironmentFile=.*/ai-platform/.env" "$repo" && { echo "the REPOSITORY unit still loads the platform .env"; exit 1; }; grep -q "runner.env" "$repo" || { echo "the repository unit does not name runner.env"; exit 1; }; inst=/etc/systemd/system/vllm-runner.service; if [ -f "$inst" ] && grep -q "^EnvironmentFile=.*/ai-platform/.env" "$inst"; then echo "WARNING: the installed unit is stale — run ./install.sh, then restart the runner in a window"; else echo "repository and installed unit both read runner.env"; fi'
 
   # Static analysis: pinned tools in their own venv (scripts/check-tools.sh).
@@ -355,27 +356,27 @@ if group_wanted 1; then
     # Undefined names, unused imports, late-bound loop variables, requests
     # without a timeout — on every Python file (portal, runner, sidecars,
     # monitoring, scripts). ruff.toml says which rules and why.
-    run_check "1.9 Python static analysis (ruff)" 300 \
+    run_check "1.10 Python static analysis (ruff)" 300 \
       bash -c '"$TOOLS/ruff" check .'
-    run_check "1.10 Shell scripts (shellcheck)" 300 \
+    run_check "1.11 Shell scripts (shellcheck)" 300 \
       bash -c 'git ls-files -z "*.sh" | xargs -0 "$TOOLS/shellcheck" -S warning'
     # Known vulnerabilities in what ships (frontend runtime packages, portal
     # requirements): fails when a fix EXISTS, reports the rest — see the
     # script for why an unfixable advisory must not turn the gate red.
-    run_check "1.11 Dependencies: no fixable high/critical vulnerability" 600 \
+    run_check "1.12 Dependencies: no fixable high/critical vulnerability" 600 \
       bash -c 'python3 scripts/check-deps.py'
   else
     refuse "1.7–1.9 Static analysis" "could not install the tools — see $LOGDIR/tools-install.log"
   fi
   # A broken compose file or sudoers rule only shows at the next deploy or
   # install — on a host where `visudo` refusing a rule locks the runner out.
-  run_check "1.12 Config files (docker compose config, visudo -c on sudoers rules)" 120 \
+  run_check "1.13 Config files (docker compose config, visudo -c on sudoers rules)" 120 \
     bash -c 'docker compose config -q && for f in systemd/sudoers.d-*; do visudo -cf "$f" >/dev/null || { echo "invalid: $f"; exit 1; }; done'
-  run_check "1.13 Code is English (scripts/check-english.py)" 120 \
+  run_check "1.14 Code is English (scripts/check-english.py)" 120 \
     python3 scripts/check-english.py
-  run_check "1.14 No monolith (scripts/check-structure.py)" 60 \
+  run_check "1.15 No monolith (scripts/check-structure.py)" 60 \
     python3 scripts/check-structure.py
-  run_check "1.15 LiteLLM in-flight callback (unittest, litellm/)" 120 \
+  run_check "1.16 LiteLLM in-flight callback (unittest, litellm/)" 120 \
     bash -c 'cd litellm && python3 -m unittest test_inflight_callback test_thinking_effort'
   close_group "Code gates"
 fi

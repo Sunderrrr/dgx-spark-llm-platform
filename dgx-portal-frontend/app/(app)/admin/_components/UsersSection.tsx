@@ -33,6 +33,7 @@ import {
   PencilSquareIcon,
 } from "@heroicons/react/24/outline";
 import { getJSON, postFormJSON, sendJSON } from "@/lib/api";
+import { tServer } from "@/lib/i18n/server";
 import { useT, useLocale } from "@/lib/i18n";
 import { UserAvatar } from "@/lib/user-avatar";
 
@@ -153,7 +154,7 @@ export function UsersSection({
       try {
         const res = await postFormJSON<{ ok?: boolean; error?: string; warning?: string }>(url, csrf, params);
         if (res && res.ok === false) {
-          showToast({ body: res.error ? t(res.error) : t("Échec de l'action."), type: "error" });
+          showToast({ body: res.error ? tServer(res.error, t) : t("Échec de l'action."), type: "error" });
           return false;
         }
         warning = res?.warning;
@@ -178,7 +179,7 @@ export function UsersSection({
       try {
         const res = await sendJSON<T>(url, csrf, body);
         if (res && res.ok === false) {
-          showToast({ body: res.error ? t(res.error) : t("Échec de l'action."), type: "error" });
+          showToast({ body: res.error ? tServer(res.error, t) : t("Échec de l'action."), type: "error" });
           return null;
         }
         return res;

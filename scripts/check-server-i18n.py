@@ -17,7 +17,6 @@ is not reported as missing.
 Exit 1 when a NEW sentence is untranslated and not in the allowlist below: the
 allowlist is the debt, frozen, so the gate is usable today and cannot grow.
 """
-import json
 import re
 import sys
 from pathlib import Path

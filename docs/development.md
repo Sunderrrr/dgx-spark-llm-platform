@@ -23,7 +23,9 @@ visible in what you write:
    density, French-first UI strings). Small, reviewable commits.
 6. **Document** — update the docs the change touches **only if it helps a future
    reader**. Don't document for its own sake.
-7. **Verify & push** — run the pre-push gate (tests + secret scan). Green → push.
+7. **Verify, then open a pull request** — run `./scripts/validate.sh` and the pre-push
+   gate (tests + secret scan). Green → branch, push the BRANCH, open a PR: `master`
+   takes no direct push, and a PR waits for the reviewer (see [agent-guide](agent-guide.md#1--how-to-work-here)).
    Red → stop and report. Never push around a red gate.
 
 The loop is a default, not a ritual: a one-line fix doesn't need a formal options
@@ -330,8 +332,13 @@ License: MIT — see [`LICENSE`](../LICENSE).
 
 ## The operating guide
 
-An operating guide named [`CLAUDE.md`](../CLAUDE.md) (golden rules, GB10 gotchas,
-reboot runbook, test gate) is kept **on the machine**, read there by the operator
-and by the agents working in this checkout. It is deliberately **not published**
-(git-ignored), so the bare `CLAUDE.md` mentions you will see in comments and in
-these docs point at a file that exists on the box but not in this repository.
+The **enforceable rules** are published in [`agent-guide.md`](agent-guide.md): the
+PR loop, the validation gate, the golden rules, the traps that cost incidents, and
+how to prove a change. Read that first.
+
+A longer **measurement log** named `CLAUDE.md` is kept on the machine (golden rules
+in prose, GB10 measurements, per-model notes, the reboot runbook). It is
+deliberately **not published** (git-ignored) and it is **truncated when injected**
+into an agent's context, which is exactly why the obligations moved to the tracked
+guide above. A bare `CLAUDE.md` in a comment points at a file that exists on the
+box, not in this repository.

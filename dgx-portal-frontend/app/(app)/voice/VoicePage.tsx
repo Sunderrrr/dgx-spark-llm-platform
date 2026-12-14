@@ -31,6 +31,7 @@ import { Selector } from "@astryxdesign/core/Selector";
 import { useCsrf } from "@/lib/useCsrf";
 import { postFormData } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
+import { tServer } from "@/lib/i18n/server";
 import { useT, useLang, useLocale } from "@/lib/i18n";
 import { useDictation } from "@/lib/useDictation";
 import { DictateButton } from "../_components/DictateButton";
@@ -241,7 +242,7 @@ export default function VoicePage({ seed }: { seed?: Seed<{ [K in keyof VoiceSee
         // The error messages come from Flask, in French: t() translates them
         // when an entry exists, and falls back to the original otherwise (e.g. a
         // refusal reason relayed as-is by the voice service).
-        showToast({ body: res.error ? t(res.error) : t("La génération a échoué."), type: "error" });
+        showToast({ body: res.error ? tServer(res.error, t) : t("La génération a échoué."), type: "error" });
         return;
       }
       setCurrentId(res.id);

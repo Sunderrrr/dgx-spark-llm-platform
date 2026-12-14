@@ -232,6 +232,7 @@ jobs:
       - name: i18n coverage
         working-directory: .
         run: python3 scripts/check-i18n.py
+          python3 scripts/check-server-i18n.py
       # The playground parsers (parseAsk, the JSON repair chain, the rust
       # routing table) turn model output into UI: a silent regression shows up
       # as raw JSON in a chat bubble, which no type check can see. They run in

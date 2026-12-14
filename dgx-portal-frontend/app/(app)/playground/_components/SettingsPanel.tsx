@@ -46,7 +46,10 @@ export function SettingsPanel({
   provenance?: "persona" | "skill" | "manual";
   onProvenance?: (p: "persona" | "skill" | "manual") => void;
 }) {
-  const ceiling = context && context > 0 ? context : 131072;
+  // The SAME conservative fallback as the server: an unknown window used to
+  // advertise 131 072 here while the send path bounded the request at 4 096, so a
+  // user who picked 128k silently got 4k.
+  const ceiling = context && context > 0 ? context : 4096;
   const t = useT();
 
   const personaActive = PERSONAS.find((p) => p.prompt === settings.system);

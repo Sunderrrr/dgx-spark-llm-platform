@@ -69,6 +69,7 @@ mkdir -p "$LOGDIR"
 START=$(date +%s)
 NUM=0
 FAILURES=()
+RAN=()
 GROUP_OK=0; GROUP_TOTAL=0; BUSY_SKIPS=()
 
 group_wanted() { case ",$GROUPS_WANTED," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
@@ -154,6 +155,7 @@ run_check() {
   fi
   t1=$(date +%s)
   GROUP_TOTAL=$((GROUP_TOTAL + 1))
+  RAN+=("$label")
   if [ "$rc" -eq 0 ]; then
     GROUP_OK=$((GROUP_OK + 1))
     printf '  %s✓%s %s (%s s)\n' "$GREEN" "$RST" "$label" "$((t1 - t0))"
@@ -353,27 +355,27 @@ if group_wanted 1; then
     # Undefined names, unused imports, late-bound loop variables, requests
     # without a timeout — on every Python file (portal, runner, sidecars,
     # monitoring, scripts). ruff.toml says which rules and why.
-    run_check "1.7 Python static analysis (ruff)" 300 \
+    run_check "1.9 Python static analysis (ruff)" 300 \
       bash -c '"$TOOLS/ruff" check .'
-    run_check "1.8 Shell scripts (shellcheck)" 300 \
+    run_check "1.10 Shell scripts (shellcheck)" 300 \
       bash -c 'git ls-files -z "*.sh" | xargs -0 "$TOOLS/shellcheck" -S warning'
     # Known vulnerabilities in what ships (frontend runtime packages, portal
     # requirements): fails when a fix EXISTS, reports the rest — see the
     # script for why an unfixable advisory must not turn the gate red.
-    run_check "1.9 Dependencies: no fixable high/critical vulnerability" 600 \
+    run_check "1.11 Dependencies: no fixable high/critical vulnerability" 600 \
       bash -c 'python3 scripts/check-deps.py'
   else
     refuse "1.7–1.9 Static analysis" "could not install the tools — see $LOGDIR/tools-install.log"
   fi
   # A broken compose file or sudoers rule only shows at the next deploy or
   # install — on a host where `visudo` refusing a rule locks the runner out.
-  run_check "1.10 Config files (docker compose config, visudo -c on sudoers rules)" 120 \
+  run_check "1.12 Config files (docker compose config, visudo -c on sudoers rules)" 120 \
     bash -c 'docker compose config -q && for f in systemd/sudoers.d-*; do visudo -cf "$f" >/dev/null || { echo "invalid: $f"; exit 1; }; done'
-  run_check "1.11 Code is English (scripts/check-english.py)" 120 \
+  run_check "1.13 Code is English (scripts/check-english.py)" 120 \
     python3 scripts/check-english.py
-  run_check "1.12 No monolith (scripts/check-structure.py)" 60 \
+  run_check "1.14 No monolith (scripts/check-structure.py)" 60 \
     python3 scripts/check-structure.py
-  run_check "1.13 LiteLLM in-flight callback (unittest, litellm/)" 120 \
+  run_check "1.15 LiteLLM in-flight callback (unittest, litellm/)" 120 \
     bash -c 'cd litellm && python3 -m unittest test_inflight_callback test_thinking_effort'
   close_group "Code gates"
 fi
@@ -503,6 +505,7 @@ if [ ${#FAILURES[@]} -eq 0 ] && [ ${#BUSY_SKIPS[@]} -gt 0 ]; then
 fi
 if [ ${#FAILURES[@]} -eq 0 ]; then
   printf '%s✓ OVERALL VERDICT: ALL GREEN — the service works normally%s\n' "$GREEN" "$RST"
+  printf '  %s check(s) run, %s skipped (busy), 0 failed\n' "${#RAN[@]}" "${#BUSY_SKIPS[@]}"
   printf '  duration: %s s — logs: %s\n' "$DURATION" "$LOGDIR"
   printf '%s════════════════════════════════════════════════════════════════%s\n' "$BOLD" "$RST"
   exit 0

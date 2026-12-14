@@ -156,6 +156,7 @@ export default function PlaygroundPage({
   const csrf = useCsrf();
   const [runningModels, setRunningModels] = useState<string[]>(initial.data?.running_models ?? []);
   const [modelLimits, setModelLimits] = useState<Record<string, number>>(initial.data?.model_limits ?? {});
+  const [modelOutputs, setModelOutputs] = useState<Record<string, number>>(initial.data?.model_outputs ?? {});
   const [modelVision, setModelVision] = useState<Record<string, boolean>>(initial.data?.model_vision ?? {});
   // Image opened large from a bubble (null = closed).
   const [viewedImage, setViewedImage] = useState<{ srcs: string[]; index: number } | null>(null);
@@ -482,6 +483,7 @@ export default function PlaygroundPage({
       .then((data) => {
         setRunningModels(data.running_models);
         setModelLimits(data.model_limits);
+        setModelOutputs(data.model_outputs ?? {});
         setModelVision(data.model_vision ?? {});
         setHasKey(data.has_key);
         if (data.running_models.length) setModel(data.running_models[0]);
@@ -1141,14 +1143,16 @@ export default function PlaygroundPage({
     // Is this turn a resume (« Continuer » button or automatic resume)?
     const resuming = isResume(last);
       const alreadyAsked = !!last?.hidden;
-      const modelCeiling = modelLimits[model];
       const askSettings = {
         ...settings,
         ...override,
         // The output ceiling cannot exceed the loaded model's window.
         // The backend already lowers it to what remains; here we avoid sending a
         // value that makes sense for no current model.
-        maxTokens: modelCeiling ? Math.min(settings.maxTokens, modelCeiling) : settings.maxTokens,
+        // Bounded by the OUTPUT reserve, not the window (see model_outputs).
+        maxTokens: modelOutputs[model]
+          ? Math.min(settings.maxTokens, modelOutputs[model])
+          : settings.maxTokens,
         // Order and VOLUME matter: measured on 12 vague requests, the model
         // asks a question 11 times out of 12 with the questions instruction alone,
         // 7 times out of 12 when adding naming and editing, and 3 times out of 12 if

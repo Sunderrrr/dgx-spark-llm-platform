@@ -140,7 +140,7 @@ pub(crate) fn model_sees(args: &str, engine: &str) -> bool {
 
 /// `_playground_model_limits` and `_playground_model_vision`: each catalog
 /// entry's window and whether it sees; `auto-model` inherits the running model's.
-pub(crate) async fn model_windows(state: &AppState, running: &[String]) -> Result<(serde_json::Map<String, Value>, serde_json::Map<String, Value>), sqlx::Error> {
+pub(crate) async fn model_windows(state: &AppState, running: &[String]) -> Result<(serde_json::Map<String, Value>, serde_json::Map<String, Value>, serde_json::Map<String, Value>), sqlx::Error> {
     // `hf_model_id` comes along: the runner reports a local GGUF under its
     // `local:` id, which is what the browser asks about, so indexing the maps by
     // the catalogue name alone left the playground without the model's window and
@@ -151,6 +151,7 @@ pub(crate) async fn model_windows(state: &AppState, running: &[String]) -> Resul
             .await?;
     let auto = std::env::var("AUTO_MODEL_NAME").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "auto-model".to_string());
     let mut limits = serde_json::Map::new();
+    let mut outputs = serde_json::Map::new();
     let mut vision = serde_json::Map::new();
     for (name, hf_id, args, engine) in &rows {
         let name = name.clone().unwrap_or_default();
@@ -161,8 +162,15 @@ pub(crate) async fn model_windows(state: &AppState, running: &[String]) -> Resul
             if key.is_empty() {
                 continue;
             }
-            if let Some(ctx) = health::effective_ctx(args, engine).filter(|c| *c != 0) {
-                limits.insert(key.clone(), json!(ctx));
+            // The playground needs the INPUT ceiling, not the whole slot: it
+            // compares a prompt against this number and shows 80 %/95 % warnings.
+            // `effective_ctx` is the window (input + output reserve), so a prompt
+            // at the advertised input limit used to read ~75 % and the send path
+            // then refused a request the bar called fine (audit run-6, M2).
+            let (input, output) = health::ctx_split(args, engine);
+            if input != 0 {
+                limits.insert(key.clone(), json!(input));
+                outputs.insert(key.clone(), json!(output));
             }
             vision.insert(key, sees.clone());
         }
@@ -172,9 +180,15 @@ pub(crate) async fn model_windows(state: &AppState, running: &[String]) -> Resul
             limits.insert(auto.clone(), ctx);
         }
         let sees = vision.get(first).cloned().unwrap_or(json!(false));
-        vision.insert(auto, sees);
+        vision.insert(auto.clone(), sees);
+        // The alias answers for the same model: without its own entry both
+        // consumers fell back to a hard-coded 131072 and the output ceiling was
+        // wrong for every request sent through `auto-model`.
+        if let Some(out) = outputs.get(first).cloned() {
+            outputs.insert(auto, out);
+        }
     }
-    Ok((limits, vision))
+    Ok((limits, outputs, vision))
 }
 
 /// GET /api/playground/data - served models, their windows, vision, and whether the viewer has a key
@@ -184,7 +198,7 @@ pub async fn api_playground_data(State(state): State<AppState>, headers: HeaderM
         Ok(s) => s,
     };
     let running = models::running_models().await;
-    let Ok((limits, vision)) = model_windows(&state, &running).await else { return db_down_500() };
+    let Ok((limits, outputs, vision)) = model_windows(&state, &running).await else { return db_down_500() };
     let has_key = sqlx::query_scalar::<_, i64>("SELECT 1 FROM api_keys WHERE username = ? LIMIT 1")
         .bind(&session.username)
         .fetch_optional(state.db.pool())
@@ -195,6 +209,7 @@ pub async fn api_playground_data(State(state): State<AppState>, headers: HeaderM
     Json(json!({
         "has_key": has_key,
         "model_limits": limits,
+        "model_outputs": outputs,
         "model_vision": vision,
         "running_models": running,
     }))

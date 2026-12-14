@@ -367,16 +367,35 @@ impl Database {
 
     /// model_configs (engine, vllm_args) of a catalog model.
     pub async fn model_config(&self, name: &str) -> Result<Option<(Option<String>, Option<String>)>> {
-        // The runner reports the model it was given, which for a local GGUF is the
-        // `local:` id, not the catalogue name the admin typed. Matching both is what
-        // keeps the dashboard showing the real context (it fell back to 32k/16k).
-        Ok(sqlx::query_as(
-            "SELECT engine, vllm_args FROM model_configs WHERE name = ? OR hf_model_id = ?",
-        )
-        .bind(name)
-        .bind(name)
-        .fetch_optional(&self.pool)
-        .await?)
+        // TWO STEPS, in that order. `name` is unique; `hf_model_id` is NOT (sharing
+        // weights between two entries is supported), so an `OR` with a single fetch
+        // returned whichever row SQLite felt like — two entries with the same weights
+        // could give the dashboard another model's engine and arguments.
+        let by_name: Option<(Option<String>, Option<String>)> =
+            sqlx::query_as("SELECT engine, vllm_args FROM model_configs WHERE name = ?")
+                .bind(name)
+                .fetch_optional(&self.pool)
+                .await?;
+        if by_name.is_some() {
+            return Ok(by_name);
+        }
+        let candidates: Vec<(Option<String>, Option<String>)> =
+            sqlx::query_as("SELECT engine, vllm_args FROM model_configs WHERE hf_model_id = ? LIMIT 2")
+                .bind(name)
+                .fetch_all(&self.pool)
+                .await?;
+        match candidates.len() {
+            0 => Ok(None),
+            // One row: the runner reported a `local:` id and the catalogue has the
+            // weights. This is the case that keeps the dashboard honest.
+            1 => Ok(candidates.into_iter().next()),
+            // Two rows share the weights and nothing here can tell which one the
+            // runner meant: refusing beats inventing.
+            _ => {
+                tracing::warn!(model = %name, "ambiguous hf_model_id: two catalogue rows share this id");
+                Ok(None)
+            }
+        }
     }
 
     /// stats.accumulate_generated_tokens, READ-ONLY: the same total, never
@@ -536,5 +555,64 @@ mod migration_tests {
             .await
             .unwrap();
         assert_eq!(n, 0);
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+
+    async fn pool_with(rows: &[(&str, &str)], hf: &str) -> SqlitePool {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        for name in rows {
+            sqlx::query(
+                "INSERT INTO model_configs (name, hf_model_id, vllm_args, engine, added_at) \
+                 VALUES (?, ?, ?, ?, '2026-01-01T00:00:00')",
+            )
+            .bind(name.0)
+            .bind(hf)
+            .bind(format!("--ctx-size 1048576 --n-predict 65536 /*{}*/", name.1))
+            .bind(name.1)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        pool
+    }
+
+    /// The catalogue name wins, exactly, even when another row shares its weights.
+    #[tokio::test]
+    async fn an_exact_name_is_resolved_first() {
+        let pool = pool_with(&[("a", "vllm"), ("b", "llamacpp")], "local:shared").await;
+        let db = Database { pool };
+        let (engine, args) = db.model_config("b").await.unwrap().unwrap();
+        assert_eq!(engine.as_deref(), Some("llamacpp"));
+        assert!(args.unwrap().contains("llamacpp"));
+    }
+
+    /// A `local:` id resolves when exactly one row carries those weights.
+    #[tokio::test]
+    async fn a_local_id_resolves_through_the_weights() {
+        let pool = pool_with(&[("a", "vllm")], "local:shared").await;
+        let db = Database { pool };
+        let (engine, _) = db.model_config("local:shared").await.unwrap().unwrap();
+        assert_eq!(engine.as_deref(), Some("vllm"));
+    }
+
+    /// Two rows, one set of weights, and only the `local:` id: refuse, do not pick.
+    #[tokio::test]
+    async fn an_ambiguous_hf_model_id_is_refused() {
+        let pool = pool_with(&[("a", "vllm"), ("b", "llamacpp")], "local:shared").await;
+        let db = Database { pool };
+        assert!(db.model_config("local:shared").await.unwrap().is_none());
+    }
+
+    /// Unknown: `None`, not a guess.
+    #[tokio::test]
+    async fn an_unknown_name_is_none() {
+        let pool = pool_with(&[("a", "vllm")], "local:shared").await;
+        let db = Database { pool };
+        assert!(db.model_config("nobody").await.unwrap().is_none());
     }
 }

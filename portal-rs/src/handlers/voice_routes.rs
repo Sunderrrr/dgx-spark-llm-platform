@@ -348,7 +348,11 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        std::env::set_var("VOICE_URL", format!("http://{addr}"));
+        {
+            // Scoped: the guard is not held across the awaits below.
+            let _env = crate::envlock::take();
+            std::env::set_var("VOICE_URL", format!("http://{addr}"));
+        }
 
         assert_eq!(voice_clone("qwen3-tts", b"ref".to_vec(), "audio/wav", "bonjour", "fr", "").await.unwrap(), b"QWEN-AUDIO");
         assert_eq!(voice_clone("chatterbox", b"ref".to_vec(), "audio/mpeg", "bonjour", "fr", "").await.unwrap(), b"CHATTERBOX-AUDIO");

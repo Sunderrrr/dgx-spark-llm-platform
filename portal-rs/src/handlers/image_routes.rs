@@ -398,9 +398,14 @@ mod tests {
     async fn the_worker_stores_each_image_and_honours_a_cancel() {
         let dir = std::env::temp_dir().join(format!("portal-rs-img-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::env::set_var("MEDIA_ROOT", &dir);
         let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        std::env::set_var("IMAGE_URL", fake_sidecar(calls.clone(), 300).await);
+        let url = fake_sidecar(calls.clone(), 300).await;
+        {
+            // Scoped: a std guard must not live across an await point.
+            let _env = crate::envlock::take();
+            std::env::set_var("MEDIA_ROOT", &dir);
+            std::env::set_var("IMAGE_URL", url);
+        }
         let db = scratch_db(&dir).await;
 
         // A whole batch: two files, status done, one notification.

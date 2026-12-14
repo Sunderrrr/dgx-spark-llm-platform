@@ -38,7 +38,7 @@ flowchart LR
 | **litellm-postgres** | LiteLLM database (keys, spend logs) | `5432` (internal) | Docker container |
 | **dgx-portal-frontend** | The UI (Next.js + Astryx): login, home, playground, media pages, support, find-a-model, leaderboard, admin, users (keys and memory live in the Settings dialog) | `5000` | Docker container (non-root) |
 | **portal-rs** | Backend (Rust): LDAP/OIDC auth, sessions, JSON API, business logic, jobs | `5100` (loopback only) | Docker container (non-root) |
-| **vllm-runner** | Daemon driving **one** chat model process (start/stop/logs and engines `vllm` / `llamacpp` / `ds4`) with auto-resume, plus scoped start/stop/recreate of every media sidecar | `8001` | systemd service on the host |
+| **vllm-runner** | Daemon driving **one** chat model process (start/stop/logs and engines `vllm`, `vllm-docker`, `llamacpp`, `ds4`, `exllamav3`, `edge0` (one list, shared with the console: `models::ENGINES`)) with auto-resume, plus scoped start/stop/recreate of every media sidecar | `8001` | systemd service on the host |
 | **vLLM** | OpenAI-compatible inference server (the main chat engine) | `8000` | process spawned by the runner |
 | **Decision engine** | `LiquidAI/d1-3B` behind the System One API (`d1-decisions.service`, a container): **bf16** weights from the models directory, serving `/v1/systemone` and nothing else. It is no longer spawned by the runner and never replaces the chat model | `8002`, docker bridge only | Docker container (`d1-decisions.service`, `decisions-d1/`) |
 | **OCR container** | vLLM serving an OCR-capable VLM (baidu/Unlimited-OCR by default, chandra-ocr-2 also supported), swappable via an admin catalog | internal only | Docker container, own network + GPU slice |

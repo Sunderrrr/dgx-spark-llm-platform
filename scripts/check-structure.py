@@ -23,15 +23,21 @@ FROZEN = {
     'dgx-portal-frontend/app/(app)/playground/PlaygroundPage.tsx': 2198,
 }
 
-SOURCE_EXT = ('.py', '.ts', '.tsx', '.js', '.mjs', '.sh')
+# `.rs` belongs here: 32 751 lines of Rust were never scanned, so the success line
+# claimed "every source file" while the whole backend and the runner were invisible
+# (audit run-6, M6).
+SOURCE_EXT = ('.py', '.ts', '.tsx', '.js', '.mjs', '.sh', '.rs')
 # Data and test files are not modules: a dictionary or a test suite is long
 # by nature, and splitting it buys nothing.
 EXEMPT_PARTS = ('/tests/', 'tests/', 'lib/i18n.tsx', 'node_modules/')
 
 
 def main():
-    files = subprocess.run(['git', 'ls-files'], capture_output=True, text=True,
-                           check=True).stdout.split('\n')
+    # Tracked AND untracked-but-not-ignored: a 2 000-line file that has not been
+    # staged yet used to pass, which is exactly when the gate is useful.
+    files = subprocess.run(
+        ['git', 'ls-files', '--cached', '--others', '--exclude-standard'],
+        capture_output=True, text=True, check=True).stdout.split('\n')
     failures, notes = [], []
     for path in files:
         if not path.endswith(SOURCE_EXT) or any(p in path for p in EXEMPT_PARTS):
@@ -58,7 +64,12 @@ def main():
         print(f"✗ {line}")
     if failures:
         return 1
-    print(f"✓ every source file is under {MAX_LINES} lines or within its frozen ceiling")
+    # Say what was ACTUALLY checked: the old line promised "every source file"
+    # while the extension list excluded Rust and the file list excluded anything
+    # not staged yet.
+    checked = sum(1 for p in files if p.endswith(SOURCE_EXT) and not any(x in p for x in EXEMPT_PARTS))
+    print(f"✓ {checked} source files checked ({', '.join(SOURCE_EXT)}): "
+          f"under {MAX_LINES} lines, or on the frozen list ({len(FROZEN)})")
     return 0
 
 

@@ -21,6 +21,7 @@ import { useToast } from "@astryxdesign/core/Toast";
 import { FilmIcon, MoonIcon, ArrowPathIcon, StopIcon } from "@heroicons/react/24/outline";
 import { useCsrf } from "@/lib/useCsrf";
 import { authFetch, postFormData } from "@/lib/api";
+import { tServer } from "@/lib/i18n/server";
 import { useT, useLocale } from "@/lib/i18n";
 import { useDictation } from "@/lib/useDictation";
 import type { JobStatus, RunningModelBase } from "@/lib/shared-types";
@@ -123,7 +124,7 @@ export default function VideoPage({ seed }: { seed?: Seed<{ [K in keyof VideoSee
         payload,
       );
       if (!res.prompt_id) {
-        showToast({ body: res.error ? t(res.error) : t("Échec de la génération."), type: "error" });
+        showToast({ body: res.error ? tServer(res.error, t) : t("Échec de la génération."), type: "error" });
         setStatus("error");
         return;
       }

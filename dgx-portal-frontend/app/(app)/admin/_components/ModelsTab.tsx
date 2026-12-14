@@ -825,6 +825,18 @@ const ENGINES: Record<string, { label: string; id: string; exampleId: string; ar
     exampleId: "local:qwen38-27b-gguf",
     args: "--ctx-size 262144 --parallel 4 --n-gpu-layers 999 --flash-attn on",
   },
+  exllamav3: {
+    label: "TabbyAPI (EXL3)",
+    id: "Dépôt ou dossier EXL3 (ex. benthecarman/MiMo-V2.6-Flash-RL-exl3).",
+    exampleId: "benthecarman/MiMo-V2.6-Flash-RL-exl3",
+    args: "--max-seq-len 262144 --cache-size 262144",
+  },
+  edge0: {
+    label: "edge0 (serveur edge dédié)",
+    id: "Dépôt ou identifiant attendu par edge0.",
+    exampleId: "Qwen/Qwen3-8B",
+    args: "--context 32768",
+  },
   ds4: {
     label: "ds4 (GGUF NVFP4)",
     id: "Dépôt Hugging Face, ou local:<dossier> pour un GGUF déjà téléchargé.",

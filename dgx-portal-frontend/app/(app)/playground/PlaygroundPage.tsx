@@ -1143,7 +1143,6 @@ export default function PlaygroundPage({
     // Is this turn a resume (« Continuer » button or automatic resume)?
     const resuming = isResume(last);
       const alreadyAsked = !!last?.hidden;
-      const modelCeiling = modelLimits[model];
       const askSettings = {
         ...settings,
         ...override,

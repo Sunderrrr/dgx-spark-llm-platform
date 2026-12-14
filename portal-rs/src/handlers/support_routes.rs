@@ -180,7 +180,13 @@ pub(crate) async fn model_windows(state: &AppState, running: &[String]) -> Resul
             limits.insert(auto.clone(), ctx);
         }
         let sees = vision.get(first).cloned().unwrap_or(json!(false));
-        vision.insert(auto, sees);
+        vision.insert(auto.clone(), sees);
+        // The alias answers for the same model: without its own entry both
+        // consumers fell back to a hard-coded 131072 and the output ceiling was
+        // wrong for every request sent through `auto-model`.
+        if let Some(out) = outputs.get(first).cloned() {
+            outputs.insert(auto, out);
+        }
     }
     Ok((limits, outputs, vision))
 }

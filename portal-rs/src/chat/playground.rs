@@ -165,7 +165,10 @@ pub async fn playground_chat(state: AppState, headers: HeaderMap, body: axum::bo
     // slot: capping it at the window let a request be refused with the panel's
     // bar at ~75 % (audit run-6, M2).
     let output_ceiling = outputs.get(&model).and_then(Value::as_i64).unwrap_or(131072).clamp(1, 131072);
-    let mut max_tokens = num_i(data.get("max_tokens"), 1, output_ceiling as u64 as i64, 4096);
+    // `.min(ceiling)` on the result, not only inside `num_i`: the DEFAULT (4096)
+    // is returned unclamped, and a model whose reserve is smaller would be asked
+    // for more tokens than its window holds.
+    let mut max_tokens = num_i(data.get("max_tokens"), 1, output_ceiling, 4096).min(output_ceiling);
     let top_p = num_f(data.get("top_p"), 0.0, 1.0, 1.0);
     let mode = match data.get("reasoning") {
         None => "auto".to_string(),
@@ -225,10 +228,22 @@ pub async fn playground_chat(state: AppState, headers: HeaderMap, body: axum::bo
     let last_user = hist.iter().rev().find(|h| h.role == "user").map(|h| h.content.clone()).unwrap_or_default();
     let skill_ok = !skill_rows.is_empty() && (!invoked.is_empty() || !tools::library::matching_skills(&skill_rows, &last_user).is_empty());
     let chats_ok = triggers::refers_to_past(&hist) && tools::library::search_enabled(state.db.pool(), &user).await;
-    if let Some(window) = limits.get(&model).and_then(Value::as_i64).filter(|c| *c != 0) {
+    // `limits` is the INPUT ceiling and `outputs` the reserve, so their sum is the
+    // slot. Subtracting the prompt from the INPUT ceiling — what this line did
+    // before — charged the prompt twice and shrank the budget to ~7 680 tokens for
+    // a long conversation (audit run-6, finding 4). The two ceilings already
+    // guarantee `prompt + max_tokens <= slot`; this only guards a pathological
+    // estimate, and it never eats the reserve.
+    if let (Some(input), Some(out)) = (
+        limits.get(&model).and_then(Value::as_i64).filter(|c| *c != 0),
+        outputs.get(&model).and_then(Value::as_i64).filter(|c| *c != 0),
+    ) {
         // ~3 characters per token (pessimistic), 512 for the chat template.
-        let approx_prompt = (msgs.iter().map(history::weight).sum::<usize>() / 3) as i64;
-        max_tokens = 256i64.max(max_tokens.min(window - approx_prompt - 512));
+        let approx_prompt = (msgs.iter().map(history::weight).sum::<usize>() / 3) as i64 + 512;
+        let slot = input + out;
+        if approx_prompt + max_tokens > slot {
+            max_tokens = (slot - approx_prompt).max(256);
+        }
     }
     let turn = Turn {
         username: user, model, user_key, history: hist, msgs, attachments, mem_on, reasoning: think, effort, temperature, max_tokens, top_p,

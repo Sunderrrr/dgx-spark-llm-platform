@@ -156,7 +156,6 @@ export default function PlaygroundPage({
   const csrf = useCsrf();
   const [runningModels, setRunningModels] = useState<string[]>(initial.data?.running_models ?? []);
   const [modelLimits, setModelLimits] = useState<Record<string, number>>(initial.data?.model_limits ?? {});
-  // The generation budget the server advertises per model (its output reserve).
   const [modelOutputs, setModelOutputs] = useState<Record<string, number>>(initial.data?.model_outputs ?? {});
   const [modelVision, setModelVision] = useState<Record<string, boolean>>(initial.data?.model_vision ?? {});
   // Image opened large from a bubble (null = closed).
@@ -1151,9 +1150,7 @@ export default function PlaygroundPage({
         // The output ceiling cannot exceed the loaded model's window.
         // The backend already lowers it to what remains; here we avoid sending a
         // value that makes sense for no current model.
-        // The OUTPUT budget is bounded by the model's reserve, not by its whole
-        // window: `model_limits` is the prompt ceiling now, and using it here
-        // refused requests the context meter called fine (audit run-6, M2).
+        // Bounded by the OUTPUT reserve, not the window (see model_outputs).
         maxTokens: modelOutputs[model]
           ? Math.min(settings.maxTokens, modelOutputs[model])
           : settings.maxTokens,

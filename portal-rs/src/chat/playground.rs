@@ -164,7 +164,10 @@ pub async fn playground_chat(state: AppState, headers: HeaderMap, body: axum::bo
     // The generation budget is bounded by the OUTPUT reserve, not by the whole
     // slot: capping it at the window let a request be refused with the panel's
     // bar at ~75 % (audit run-6, M2).
-    let output_ceiling = outputs.get(&model).and_then(Value::as_i64).unwrap_or(131072).clamp(1, 131072);
+    // Unknown window: a CONSERVATIVE budget, not the most permissive one. The
+    // previous fallback (131 072) let a model whose window nobody could read be
+    // asked for 128k of generation.
+    let output_ceiling = outputs.get(&model).and_then(Value::as_i64).unwrap_or(4096).clamp(1, 131072);
     // `.min(ceiling)` on the result, not only inside `num_i`: the DEFAULT (4096)
     // is returned unclamped, and a model whose reserve is smaller would be asked
     // for more tokens than its window holds.

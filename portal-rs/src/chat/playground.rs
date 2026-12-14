@@ -154,14 +154,18 @@ pub async fn playground_chat(state: AppState, headers: HeaderMap, body: axum::bo
     let running = crate::models::running_models().await;
     let Some(first) = running.first().cloned() else { return sse(notice("no_model_running", json!({}), true)) };
     let model = data.get("model").and_then(Value::as_str).filter(|m| running.iter().any(|r| r == m)).map(str::to_string).unwrap_or(first);
-    let (limits, vision) = match crate::handlers::model_windows(&state, &running).await {
+    let (limits, outputs, vision) = match crate::handlers::model_windows(&state, &running).await {
         Ok(x) => x,
         Err(_) => return crate::auth::html_status(StatusCode::INTERNAL_SERVER_ERROR),
     };
     history::bound_images(&mut hist, vision.get(&model).and_then(Value::as_bool).unwrap_or(false));
     let mut system: String = crate::memory::py_strip(&data.get("system").map(history::py_str).unwrap_or_default()).chars().take(SYSTEM_MAX).collect();
     let temperature = num_f(data.get("temperature"), 0.0, 2.0, 0.7);
-    let mut max_tokens = num_i(data.get("max_tokens"), 1, 131072, 4096);
+    // The generation budget is bounded by the OUTPUT reserve, not by the whole
+    // slot: capping it at the window let a request be refused with the panel's
+    // bar at ~75 % (audit run-6, M2).
+    let output_ceiling = outputs.get(&model).and_then(Value::as_i64).unwrap_or(131072).clamp(1, 131072);
+    let mut max_tokens = num_i(data.get("max_tokens"), 1, output_ceiling as u64 as i64, 4096);
     let top_p = num_f(data.get("top_p"), 0.0, 1.0, 1.0);
     let mode = match data.get("reasoning") {
         None => "auto".to_string(),

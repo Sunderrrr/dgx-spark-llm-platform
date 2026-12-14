@@ -71,7 +71,10 @@ export type Conversation = {
 
 export type PlaygroundData = {
   running_models: string[];
+  /** The PROMPT ceiling per model: the slot window minus its output reserve. */
   model_limits: Record<string, number>;
+  /** The generation budget per model (the reserve): what `max_tokens` may reach. */
+  model_outputs?: Record<string, number>;
   /** Models that read images (read from their launch arguments). */
   model_vision?: Record<string, boolean>;
   /** The playground uses the user's key: without a key, nothing goes out. */

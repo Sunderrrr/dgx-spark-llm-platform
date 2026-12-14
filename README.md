@@ -117,6 +117,7 @@ the gate that catches it. Details and the engineering loop:
 
 | Document | What it holds |
 |---|---|
+| [docs/agent-guide.md](docs/agent-guide.md) | **read first if you are an agent**: the enforced rules, the traps, and how to prove a change |
 | [docs/architecture.md](docs/architecture.md) | request path, components, repository layout, backend module map |
 | [docs/deployment.md](docs/deployment.md) | install, first launch, shipping a change to a running box |
 | [docs/configuration.md](docs/configuration.md) | `.env` keys, the token budget model, the Admin configuration tab |
@@ -128,12 +129,13 @@ the gate that catches it. Details and the engineering loop:
 | [docs/development.md](docs/development.md) | engineering loop, tests, `validate.sh`, conventions, screenshots, versioning |
 | [docs/security-review-webapp.md](docs/security-review-webapp.md) | what the running application was measured to do: headers, cookies, CSRF, access control |
 | [docs/ci.md](docs/ci.md) | what CI runs, what only the box can run, and why each job exists |
+| [docs/rust-migration.md](docs/rust-migration.md) | the Flask → Rust migration record (historical): schema and route ownership |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | the known traps: GB10 memory, docker networking, the runner |
 
 Companion documents: [SECURITY.md](SECURITY.md) · [CHANGELOG.md](CHANGELOG.md) ·
 [CONTRIBUTING.md](CONTRIBUTING.md) · [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
-An operating guide named `CLAUDE.md` is kept on the machine and deliberately not
-published (git-ignored): links to it point at a file that exists in a checkout on
-the box.
+The enforceable rules are in [`docs/agent-guide.md`](docs/agent-guide.md). A longer
+measurement log named `CLAUDE.md` is kept on the machine and deliberately not
+published: links to it point at a file that only exists in a checkout on the box.
 
 License: MIT — see [LICENSE](LICENSE).

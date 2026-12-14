@@ -78,10 +78,10 @@ Each one is a "never" with the file or command that backs it.
    Hand the change to the operator. → `scripts/pre-commit-check.sh`
 7. **Every admin and user action answers JSON with an honest status**:
    `{"ok":true}`, or `{"ok":false,"error":"…"}` with 400/403/404/409/507 and **503**
-   when an upstream refuses; **never 502** (Cloudflare replaces its body). A runner
-   timeout is a **202** with `uncertain: true` and **no infra alert** — the load may
-   be under way. → [development](development.md#code-conventions),
-   [api](api.md#request-contract-notes)
+   when an upstream refuses. **Never 502 on a user-facing answer** (Cloudflare
+   replaces its body). A runner timeout is a **202** with `uncertain: true` and **no
+   infra alert** — the load may be under way.
+   → [development](development.md#code-conventions), [api](api.md#request-contract-notes)
 8. **The code is English**: identifiers, comments, docstrings, logs, test names,
    script output, commit messages. Only what a user *reads* is French: UI msgids,
    server sentences, prompts. → `scripts/check-english.py`,
@@ -112,9 +112,9 @@ The group numbers are `validate.sh`'s. None of these is advisory.
   seven sealed settings, in clear.
 - **1.9 Runner unit** — a grep in `validate.sh` on `systemd/vllm-runner.service`: a
   unit that loads the platform `.env`.
-- **1.10–1.11 Static analysis** — `"$TOOLS/ruff" check .` (pinned venv from
-  `scripts/check-tools.sh`), `shellcheck -S warning` on every tracked `*.sh`.
-- **1.12 Dependencies** — `python3 scripts/check-deps.py`: a fixed high/critical advisory.
+- **1.10–1.11 Static analysis** — `"$TOOLS/ruff" check .` (pinned venv, `scripts/check-tools.sh`)
+  and `shellcheck -S warning` on tracked `*.sh`: a finding either tool reports.
+- **1.12 Dependencies** — `python3 scripts/check-deps.py`: a high/critical advisory that **has a fix**.
 - **1.13 Config** — `docker compose config -q`, `visudo -cf` on each `systemd/sudoers.d-*`.
 - **1.14 English** — `python3 scripts/check-english.py`: French in comments, logs, identifiers.
 - **1.15 Structure** — `python3 scripts/check-structure.py`: a source file over 1200 lines.

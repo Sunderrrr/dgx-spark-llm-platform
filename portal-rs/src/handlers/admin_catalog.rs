@@ -222,13 +222,20 @@ pub async fn admin_model_edit(State(state): State<AppState>, Path(mid): Path<Str
         return json_error("Modèle introuvable dans le catalogue.", StatusCode::NOT_FOUND);
     };
     let (price_input, price_output) = (new_in.unwrap_or(cur_in), new_out.unwrap_or(cur_out));
-    let _ = sqlx::query("UPDATE model_configs SET vllm_args=?, price_input=?, price_output=? WHERE id=?")
+    // A failed write must not answer success: the caller would believe the new
+    // tariff/args are stored, and the audit trail would record a change that
+    // never happened.
+    if sqlx::query("UPDATE model_configs SET vllm_args=?, price_input=?, price_output=? WHERE id=?")
         .bind(&args)
         .bind(price_input)
         .bind(price_output)
         .bind(mid)
         .execute(pool)
-        .await;
+        .await
+        .is_err()
+    {
+        return auth::html_status(StatusCode::INTERNAL_SERVER_ERROR);
+    }
     // Only the engine args change the LiteLLM route. A price-only edit must not
     // delete and recreate it: the brief gap would fail in-flight requests for
     // nothing, since LiteLLM's cost is the budget unit and ignores this price.

@@ -125,6 +125,8 @@ struct PriceBook {
     default: (f64, f64),
     models: HashMap<String, (Option<f64>, Option<f64>)>,
     /// LiteLLM upstream model name → catalog name (ds4 answers as `deepseek-chat`).
+    /// A key shared by several catalog rows is removed: the upstream alone cannot
+    /// tell them apart, so pricing must come from the model group instead.
     upstreams: HashMap<String, String>,
 }
 
@@ -149,11 +151,27 @@ impl PriceBook {
         .fetch_all(db.pool())
         .await
         .unwrap_or_default();
+        Self::from_rows(default, rows)
+    }
+
+    fn from_rows(default: (f64, f64), rows: Vec<CatalogPriceRow>) -> Self {
         let mut book = PriceBook { default, models: HashMap::new(), upstreams: HashMap::new() };
         let clean = |v: Option<f64>| v.filter(|v| v.is_finite() && *v >= 0.0);
+        // `ds4` maps every catalog entry to `deepseek-chat`. With two such rows
+        // the upstream alone cannot say which tariff applies; drop the ambiguous
+        // key instead of letting the last row price the other's traffic, and
+        // let the model group resolve directly addressed requests.
+        let mut upstream_rows: HashMap<String, u8> = HashMap::new();
         for (name, engine, pin, pout) in rows {
             let engine = engine.filter(|e| !e.is_empty()).unwrap_or_else(|| "vllm".into());
-            book.upstreams.insert(crate::litellm_models::upstream(&name, &engine), name.clone());
+            let upstream = crate::litellm_models::upstream(&name, &engine);
+            let seen = upstream_rows.entry(upstream.clone()).or_insert(0);
+            *seen = seen.saturating_add(1);
+            if *seen == 1 {
+                book.upstreams.insert(upstream, name.clone());
+            } else {
+                book.upstreams.remove(&upstream);
+            }
             let (pin, pout) = (clean(pin), clean(pout));
             if pin.is_some() || pout.is_some() {
                 book.models.insert(name, (pin, pout));
@@ -1159,6 +1177,24 @@ mod tests {
         let mut b = book((2.5, 10.0), &[("qwen4", Some(9.0), Some(9.0))]);
         b.upstreams.insert("qwen38".into(), "qwen38".into());
         assert_eq!(b.row_prices(Some("openai/qwen38"), Some("qwen4")), (2.5, 10.0));
+    }
+
+    #[test]
+    fn two_ds4_models_do_not_borrow_each_others_price() {
+        // Both ds4 rows answer as `deepseek-chat`: the upstream alone cannot
+        // tell them apart, so the ambiguous key is dropped. A directly addressed
+        // model still resolves through its group; an alias that names neither
+        // keeps the default instead of taking whichever row came last.
+        let b = PriceBook::from_rows(
+            (2.5, 10.0),
+            vec![
+                ("ds4-a".into(), Some("ds4".into()), Some(1.0), Some(2.0)),
+                ("ds4-b".into(), Some("ds4".into()), Some(5.0), Some(6.0)),
+            ],
+        );
+        assert!(!b.upstreams.contains_key("deepseek-chat"));
+        assert_eq!(b.row_prices(Some("openai/deepseek-chat"), Some("auto-model")), (2.5, 10.0));
+        assert_eq!(b.row_prices(Some("openai/deepseek-chat"), Some("ds4-b")), (5.0, 6.0));
     }
 
     #[tokio::test]

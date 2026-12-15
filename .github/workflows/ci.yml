@@ -196,18 +196,17 @@ jobs:
         working-directory: dgx-portal-frontend
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      # Node 24, not the 20 of the runtime image: the unit tests below are
+      # Node 26, the SAME runtime as the node:26-slim image: the unit tests are
       # TypeScript run NATIVELY by `node --test` (type stripping, Node >= 23),
-      # the same command the pre-push gate runs on the dev box (v24). tsc and
-      # eslint only need A runtime, not THE runtime — the @types/node pin
-      # (tied to the node:20 image, see dependabot.yml) is what defines the
-      # type surface, and it does not move with this choice.
-      # SHA for v7.1.0, verified against the API: `gh api repos/actions/setup-node/git/refs/tags/v7.1.0`
+      # the same command the pre-push gate runs on the dev box, and @types/node
+      # is pinned to the runtime (see dependabot.yml), so lint, types and the
+      # image cannot drift apart.
+      # SHA for v7.2.0, verified against the API: `gh api repos/actions/setup-node/git/refs/tags/v7.2.0`
       # returns this commit. Re-check it when bumping: a wrong digest runs a different action than
       # the comment claims.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
-          node-version: 24
+          node-version: 26
           cache: npm
           cache-dependency-path: dgx-portal-frontend/package-lock.json
       - name: Install dependencies
@@ -340,7 +339,7 @@ jobs:
       - name: Workflows (actionlint, pinned)
         run: |
           set -o pipefail
-          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
           "$(go env GOPATH)/bin/actionlint" -color 2>&1 | tee /tmp/actionlint.log
           if [ -s /tmp/actionlint.log ]; then
             {
@@ -377,13 +376,13 @@ jobs:
         run: python3 scripts/check-structure.py
       - name: Sudoers rules parse
         run: for f in systemd/sudoers.d-*; do sudo visudo -cf "$f" >/dev/null || { echo "::error::invalid sudoers rule $f"; exit 1; }; done
-      # Supply chain: every shipped image pins its base by digest EXCEPT
-      # Dockerfile.portal-rs (rust:1.99, debian:bookworm-slim), which Dependabot
-      # also ignores (it only reads files named `Dockerfile`). Those two lines
-      # can move under us — a re-tag upstream changes the toolchain that
-      # compiles a security-sensitive binary. Reported, not blocked: pinning
-      # them is a decision (and a rebuild) for the platform owner, and a
-      # failing gate would not make the digests appear.
+      # Supply chain: every shipped image pins its base by digest. Dependabot's
+      # docker entries cover the per-sidecar directories (files named
+      # `Dockerfile`); Dockerfile.portal-rs is not one it reads, so its
+      # rust / debian lines are refreshed by hand (`docker buildx imagetools
+      # inspect <tag>` then a rebuild). This advisory step reports any `FROM`
+      # that loses its digest; it never blocks, because a failing gate would not
+      # make the digests appear.
       - name: Docker base images (advisory — unpinned FROM)
         run: |
           unpinned=$(git ls-files '*Dockerfile*' | while read -r f; do

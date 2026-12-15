@@ -39,6 +39,7 @@ import {
 import { BorderBeam } from "border-beam";
 import { useResolvedMode } from "@/lib/use-system-dark";
 import { VoiceBeam } from "voice-glow";
+import { useVoiceProcessing } from "@/lib/useVoiceProcessing";
 import { useT } from "@/lib/i18n";
 import type { Attachment } from "@/lib/types";
 import type { Dictation } from "@/lib/useDictation";
@@ -152,6 +153,10 @@ export function PlaygroundComposer({
   // « system » resolved here, hydration-safe: border-beam resolves « auto » during
   // render, dark on the server and light in the browser (React #418).
   const resolvedMode = useResolvedMode(mode);
+  // voice-glow 0.5.0 dropped `processing` (now a Pro feature); the hook rebuilds
+  // the sweeping beam through the public `motion` getter.
+  const voiceActive = dictation.isRecording || dictation.isTranscribing;
+  const voiceMotion = useVoiceProcessing(voiceActive, dictation.isTranscribing);
   return (
     <VStack gap={2} padding={4}>
       {/* In-place editing: the conversation stays on screen, and we say that
@@ -278,8 +283,8 @@ export function PlaygroundComposer({
                   borderRadius={composerRadius}
                   className="composeur-cadre">
       <VoiceBeam stream={dictation.stream}
-                 active={dictation.isRecording || dictation.isTranscribing}
-                 processing={dictation.isTranscribing}
+                 active={voiceActive}
+                 motion={voiceMotion}
                  theme={resolvedMode}
                  borderRadius={composerRadius}
                  className="composeur-halo">

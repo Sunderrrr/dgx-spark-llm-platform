@@ -12,6 +12,13 @@ general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
   database_url: os.environ/DATABASE_URL
   store_model_in_db: true
+  # Every request accounted through the SpendLogs ledger. LiteLLM 1.113.5
+  # changed the default to unset/false (the in-memory + Redis spend queues);
+  # the platform has always run on the ledger, and a pending delivery is not
+  # drained until this is re-enabled (upstream v1.113.5 release note). Keep it
+  # written true across upgrades unless the accounting path is migrated on
+  # purpose.
+  use_spend_logs_ledger: true
 
   # No `pass_through_endpoints`: LiteLLM 1.104.3 gates them behind
   # `allowed_passthrough_routes`, an ENTERPRISE feature (403, measured). The
@@ -37,6 +44,12 @@ litellm_settings:
   # envelope.
   default_max_budget: 200000000
   default_budget_duration: "7d"
+  # Over-budget answers HTTP 429 with `type: budget_exceeded`. LiteLLM's module
+  # default is 422 since 1.104; the portal maps 429 to the « budget épuisé »
+  # notice (chat/playground.rs, decisions.rs) and docs/api.md documents 429, so
+  # restore it here. Verified on a throwaway 1.113.5 stack: user and key
+  # budgets both answer 429 with the budget_exceeded body.
+  budget_exceeded_status_code: 429
   # Anti "blocked slots": by default LiteLLM RETRIES a request that fails/hangs
   # — on a slow single-backend model (llama.cpp, 4 slots), each retry grabs one
   # more slot, and a few failures are enough to block everything. We cut the

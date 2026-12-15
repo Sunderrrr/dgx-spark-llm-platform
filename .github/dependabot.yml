@@ -70,11 +70,11 @@ updates:
       - dependency-name: "@astryxdesign/theme-neutral"
         update-types: ["version-update:semver-minor", "version-update:semver-patch"]
       # Node TYPES follow the RUNTIME, they do not precede it: the image is
-      # `node:20-slim` (pinned by digest, see Dockerfile). Having `@types/node`
-      # 26 compile on a Node 20 would make `tsc` accept APIs absent at runtime
-      # — a divergence CI cannot see, since it only checks that the current code
-      # compiles. The day the runtime moves, both are updated in the same
-      # commit.
+      # `node:26-slim` (pinned by digest, see Dockerfile) and CI runs Node 26.
+      # A major @types/node must be adopted together with a runtime move, not
+      # ahead of it: `tsc` would otherwise accept APIs absent at runtime — a
+      # divergence CI cannot see, since it only checks that the current code
+      # compiles. The 2026-12-15 bump moved the image, CI and the types together.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
       # TypeScript 7 and ESLint 10 are BLOCKED UPSTREAM, not by our code —

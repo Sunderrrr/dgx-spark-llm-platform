@@ -6,7 +6,9 @@
 //!   - the ranked figure depends on the metric (`_metric_value`);
 //!   - an average (`per_request`) has no share of the total;
 //!   - a row with no previous value has no delta (never a division by zero);
-//!   - the reference cost is rounded to cents, per million tokens.
+//!   - the reference cost is rounded to cents, per million tokens;
+//!   - each model may carry its own reference price (Admin → Models), else the
+//!     global rate from Admin → Config applies.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -82,13 +84,6 @@ pub fn delta_pct(value: f64, previous: f64) -> Option<f64> {
     }
 }
 
-/// Reference price of the consumption, rounded to cents (never a bill).
-/// Prices are per million tokens.
-pub fn cost(prompt: i64, completion: i64, price_input: f64, price_output: f64) -> f64 {
-    let raw = prompt.max(0) as f64 / 1e6 * price_input + completion.max(0) as f64 / 1e6 * price_output;
-    round_to(raw, 2)
-}
-
 /// Reference prices per million tokens (ranking.prices): Admin → Config, else
 /// the code defaults; a value that does not parse falls back to the default.
 pub async fn prices(db: &Database) -> Value {
@@ -110,6 +105,14 @@ pub async fn prices(db: &Database) -> Value {
         "currency": if currency.is_empty() { "USD".to_string() } else { currency },
     })
 }
+
+mod prices;
+use prices::PriceBook;
+
+/// `ranking_inner`'s row: (bucket, key, model_group, actual model, prompt, completion, requests).
+type RankingRow = (Option<String>, Option<String>, Option<String>, Option<String>, Option<i64>, Option<i64>, i64);
+/// `user_detail`'s row: (day, model_group, actual model, prompt, completion, requests).
+type DetailRow = (String, Option<String>, Option<String>, Option<i64>, Option<i64>, i64);
 
 /// Python's round(x, n): the correctly rounded decimal of the exact binary
 /// value, ties to even. Rust's `{:.n}` formatting does exactly that (checked
@@ -158,6 +161,9 @@ struct Agg {
     /// model → tokens, in first-seen order
     models: Vec<(String, i64)>,
     value: f64,
+    /// Reference cost, raw (not yet rounded to cents): the sum of each model's
+    /// tokens at that model's price.
+    cost: f64,
 }
 
 impl Agg {
@@ -283,32 +289,36 @@ async fn ranking_inner(
     let umap = spend::key_user_map(pool).await;
     let known = db.known_accounts().await;
     let model_sql = if model.is_some() { " AND model_group = $3" } else { "" };
+    let book = PriceBook::load(db, price).await;
 
-    // Current period, per bucket, key AND model.
+    // Current period, per bucket, key AND model. The actual model is carried
+    // beside the public `model_group` so the reference cost can follow the model
+    // that was really called (an `auto-model` request bills the served model).
     // The inner query is ranking.py's, verbatim: Postgres then aggregates in
     // the same order, and ties in the ranking come out as they do in Flask.
     // Only the outer select converts the types.
     let sql = format!(
-        "SELECT b::text, api_key, model_group, p::bigint, c::bigint, n FROM (\
-         SELECT {b} AS b, api_key, model_group, SUM(prompt_tokens) AS p, SUM(completion_tokens) AS c, \
+        "SELECT b::text, api_key, model_group, model, p::bigint, c::bigint, n FROM (\
+         SELECT {b} AS b, api_key, model_group, model, SUM(prompt_tokens) AS p, SUM(completion_tokens) AS c, \
          COUNT(*) FILTER (WHERE status = 'success') AS n FROM \"LiteLLM_SpendLogs\" \
-         WHERE \"startTime\" >= $2::timestamp{model_sql} GROUP BY b, api_key, model_group) s",
+         WHERE \"startTime\" >= $2::timestamp{model_sql} GROUP BY b, api_key, model_group, model) s",
         b = w.bucket_sql
     );
-    let mut q = sqlx::query_as::<_, (Option<String>, Option<String>, Option<String>, Option<i64>, Option<i64>, i64)>(&sql)
+    let mut q = sqlx::query_as::<_, RankingRow>(&sql)
         .bind(&tz)
         .bind(&w.cur_utc);
     if let Some(m) = model {
         q = q.bind(m);
     }
     let mut agg: Ordered<Agg> = Ordered::default();
-    for (b, api_key, mdl, p, c, n) in q.fetch_all(pool).await? {
+    for (b, api_key, mdl, actual, p, c, n) in q.fetch_all(pool).await? {
         let Some(u) = owner_of(&api_key, &umap) else { continue };
         let (p, c) = (p.unwrap_or(0), c.unwrap_or(0));
         let a = agg.entry(&u);
         a.prompt += p;
         a.completion += c;
         a.requests += n;
+        a.cost += book.raw_cost(p, c, actual.as_deref(), mdl.as_deref());
         let s = a.spark.entry(b.unwrap_or_default()).or_insert([0, 0, 0]);
         s[0] += p;
         s[1] += c;
@@ -381,6 +391,7 @@ async fn ranking_inner(
                 t.prompt += a.prompt;
                 t.completion += a.completion;
                 t.requests += a.requests;
+                t.cost += a.cost;
                 for (b, v) in &a.spark {
                     let s = t.spark.entry(b.clone()).or_insert([0, 0, 0]);
                     for i in 0..3 {
@@ -436,10 +447,9 @@ async fn ranking_inner(
         (total, avg)
     };
 
-    let (p_in, p_out) = (
-        price["input"].as_f64().unwrap_or(2.5),
-        price["output"].as_f64().unwrap_or(10.0),
-    );
+    // The reference cost is the sum of each model's tokens at its own price,
+    // rounded once to cents (a per-model cost rounded on its own would drift).
+    let total_cost: f64 = agg.values.iter().map(|a| a.cost).sum();
     let line = |u: &String, a: &Agg, rank: Option<usize>| -> Value {
         let pv_value = prev.get(u).map(|q| metric_value(q[0], q[1], metric, q[2])).unwrap_or(0.0);
         let residue = residue_row(u);
@@ -472,7 +482,7 @@ async fn ranking_inner(
                 "model": m,
                 "share_pct": if tokens != 0 { *v as f64 / tokens as f64 * 100.0 } else { 0.0 },
             })).collect::<Vec<_>>(),
-            "cost": cost(a.prompt, a.completion, p_in, p_out),
+            "cost": round_to(a.cost, 2),
         })
     };
     let mut rows: Vec<Value> = actives.iter().enumerate().map(|(i, (u, a))| line(u, a, Some(i + 1))).collect();
@@ -482,7 +492,7 @@ async fn ranking_inner(
         "period": period, "metric": metric, "rows": rows, "by": by, "model": model,
         "active_count": actives.len(), "total": round_to(total, 1), "avg": round_to(avg, 1),
         "has_prev": period != "all", "models": models, "prices": price,
-        "cost_total": cost(tot_prompt, tot_completion, p_in, p_out),
+        "cost_total": round_to(total_cost, 2),
     }))
 }
 
@@ -826,23 +836,32 @@ pub async fn user_detail(db: &Database, pool: Option<&PgPool>, username: &str, p
         return out;
     }
     let tz = spend::local_tz();
-    let sql = "SELECT d::text, model_group, p::bigint, c::bigint, n FROM (\
-               SELECT ((\"startTime\" AT TIME ZONE 'UTC') AT TIME ZONE $1)::date AS d, model_group, \
+    let book = PriceBook::load(db, &price).await;
+    // The actual model joins the grouping so each row is priced at the model
+    // that was really called; the table still aggregates by the public name.
+    let sql = "SELECT d::text, model_group, model, p::bigint, c::bigint, n FROM (\
+               SELECT ((\"startTime\" AT TIME ZONE 'UTC') AT TIME ZONE $1)::date AS d, model_group, model, \
                SUM(COALESCE(prompt_tokens,0)) AS p, SUM(COALESCE(completion_tokens,0)) AS c, COUNT(*) AS n \
                FROM \"LiteLLM_SpendLogs\" WHERE api_key = ANY($2) \
                AND \"startTime\" >= (((now() AT TIME ZONE $1) - make_interval(days => $3)) AT TIME ZONE $1) AT TIME ZONE 'UTC' \
-               AND status = 'success' GROUP BY d, model_group) s";
-    let rows: Result<Vec<(String, Option<String>, Option<i64>, Option<i64>, i64)>, _> =
+               AND status = 'success' GROUP BY d, model_group, model) s";
+    let rows: Result<Vec<DetailRow>, _> =
         sqlx::query_as(sql).bind(&tz).bind(&keys).bind(days as i32).fetch_all(pool).await;
     let Ok(rows) = rows else { return out };
     let mut per_model: Vec<(String, [i64; 3])> = Vec::new();
     let mut per_day: HashMap<String, [i64; 3]> = HashMap::new();
-    for (d, mdl, p, c, n) in rows {
+    let mut cost_by_model: HashMap<String, f64> = HashMap::new();
+    let mut total_cost = 0.0;
+    for (d, mdl, actual, p, c, n) in rows {
         let m = mdl.unwrap_or_else(|| "?".to_string());
         let m = if m.is_empty() { "?".to_string() } else { m };
+        let (p, c) = (p.unwrap_or(0), c.unwrap_or(0));
+        let raw = book.raw_cost(p, c, actual.as_deref(), Some(m.as_str()));
+        total_cost += raw;
+        *cost_by_model.entry(m.clone()).or_insert(0.0) += raw;
         let add = |acc: &mut [i64; 3]| {
-            acc[0] += p.unwrap_or(0);
-            acc[1] += c.unwrap_or(0);
+            acc[0] += p;
+            acc[1] += c;
             acc[2] += n;
         };
         match per_model.iter_mut().find(|(x, _)| *x == m) {
@@ -859,7 +878,10 @@ pub async fn user_detail(db: &Database, pool: Option<&PgPool>, username: &str, p
     models.sort_by(|a, b| (b.1[0] + b.1[1]).cmp(&(a.1[0] + a.1[1])));
     out["models"] = models
         .iter()
-        .map(|(m, v)| json!({"model": m, "prompt": v[0], "completion": v[1], "requests": v[2]}))
+        .map(|(m, v)| json!({
+            "model": m, "prompt": v[0], "completion": v[1], "requests": v[2],
+            "cost": round_to(cost_by_model.get(m).copied().unwrap_or(0.0), 2),
+        }))
         .collect();
     let (today, _) = local_today(Some(pool), &tz, 0).await;
     let start = today - chrono::Duration::days(days - 1);
@@ -878,7 +900,7 @@ pub async fn user_detail(db: &Database, pool: Option<&PgPool>, username: &str, p
     out["prompt"] = json!(p);
     out["completion"] = json!(c);
     out["requests"] = json!(n);
-    out["cost"] = json!(cost(p, c, price["input"].as_f64().unwrap_or(2.5), price["output"].as_f64().unwrap_or(10.0)));
+    out["cost"] = json!(round_to(total_cost, 2));
     out["currency"] = price["currency"].clone();
     out
 }
@@ -990,13 +1012,6 @@ mod tests {
         assert_eq!(delta_pct(50.0, 0.0), None);
         assert_eq!(delta_pct(150.0, 100.0), Some(50.0));
         assert_eq!(delta_pct(50.0, 100.0), Some(-50.0));
-    }
-
-    #[test]
-    fn cost_is_per_million_and_rounded_to_cents() {
-        // 1M prompt at 2.5 + 1M completion at 10 = 12.5
-        assert_eq!(cost(1_000_000, 1_000_000, 2.5, 10.0), 12.5);
-        assert_eq!(cost(1, 1, 2.5, 10.0), 0.0);
     }
 
     #[test]

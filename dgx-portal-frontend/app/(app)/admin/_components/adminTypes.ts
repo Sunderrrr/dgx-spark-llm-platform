@@ -6,7 +6,16 @@
 // are shared by several tabs, hence their own module: importing them from
 // page.tsx would make the tabs depend on the page that renders them.
 
-export type ModelCfg = { id: number; name: string; hf_model_id: string; engine: string; vllm_args: string };
+export type ModelCfg = {
+  id: number;
+  name: string;
+  hf_model_id: string;
+  engine: string;
+  vllm_args: string;
+  /** Reference price per million tokens, in the leaderboard currency; null = Config default. */
+  price_input?: number | null;
+  price_output?: number | null;
+};
 export type OcrCfg = { id: number; name: string; hf_model_id: string; vllm_args: string };
 export type VoiceCfg = { id: number; name: string; repo_id: string };
 export type ModelRequest = { id: number; fullname: string; username: string; model_id: string; reason: string | null; status: string; created_at: string };
@@ -38,6 +47,8 @@ export type AdminData = {
   budget_grants: BudgetGrant[];
   default_key_budget: number;
   default_key_duration: string;
+  /** Default reference price per million tokens and its currency (Admin → Config). */
+  ranking_prices?: { input: number; output: number; currency: string };
   maintenance_mode: boolean;
   ocr_status: string;
   ocr_model_name: string | null;

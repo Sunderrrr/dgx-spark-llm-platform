@@ -78,7 +78,7 @@ export type Records = {
 export type UserDetail = {
   username: string;
   period: string;
-  models: { model: string; prompt: number; completion: number; requests: number }[];
+  models: { model: string; prompt: number; completion: number; requests: number; cost: number }[];
   daily: { day: string; tokens: number; requests: number }[];
   prompt: number;
   completion: number;
@@ -99,10 +99,4 @@ export function num(v: number, locale: string) {
 }
 
 /** A reference cost: « 12,40 $US », « $12.40 ». */
-export function money(v: number, currency: string, locale: string) {
-  try {
-    return v.toLocaleString(locale, { style: "currency", currency, maximumFractionDigits: v < 10 ? 2 : 0 });
-  } catch {
-    return `${v.toLocaleString(locale)} ${currency}`;
-  }
-}
+export { money } from "@/lib/money";

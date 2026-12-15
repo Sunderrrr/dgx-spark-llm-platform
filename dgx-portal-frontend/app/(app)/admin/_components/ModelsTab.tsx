@@ -26,7 +26,8 @@ import {
   MagnifyingGlassIcon,
   ArrowDownTrayIcon,
 } from "@heroicons/react/24/outline";
-import { useT } from "@/lib/i18n";
+import { useT, useLocale } from "@/lib/i18n";
+import { money } from "@/lib/money";
 import { HfModelSearch, PresetSummary, type HfPreset } from "./ModelSearch";
 import { AddVoiceDialog } from "./VoiceCatalogDialog";
 import { AddImageDialog } from "./ImageCatalogDialog";
@@ -73,6 +74,7 @@ const DECISIONS_LABEL: Record<string, string> = {
 
 export function ModelsTab({ data, act, actionDisabled, setConfirmAction }: AdminTabProps) {
   const t = useT();
+  const locale = useLocale();
   const [newOcr, setNewOcr] = useState({ name: "", hf_model_id: "", vllm_args: "" });
   const [newVoice, setNewVoice] = useState({ name: "", repo_id: "Qwen3-TTS-12Hz-1.7B-Base" });
   const [catalogKind, setCatalogKind] = useState<CatalogKind>("llm");
@@ -462,6 +464,15 @@ export function ModelsTab({ data, act, actionDisabled, setConfirmAction }: Admin
                   <Text type="supporting" color="secondary" wordBreak="break-all">
                     {cfg.hf_model_id}
                   </Text>
+                  {/* Effective reference price of the leaderboard's « coût de
+                      référence »: the model's own price, else the Config default. */}
+                  {data.ranking_prices && (
+                    <Text type="supporting" color="secondary">
+                      {t("Tarif de référence : {i} en entrée, {o} en sortie, par million de tokens")
+                        .replace("{i}", money(cfg.price_input ?? data.ranking_prices.input, data.ranking_prices.currency, locale))
+                        .replace("{o}", money(cfg.price_output ?? data.ranking_prices.output, data.ranking_prices.currency, locale))}
+                    </Text>
+                  )}
                   {/* A `local:<slug>` entry names a DIRECTORY, not a repository:
                       the console must also say where to fetch it from. */}
                   {cfg.hf_model_id.startsWith("local:") && (
@@ -727,11 +738,12 @@ export function ModelsTab({ data, act, actionDisabled, setConfirmAction }: Admin
   );
 }
 
-/** Make the args of a catalog entry editable (POST
+/** Make the args and the reference price of a catalog entry editable (POST
  * /admin/model/edit/<id>): they were frozen at creation time. Name, HF ID and
- * engine are displayed read-only — they are what identifies the entry,
- * the route only changes the args. The backend `warning` field (LiteLLM
- * routing not refreshed) is shown when present. */
+ * engine are displayed read-only — they are what identifies the entry, the
+ * route only changes the engine args; the price only feeds the leaderboard's
+ * « ce que ça aurait coûté » (empty = the global rate from Config). The backend
+ * `warning` field (LiteLLM routing not refreshed) is shown when present. */
 function ArgsEditForm({ cfg, isDisabled, onSubmit }: {
   cfg: ModelCfg;
   isDisabled: boolean;
@@ -741,20 +753,45 @@ function ArgsEditForm({ cfg, isDisabled, onSubmit }: {
   const showToast = useToast();
   const [isOpen, setIsOpen] = useState(false);
   const [args, setArgs] = useState(cfg.vllm_args);
+  const [priceIn, setPriceIn] = useState(cfg.price_input != null ? String(cfg.price_input) : "");
+  const [priceOut, setPriceOut] = useState(cfg.price_output != null ? String(cfg.price_output) : "");
   return (
     <>
       <Button
-        label={t("Args")}
+        label={t("Modifier")}
         variant="secondary"
         size="sm"
         isDisabled={isDisabled}
-        onClick={() => { setArgs(cfg.vllm_args); setIsOpen(true); }}
+        onClick={() => {
+          setArgs(cfg.vllm_args);
+          setPriceIn(cfg.price_input != null ? String(cfg.price_input) : "");
+          setPriceOut(cfg.price_output != null ? String(cfg.price_output) : "");
+          setIsOpen(true);
+        }}
       />
       <Dialog isOpen={isOpen} onOpenChange={setIsOpen} purpose="form">
-        <DialogHeader title={t("Modifier les args du moteur")} subtitle={`${cfg.name} · ${cfg.hf_model_id} · ${cfg.engine}`} />
+        <DialogHeader title={t("Modifier le modèle")} subtitle={`${cfg.name} · ${cfg.hf_model_id} · ${cfg.engine}`} />
         <VStack gap={3}>
-          <Text type="supporting" color="secondary">{t("Seuls les args du moteur changent ; l'entrée reste identifiée par son nom et son HF ID.")}</Text>
+          <Text type="supporting" color="secondary">{t("Args du moteur et tarif de référence ; le nom, le HF ID et le moteur restent inchangés.")}</Text>
           <TextInput label={t("Args du moteur")} value={args} onChange={setArgs} size="sm" />
+          <Grid columns={{ minWidth: 180, max: 2 }} gap={3}>
+            <TextInput
+              label={t("Prix en entrée")}
+              description={t("Par million de tokens, dans la devise du Classement. Vide : tarif par défaut (Config → Classement).")}
+              value={priceIn}
+              onChange={setPriceIn}
+              placeholder={t("ex. {v}").replace("{v}", "2.50")}
+              size="sm"
+            />
+            <TextInput
+              label={t("Prix en sortie")}
+              description={t("Par million de tokens générés. Vide : tarif par défaut (Config → Classement).")}
+              value={priceOut}
+              onChange={setPriceOut}
+              placeholder={t("ex. {v}").replace("{v}", "10.00")}
+              size="sm"
+            />
+          </Grid>
           <HStack gap={2} hAlign="end">
             <Button label={t("Annuler")} variant="ghost" size="sm" onClick={() => setIsOpen(false)} />
             <Button
@@ -768,6 +805,8 @@ function ArgsEditForm({ cfg, isDisabled, onSubmit }: {
                   hf_model_id: cfg.hf_model_id,
                   vllm_args: args,
                   engine: cfg.engine,
+                  price_input: priceIn.trim(),
+                  price_output: priceOut.trim(),
                 });
                 if (res.ok) {
                   setIsOpen(false);

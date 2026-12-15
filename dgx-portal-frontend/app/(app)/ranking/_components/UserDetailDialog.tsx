@@ -36,6 +36,10 @@ export function UserDetailDialog({ username, onClose }: { username: string | nul
       renderCell: (r) => <Text hasTabularNumbers>{num(r.prompt, locale)}</Text> },
     { key: "completion", header: t("Généré"), width: proportional(2), align: "end",
       renderCell: (r) => <Text hasTabularNumbers>{num(r.completion, locale)}</Text> },
+    // Per-model reference cost: a model with its own price (Admin → Models) no
+    // longer shares the global rate, so the dialog shows where the total comes from.
+    { key: "cost", header: t("Coût"), width: proportional(2), align: "end",
+      renderCell: (r) => <Text hasTabularNumbers>{money(r.cost, data?.currency ?? "USD", locale)}</Text> },
   ];
 
   return (

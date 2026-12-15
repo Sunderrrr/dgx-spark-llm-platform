@@ -6,7 +6,9 @@
 //!   - the ranked figure depends on the metric (`_metric_value`);
 //!   - an average (`per_request`) has no share of the total;
 //!   - a row with no previous value has no delta (never a division by zero);
-//!   - the reference cost is rounded to cents, per million tokens.
+//!   - the reference cost is rounded to cents, per million tokens;
+//!   - each model may carry its own reference price (Admin → Models), else the
+//!     global rate from Admin → Config applies.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -111,6 +113,90 @@ pub async fn prices(db: &Database) -> Value {
     })
 }
 
+/// Per-model reference prices (Admin → Models) layered over the global rate.
+///
+/// LiteLLM's own cost fields are the token-budget unit (1 per token), not money,
+/// so the leaderboard's « ce que ça aurait coûté » is computed here. A row is
+/// priced on the model LiteLLM actually called (`LiteLLM_SpendLogs.model`), so
+/// an `auto-model` request follows the served model's price; a model with no
+/// price keeps the global rate. Each side is optional: setting only the output
+/// price leaves the input at the default.
+struct PriceBook {
+    default: (f64, f64),
+    models: HashMap<String, (Option<f64>, Option<f64>)>,
+    /// LiteLLM upstream model name → catalog name (ds4 answers as `deepseek-chat`).
+    upstreams: HashMap<String, String>,
+}
+
+/// One catalog row read for `PriceBook`: (name, engine, input price, output price).
+type CatalogPriceRow = (String, Option<String>, Option<f64>, Option<f64>);
+/// `ranking_inner`'s row: (bucket, key, model_group, actual model, prompt, completion, requests).
+type RankingRow = (Option<String>, Option<String>, Option<String>, Option<String>, Option<i64>, Option<i64>, i64);
+/// `user_detail`'s row: (day, model_group, actual model, prompt, completion, requests).
+type DetailRow = (String, Option<String>, Option<String>, Option<i64>, Option<i64>, i64);
+
+impl PriceBook {
+    async fn load(db: &Database, price: &Value) -> Self {
+        let default = (
+            price["input"].as_f64().unwrap_or(2.5),
+            price["output"].as_f64().unwrap_or(10.0),
+        );
+        // A failed read (older schema, locked database) means « no per-model
+        // price », never an empty ranking: callers fall back to the global rate.
+        let rows: Vec<CatalogPriceRow> = sqlx::query_as(
+            "SELECT name, engine, CAST(price_input AS REAL), CAST(price_output AS REAL) FROM model_configs",
+        )
+        .fetch_all(db.pool())
+        .await
+        .unwrap_or_default();
+        let mut book = PriceBook { default, models: HashMap::new(), upstreams: HashMap::new() };
+        let clean = |v: Option<f64>| v.filter(|v| v.is_finite() && *v >= 0.0);
+        for (name, engine, pin, pout) in rows {
+            let engine = engine.filter(|e| !e.is_empty()).unwrap_or_else(|| "vllm".into());
+            book.upstreams.insert(crate::litellm_models::upstream(&name, &engine), name.clone());
+            let (pin, pout) = (clean(pin), clean(pout));
+            if pin.is_some() || pout.is_some() {
+                book.models.insert(name, (pin, pout));
+            }
+        }
+        book
+    }
+
+    /// (input, output) price per million tokens for one SpendLogs row.
+    fn row_prices(&self, model: Option<&str>, group: Option<&str>) -> (f64, f64) {
+        let mut candidates: Vec<&str> = Vec::new();
+        if let Some(m) = model.filter(|m| !m.is_empty()) {
+            candidates.push(m);
+            if let Some((_, tail)) = m.split_once('/') {
+                candidates.push(tail);
+            }
+        }
+        if let Some(g) = group.filter(|g| !g.is_empty()) {
+            candidates.push(g);
+        }
+        for c in candidates {
+            if let Some((pin, pout)) = self.models.get(c) {
+                return (pin.unwrap_or(self.default.0), pout.unwrap_or(self.default.1));
+            }
+            if let Some(name) = self.upstreams.get(c) {
+                return match self.models.get(name) {
+                    Some((pin, pout)) => (pin.unwrap_or(self.default.0), pout.unwrap_or(self.default.1)),
+                    // A catalog model without its own price must not fall through
+                    // to a later candidate: the group could name another model.
+                    None => self.default,
+                };
+            }
+        }
+        self.default
+    }
+
+    /// Raw cost of one row, before the cents rounding applied to a total.
+    fn raw_cost(&self, prompt: i64, completion: i64, model: Option<&str>, group: Option<&str>) -> f64 {
+        let (pin, pout) = self.row_prices(model, group);
+        prompt.max(0) as f64 / 1e6 * pin + completion.max(0) as f64 / 1e6 * pout
+    }
+}
+
 /// Python's round(x, n): the correctly rounded decimal of the exact binary
 /// value, ties to even. Rust's `{:.n}` formatting does exactly that (checked
 /// on 0.25, 2.675, 1.005 and the live averages), a multiply-and-round does not.
@@ -158,6 +244,9 @@ struct Agg {
     /// model → tokens, in first-seen order
     models: Vec<(String, i64)>,
     value: f64,
+    /// Reference cost, raw (not yet rounded to cents): the sum of each model's
+    /// tokens at that model's price.
+    cost: f64,
 }
 
 impl Agg {
@@ -283,32 +372,36 @@ async fn ranking_inner(
     let umap = spend::key_user_map(pool).await;
     let known = db.known_accounts().await;
     let model_sql = if model.is_some() { " AND model_group = $3" } else { "" };
+    let book = PriceBook::load(db, price).await;
 
-    // Current period, per bucket, key AND model.
+    // Current period, per bucket, key AND model. The actual model is carried
+    // beside the public `model_group` so the reference cost can follow the model
+    // that was really called (an `auto-model` request bills the served model).
     // The inner query is ranking.py's, verbatim: Postgres then aggregates in
     // the same order, and ties in the ranking come out as they do in Flask.
     // Only the outer select converts the types.
     let sql = format!(
-        "SELECT b::text, api_key, model_group, p::bigint, c::bigint, n FROM (\
-         SELECT {b} AS b, api_key, model_group, SUM(prompt_tokens) AS p, SUM(completion_tokens) AS c, \
+        "SELECT b::text, api_key, model_group, model, p::bigint, c::bigint, n FROM (\
+         SELECT {b} AS b, api_key, model_group, model, SUM(prompt_tokens) AS p, SUM(completion_tokens) AS c, \
          COUNT(*) FILTER (WHERE status = 'success') AS n FROM \"LiteLLM_SpendLogs\" \
-         WHERE \"startTime\" >= $2::timestamp{model_sql} GROUP BY b, api_key, model_group) s",
+         WHERE \"startTime\" >= $2::timestamp{model_sql} GROUP BY b, api_key, model_group, model) s",
         b = w.bucket_sql
     );
-    let mut q = sqlx::query_as::<_, (Option<String>, Option<String>, Option<String>, Option<i64>, Option<i64>, i64)>(&sql)
+    let mut q = sqlx::query_as::<_, RankingRow>(&sql)
         .bind(&tz)
         .bind(&w.cur_utc);
     if let Some(m) = model {
         q = q.bind(m);
     }
     let mut agg: Ordered<Agg> = Ordered::default();
-    for (b, api_key, mdl, p, c, n) in q.fetch_all(pool).await? {
+    for (b, api_key, mdl, actual, p, c, n) in q.fetch_all(pool).await? {
         let Some(u) = owner_of(&api_key, &umap) else { continue };
         let (p, c) = (p.unwrap_or(0), c.unwrap_or(0));
         let a = agg.entry(&u);
         a.prompt += p;
         a.completion += c;
         a.requests += n;
+        a.cost += book.raw_cost(p, c, actual.as_deref(), mdl.as_deref());
         let s = a.spark.entry(b.unwrap_or_default()).or_insert([0, 0, 0]);
         s[0] += p;
         s[1] += c;
@@ -381,6 +474,7 @@ async fn ranking_inner(
                 t.prompt += a.prompt;
                 t.completion += a.completion;
                 t.requests += a.requests;
+                t.cost += a.cost;
                 for (b, v) in &a.spark {
                     let s = t.spark.entry(b.clone()).or_insert([0, 0, 0]);
                     for i in 0..3 {
@@ -436,10 +530,9 @@ async fn ranking_inner(
         (total, avg)
     };
 
-    let (p_in, p_out) = (
-        price["input"].as_f64().unwrap_or(2.5),
-        price["output"].as_f64().unwrap_or(10.0),
-    );
+    // The reference cost is the sum of each model's tokens at its own price,
+    // rounded once to cents (a per-model cost rounded on its own would drift).
+    let total_cost: f64 = agg.values.iter().map(|a| a.cost).sum();
     let line = |u: &String, a: &Agg, rank: Option<usize>| -> Value {
         let pv_value = prev.get(u).map(|q| metric_value(q[0], q[1], metric, q[2])).unwrap_or(0.0);
         let residue = residue_row(u);
@@ -472,7 +565,7 @@ async fn ranking_inner(
                 "model": m,
                 "share_pct": if tokens != 0 { *v as f64 / tokens as f64 * 100.0 } else { 0.0 },
             })).collect::<Vec<_>>(),
-            "cost": cost(a.prompt, a.completion, p_in, p_out),
+            "cost": round_to(a.cost, 2),
         })
     };
     let mut rows: Vec<Value> = actives.iter().enumerate().map(|(i, (u, a))| line(u, a, Some(i + 1))).collect();
@@ -482,7 +575,7 @@ async fn ranking_inner(
         "period": period, "metric": metric, "rows": rows, "by": by, "model": model,
         "active_count": actives.len(), "total": round_to(total, 1), "avg": round_to(avg, 1),
         "has_prev": period != "all", "models": models, "prices": price,
-        "cost_total": cost(tot_prompt, tot_completion, p_in, p_out),
+        "cost_total": round_to(total_cost, 2),
     }))
 }
 
@@ -826,23 +919,32 @@ pub async fn user_detail(db: &Database, pool: Option<&PgPool>, username: &str, p
         return out;
     }
     let tz = spend::local_tz();
-    let sql = "SELECT d::text, model_group, p::bigint, c::bigint, n FROM (\
-               SELECT ((\"startTime\" AT TIME ZONE 'UTC') AT TIME ZONE $1)::date AS d, model_group, \
+    let book = PriceBook::load(db, &price).await;
+    // The actual model joins the grouping so each row is priced at the model
+    // that was really called; the table still aggregates by the public name.
+    let sql = "SELECT d::text, model_group, model, p::bigint, c::bigint, n FROM (\
+               SELECT ((\"startTime\" AT TIME ZONE 'UTC') AT TIME ZONE $1)::date AS d, model_group, model, \
                SUM(COALESCE(prompt_tokens,0)) AS p, SUM(COALESCE(completion_tokens,0)) AS c, COUNT(*) AS n \
                FROM \"LiteLLM_SpendLogs\" WHERE api_key = ANY($2) \
                AND \"startTime\" >= (((now() AT TIME ZONE $1) - make_interval(days => $3)) AT TIME ZONE $1) AT TIME ZONE 'UTC' \
-               AND status = 'success' GROUP BY d, model_group) s";
-    let rows: Result<Vec<(String, Option<String>, Option<i64>, Option<i64>, i64)>, _> =
+               AND status = 'success' GROUP BY d, model_group, model) s";
+    let rows: Result<Vec<DetailRow>, _> =
         sqlx::query_as(sql).bind(&tz).bind(&keys).bind(days as i32).fetch_all(pool).await;
     let Ok(rows) = rows else { return out };
     let mut per_model: Vec<(String, [i64; 3])> = Vec::new();
     let mut per_day: HashMap<String, [i64; 3]> = HashMap::new();
-    for (d, mdl, p, c, n) in rows {
+    let mut cost_by_model: HashMap<String, f64> = HashMap::new();
+    let mut total_cost = 0.0;
+    for (d, mdl, actual, p, c, n) in rows {
         let m = mdl.unwrap_or_else(|| "?".to_string());
         let m = if m.is_empty() { "?".to_string() } else { m };
+        let (p, c) = (p.unwrap_or(0), c.unwrap_or(0));
+        let raw = book.raw_cost(p, c, actual.as_deref(), Some(m.as_str()));
+        total_cost += raw;
+        *cost_by_model.entry(m.clone()).or_insert(0.0) += raw;
         let add = |acc: &mut [i64; 3]| {
-            acc[0] += p.unwrap_or(0);
-            acc[1] += c.unwrap_or(0);
+            acc[0] += p;
+            acc[1] += c;
             acc[2] += n;
         };
         match per_model.iter_mut().find(|(x, _)| *x == m) {
@@ -859,7 +961,10 @@ pub async fn user_detail(db: &Database, pool: Option<&PgPool>, username: &str, p
     models.sort_by(|a, b| (b.1[0] + b.1[1]).cmp(&(a.1[0] + a.1[1])));
     out["models"] = models
         .iter()
-        .map(|(m, v)| json!({"model": m, "prompt": v[0], "completion": v[1], "requests": v[2]}))
+        .map(|(m, v)| json!({
+            "model": m, "prompt": v[0], "completion": v[1], "requests": v[2],
+            "cost": round_to(cost_by_model.get(m).copied().unwrap_or(0.0), 2),
+        }))
         .collect();
     let (today, _) = local_today(Some(pool), &tz, 0).await;
     let start = today - chrono::Duration::days(days - 1);
@@ -878,7 +983,7 @@ pub async fn user_detail(db: &Database, pool: Option<&PgPool>, username: &str, p
     out["prompt"] = json!(p);
     out["completion"] = json!(c);
     out["requests"] = json!(n);
-    out["cost"] = json!(cost(p, c, price["input"].as_f64().unwrap_or(2.5), price["output"].as_f64().unwrap_or(10.0)));
+    out["cost"] = json!(round_to(total_cost, 2));
     out["currency"] = price["currency"].clone();
     out
 }
@@ -1007,5 +1112,87 @@ mod tests {
         assert_eq!(streaks(&days, d("2026-10-06")), (3, 2));
         assert_eq!(streaks(&days, d("2026-10-08")), (3, 0));
         assert_eq!(streaks(&[], d("2026-10-08")), (0, 0));
+    }
+
+    fn book(default: (f64, f64), priced: &[(&str, Option<f64>, Option<f64>)]) -> PriceBook {
+        let mut models = HashMap::new();
+        for (name, pin, pout) in priced {
+            models.insert((*name).to_string(), (*pin, *pout));
+        }
+        PriceBook { default, models, upstreams: HashMap::new() }
+    }
+
+    #[test]
+    fn a_model_without_a_price_keeps_the_global_rate() {
+        let b = book((2.5, 10.0), &[]);
+        assert_eq!(b.row_prices(Some("openai/llama"), Some("llama")), (2.5, 10.0));
+    }
+
+    #[test]
+    fn a_model_price_follows_the_actual_model_behind_an_alias() {
+        // Rows are grouped by their public model_group (`auto-model`), but the
+        // price must follow the model LiteLLM really called.
+        let b = book((2.5, 10.0), &[("qwen4", Some(0.3), Some(1.2)), ("qwen38", Some(0.5), Some(2.0))]);
+        assert_eq!(b.row_prices(Some("openai/qwen4"), Some("auto-model")), (0.3, 1.2));
+        assert_eq!(b.row_prices(Some("openai/qwen38"), Some("auto-model")), (0.5, 2.0));
+        assert_eq!(b.raw_cost(1_000_000, 1_000_000, Some("openai/qwen4"), Some("auto-model")), 1.5);
+    }
+
+    #[test]
+    fn a_partial_price_falls_back_to_the_default_on_the_missing_side() {
+        let b = book((2.5, 10.0), &[("m", None, Some(4.0))]);
+        assert_eq!(b.row_prices(Some("openai/m"), None), (2.5, 4.0));
+    }
+
+    #[test]
+    fn a_ds4_alias_resolves_to_its_catalog_entry() {
+        // ds4 answers under `deepseek-chat` while the catalog names it otherwise.
+        let mut b = book((2.5, 10.0), &[("deepseek-v4", Some(1.0), Some(2.0))]);
+        b.upstreams.insert("deepseek-chat".into(), "deepseek-v4".into());
+        assert_eq!(b.row_prices(Some("openai/deepseek-chat"), Some("deepseek-v4")), (1.0, 2.0));
+    }
+
+    #[test]
+    fn an_unpriced_catalog_model_does_not_borrow_another_models_price() {
+        // qwen38 is a catalog model with no price; its group could name another
+        // (priced) model, which must not leak onto it.
+        let mut b = book((2.5, 10.0), &[("qwen4", Some(9.0), Some(9.0))]);
+        b.upstreams.insert("qwen38".into(), "qwen38".into());
+        assert_eq!(b.row_prices(Some("openai/qwen38"), Some("qwen4")), (2.5, 10.0));
+    }
+
+    #[tokio::test]
+    async fn price_book_reads_the_catalog_and_maps_the_engines() {
+        let dir = std::env::temp_dir().join(format!("portal-ranking-book-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let db = Database::new(&format!("sqlite:{}/t.db", dir.display())).await.unwrap();
+        for (name, engine, pin, pout) in [
+            ("qwen4", "llamacpp", Some(0.3), Some(1.2)),
+            ("deepseek-v4", "ds4", Some(1.0), Some(2.0)),
+            ("qwen38", "vllm", Some(0.5), None),
+        ] {
+            sqlx::query(
+                "INSERT INTO model_configs (name, hf_model_id, engine, added_at, price_input, price_output) \
+                 VALUES (?, 'x', ?, '2026-01-01T00:00:00', ?, ?)",
+            )
+            .bind(name)
+            .bind(engine)
+            .bind(pin)
+            .bind(pout)
+            .execute(db.pool())
+            .await
+            .unwrap();
+        }
+        let price = json!({"input": 2.5, "output": 10.0, "currency": "USD"});
+        let b = PriceBook::load(&db, &price).await;
+        // A priced model: both sides used, whatever the alias the client called.
+        assert_eq!(b.row_prices(Some("openai/qwen4"), Some("auto-model")), (0.3, 1.2));
+        // ds4 is called as `deepseek-chat`: its catalog price still applies.
+        assert_eq!(b.row_prices(Some("openai/deepseek-chat"), Some("deepseek-v4")), (1.0, 2.0));
+        // Only the output price is set: the input side keeps the global rate.
+        assert_eq!(b.row_prices(Some("openai/qwen38"), Some("auto-model")), (0.5, 10.0));
+        // Unknown / historical model: the global rate.
+        assert_eq!(b.row_prices(Some("openai/old-model"), Some("old-model")), (2.5, 10.0));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

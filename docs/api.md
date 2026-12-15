@@ -101,6 +101,15 @@ logs. Pricing them needs either a LiteLLM version that keeps those fields, or a
 custom cost map. Do not read « spend 0 » as « free access »: an API key is
 required, and a revoked key stops the service as it stops chat.
 
+**Costs are the token budget.** Chat and decision routes are registered at one
+budget unit per token, so a key's spend reads as tokens and its `max_budget` is a
+token quota; a currency price set there would break quotas (see
+[configuration → token budget model](configuration.md#token-budget-model)). The
+leaderboard's « ce que ça aurait coûté » is a separate **reference price** computed
+by the portal from tokens and manually configured per-million rates — a default in
+Admin → Config → « Classement », optionally overridden per model in Admin → Models.
+It is an indication, not an invoice, and LiteLLM does not display it.
+
 ### Video — asynchronous, like OpenAI's
 
 The `video` model speaks LiteLLM's `video_generation` mode: `POST /v1/videos`

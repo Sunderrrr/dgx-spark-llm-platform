@@ -142,9 +142,9 @@ export const dictSecurity: Record<string, string> = {
     "Non-admin traffic to the generation routes will be refused; admins keep access.",
   "Le trafic non-admin vers les routes de génération sera de nouveau accepté.":
     "Non-admin traffic to the generation routes will be accepted again.",
-  "Modifier les args du moteur": "Edit engine args",
-  "Seuls les args du moteur changent ; l'entrée reste identifiée par son nom et son HF ID.":
-    "Only the engine args change; the entry keeps its name and HF ID.",
+  "Modifier le modèle": "Edit model",
+  "Args du moteur et tarif de référence ; le nom, le HF ID et le moteur restent inchangés.":
+    "Engine args and reference price; the name, HF ID and engine stay unchanged.",
 
   // Admin: « État de la plateforme » card (GET /admin/platform).
   "État de la plateforme": "Platform status",

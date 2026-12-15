@@ -148,6 +148,18 @@ negative and points to account blocking. Grant amounts above 1e12 tokens are
 refused (a typo'd approval once set 6.7e12 = de-facto unlimited). Accounts created
 before the budget feature had no envelope at all and are repaired on read.
 
+The token budget and the leaderboard's reference cost are **separate**. LiteLLM
+bills the quota from the per-token cost fields the portal registers (1 per token),
+so `spend` reads as tokens and `max_budget` is a token count; never put a currency
+price there. The reference prices — `ranking_price_input`, `ranking_price_output`
+and `ranking_price_currency` in **Admin → Config → « Classement »**, plus the
+optional per-model input/output price in **Admin → Models → « Modifier »** — only
+feed the portal's computed « ce que ça aurait coûté »: a price per million tokens,
+rounded to cents, shown as an indication (an unknown model, or a model without its
+own price, keeps the Config default). LiteLLM's own cost tracking therefore stays
+in budget units and it cannot display the reference prices; see
+[features → leaderboard](features.md#leaderboard).
+
 ## The Admin configuration tab
 
 Runtime-adjustable settings, no restart needed:
@@ -156,7 +168,8 @@ Runtime-adjustable settings, no restart needed:
 |---|---|---|
 | Default token limit | **Admin → token limit** | writes `KEY_MAX_BUDGET` / `KEY_BUDGET_DURATION` for new and existing accounts |
 | Per-user / per-group quotas | **Users** | precedence: user override → group → global default |
-| Model catalog | **Admin** | add/edit/remove chat, OCR and voice models. Launch and stop the served model |
+| Model catalog | **Admin** | add/edit/remove chat, OCR and voice models. Launch and stop the served model; each chat model can carry its own reference price (per million tokens, input/output) for the leaderboard's computed cost |
+| Leaderboard reference price | **Admin → Config → « Classement »** | default input/output price per million tokens and currency of « ce que ça aurait coûté »; a model's own price (Admin → Models) overrides it. Separate from the token budget |
 | Media sidecars | **Admin** | start/stop each sidecar independently of the chat model |
 | Maintenance mode | **Admin** | blocks non-admin traffic everywhere without stopping any backend — see [operations](operations.md#maintenance-mode) |
 | Email config & test | **Admin** | `GET /admin/email/config` (never returns the password) and `POST /admin/email/test` |

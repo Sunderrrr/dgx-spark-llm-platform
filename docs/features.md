@@ -344,10 +344,24 @@ working. How those figures are computed is in
 
 ### Leaderboard
 
-Ranks users by weighted spend (day/week/month), colorblind-safe palette, from
-LiteLLM's Postgres spend logs. Each row carries the account's avatar next to its
-name (the generated one unless a brand logo was chosen); unattributed API keys
-get none, because they are not accounts.
+Ranks accounts (or groups) by consumed tokens, generated tokens, prompt tokens,
+requests or average request size, over a day/week/month/year/all, from LiteLLM's
+Postgres spend logs, with a model filter. Each row carries the account's avatar
+next to its name (the generated one unless a brand logo was chosen);
+unattributed API keys get none, because they are not accounts. An admin can
+export the current view as CSV and open any account's per-model, per-day detail;
+each user can choose to appear anonymously.
+
+The page also shows **what the consumption would have cost** on a commercial
+API. Prices are per million tokens in a reference currency, configured in
+**Admin → Config → « Classement »** (default input/output price and currency) and,
+optionally, **per model in Admin → Models → « Modifier »**. A model without its
+own price — or an unknown/historical model — keeps the default rate. The cost
+follows the model LiteLLM actually called, so requests made through the
+`auto-model` alias use the served model's price, and a partially set model price
+falls back to the default on the missing side. This is an indication, not a bill:
+LiteLLM's own cost fields remain the token-budget unit (see
+[configuration → token budget model](configuration.md#token-budget-model)).
 
 ### Admin
 

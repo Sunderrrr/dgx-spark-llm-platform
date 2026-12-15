@@ -73,9 +73,11 @@ export const dictServer: Record<string, string> = {
     "Name and variant required (variant outside the allowed list).",
   "Modèle OCR supprimé du catalogue.": "OCR model removed from the catalogue.",
   "Modèle voix supprimé du catalogue.": "Voice model removed from the catalogue.",
-  "Args du modèle mis à jour.": "Model args updated.",
-  "Args du modèle mis à jour (routage LiteLLM rafraîchi).":
-    "Model args updated (LiteLLM routing refreshed).",
+  "Modèle mis à jour.": "Model updated.",
+  "Modèle mis à jour (routage LiteLLM rafraîchi).":
+    "Model updated (LiteLLM routing refreshed).",
+  "Prix invalide : nombre positif inférieur à 1 000 000 attendu, ou champ vide pour le tarif par défaut.":
+    "Invalid price: expected a positive number below 1,000,000, or leave the field empty for the default rate.",
   // Budget / model requests
   "Montant irréaliste (> 1e12 tokens) — vérifie la saisie.":
     "Unrealistic amount (> 1e12 tokens) — check what you typed.",

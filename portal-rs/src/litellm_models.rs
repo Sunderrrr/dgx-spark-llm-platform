@@ -51,7 +51,9 @@ async fn restore(entry: &Value) -> bool {
 }
 
 /// `_model_upstream(name, engine)`: ds4 is asked for its non-thinking mode.
-fn upstream(name: &str, engine: &str) -> String {
+/// Public to the crate: the ranking's per-model prices resolve a SpendLogs
+/// `model` back to its catalog entry through this same mapping.
+pub(crate) fn upstream(name: &str, engine: &str) -> String {
     if engine == "ds4" { "deepseek-chat".into() } else { name.to_string() }
 }
 

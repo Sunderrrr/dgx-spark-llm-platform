@@ -219,7 +219,7 @@ export default function RankingPage({ seed }: { seed?: Seed<{ ranking: RankingDa
                   {!data.has_prev && ` ${t("« Depuis le début » n'a pas de période précédente : aucune évolution à afficher.")}`}
                 </Text>
                 <Text type="supporting" color="secondary">
-                  {t("Coût de référence : ce que la consommation aurait coûté sur une API commerciale à {i} (entrée) et {o} (sortie) par million de tokens. Une indication, pas une facture.")
+                  {t("Coût de référence : ce que la consommation aurait coûté sur une API commerciale. Chaque modèle est facturé au tarif fixé dans Admin → Modèles, sinon au tarif par défaut de {i} (entrée) et {o} (sortie) par million de tokens. Une indication, pas une facture.")
                     .replace("{i}", money(data.prices.input, currency, locale))
                     .replace("{o}", money(data.prices.output, currency, locale))}
                 </Text>

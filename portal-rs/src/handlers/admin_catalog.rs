@@ -9,6 +9,42 @@ fn catalog_name(raw: &str) -> String {
     raw.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '-' }).take(40).collect()
 }
 
+/// A reference price is per million tokens; above this a typo would turn the
+/// leaderboard's « ce que ça aurait coûté » into nonsense. Deliberately far
+/// above any real commercial API rate.
+const MAX_REFERENCE_PRICE: f64 = 1_000_000.0;
+
+/// A per-model reference price from the admin form (Admin → Models). `Ok(None)`
+/// means the field was ABSENT (leave the stored price untouched), `Ok(Some(None))`
+/// that it was sent empty (back to the global rate from Admin → Config).
+/// A comma decimal separator is accepted; a negative, non-finite, non-numeric
+/// or absurd value is refused.
+fn form_price(
+    form: &std::collections::HashMap<String, String>,
+    key: &str,
+) -> Result<Option<Option<f64>>, ()> {
+    if !form.contains_key(key) {
+        return Ok(None);
+    }
+    let raw = field(form, key).replace(',', ".");
+    if raw.is_empty() {
+        return Ok(Some(None));
+    }
+    match super::admin_writes::parse_py_float(&raw) {
+        Some(v) if v.is_finite() && (0.0..=MAX_REFERENCE_PRICE).contains(&v) => Ok(Some(Some(v))),
+        _ => Err(()),
+    }
+}
+
+/// One edited catalog entry read back: (name, engine, vllm_args, input price, output price).
+type EditRow = (String, Option<String>, Option<String>, Option<f64>, Option<f64>);
+
+/// The audit trail's short note for the reference prices of a model.
+fn price_note(pin: Option<f64>, pout: Option<f64>) -> String {
+    let p = |v: Option<f64>| v.map_or_else(|| "défaut".to_string(), |v| format!("{v}"));
+    format!(" — tarif entrée {}, sortie {} (par million de tokens)", p(pin), p(pout))
+}
+
 /// `<int:mid>`: digits only, else werkzeug's 404 before any other check.
 fn int_id(raw: &str) -> Option<i64> {
     (!raw.is_empty() && raw.bytes().all(|c| c.is_ascii_digit())).then(|| raw.parse().ok()).flatten()
@@ -118,15 +154,28 @@ pub async fn admin_model_add(State(state): State<AppState>, headers: HeaderMap, 
     if name.is_empty() || hf_id.is_empty() {
         return json_error("Nom et HF model ID requis.", StatusCode::BAD_REQUEST);
     }
+    let price_input = match form_price(&form, "price_input") {
+        Ok(v) => v.flatten(),
+        Err(()) => return json_error("Prix invalide : nombre positif inférieur à 1 000 000 attendu, ou champ vide pour le tarif par défaut.", StatusCode::BAD_REQUEST),
+    };
+    let price_output = match form_price(&form, "price_output") {
+        Ok(v) => v.flatten(),
+        Err(()) => return json_error("Prix invalide : nombre positif inférieur à 1 000 000 attendu, ou champ vide pour le tarif par défaut.", StatusCode::BAD_REQUEST),
+    };
     let pool = state.db.pool();
-    let r = sqlx::query("INSERT INTO model_configs (name, hf_model_id, vllm_args, engine, added_at) VALUES (?,?,?,?,?)")
-        .bind(&name)
-        .bind(&hf_id)
-        .bind(&args)
-        .bind(&engine)
-        .bind(keys::iso(&chrono::Local::now().naive_local()))
-        .execute(pool)
-        .await;
+    let r = sqlx::query(
+        "INSERT INTO model_configs (name, hf_model_id, vllm_args, engine, added_at, price_input, price_output) \
+         VALUES (?,?,?,?,?,?,?)",
+    )
+    .bind(&name)
+    .bind(&hf_id)
+    .bind(&args)
+    .bind(&engine)
+    .bind(keys::iso(&chrono::Local::now().naive_local()))
+    .bind(price_input)
+    .bind(price_output)
+    .execute(pool)
+    .await;
     match r {
         Err(sqlx::Error::Database(e)) if e.is_unique_violation() => return json_error("Un modèle avec ce nom existe déjà.", StatusCode::CONFLICT),
         Err(_) => return auth::html_status(StatusCode::INTERNAL_SERVER_ERROR),
@@ -135,7 +184,8 @@ pub async fn admin_model_add(State(state): State<AppState>, headers: HeaderMap, 
     add_announcement(pool, "model_add", &name, "").await;
     let ok = crate::litellm_models::register(&name, &args, &engine).await;
     let tail = if ok { "" } else { " — enregistrement LiteLLM ÉCHOUÉ" };
-    crate::sessions::log_audit(pool, &s.username, "model.add", &format!("{name} ({engine}, {hf_id}){tail}")).await;
+    let note = if price_input.is_some() || price_output.is_some() { price_note(price_input, price_output) } else { String::new() };
+    crate::sessions::log_audit(pool, &s.username, "model.add", &format!("{name} ({engine}, {hf_id}){tail}{note}")).await;
     if ok {
         json_ok(&format!("Modèle {name} ajouté ({engine}) et routé par LiteLLM."), json!({}))
     } else {
@@ -143,8 +193,11 @@ pub async fn admin_model_add(State(state): State<AppState>, headers: HeaderMap, 
     }
 }
 
-/// POST /admin/model/edit/<int:mid> - the engine args; the route's context
-/// limits follow. The flags are checked by the runner at launch, not here.
+/// POST /admin/model/edit/<int:mid> - the engine args and the reference price;
+/// the route's context limits follow. The flags are checked by the runner at
+/// launch, not here. A reference price only feeds the leaderboard's computed
+/// cost (Admin → Config gives the default); LiteLLM's route stays priced at one
+/// budget unit per token, so the quota is untouched.
 pub async fn admin_model_edit(State(state): State<AppState>, Path(mid): Path<String>, headers: HeaderMap, body: axum::body::Bytes) -> Response {
     let Some(mid) = int_id(&mid) else { return auth::html_status(StatusCode::NOT_FOUND) };
     let (s, form) = match admin_form(&state, &headers, &body, "/admin/model/edit/x").await {
@@ -152,21 +205,57 @@ pub async fn admin_model_edit(State(state): State<AppState>, Path(mid): Path<Str
         Err(r) => return r,
     };
     let args = field(&form, "vllm_args");
+    let (new_in, new_out) = match (form_price(&form, "price_input"), form_price(&form, "price_output")) {
+        (Ok(i), Ok(o)) => (i, o),
+        _ => return json_error("Prix invalide : nombre positif inférieur à 1 000 000 attendu, ou champ vide pour le tarif par défaut.", StatusCode::BAD_REQUEST),
+    };
     let pool = state.db.pool();
-    let row: Option<(String, Option<String>)> = sqlx::query_as("SELECT name, engine FROM model_configs WHERE id=?").bind(mid).fetch_optional(pool).await.ok().flatten();
-    let Some((name, engine)) = row else {
+    let row: Option<EditRow> = sqlx::query_as(
+        "SELECT name, engine, vllm_args, CAST(price_input AS REAL), CAST(price_output AS REAL) FROM model_configs WHERE id=?",
+    )
+    .bind(mid)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
+    let Some((name, engine, cur_args, cur_in, cur_out)) = row else {
         return json_error("Modèle introuvable dans le catalogue.", StatusCode::NOT_FOUND);
     };
-    let _ = sqlx::query("UPDATE model_configs SET vllm_args=? WHERE id=?").bind(&args).bind(mid).execute(pool).await;
-    let engine = engine.filter(|e| !e.is_empty()).unwrap_or_else(|| "vllm".into());
-    let ok = crate::litellm_models::register(&name, &args, &engine).await;
-    let tail = if ok { "" } else { " — routage LiteLLM ÉCHOUÉ" };
-    crate::sessions::log_audit(pool, &s.username, "model.edit", &format!("{name} — args mis à jour{tail}")).await;
-    if ok {
-        json_ok("Args du modèle mis à jour (routage LiteLLM rafraîchi).", json!({}))
+    let (price_input, price_output) = (new_in.unwrap_or(cur_in), new_out.unwrap_or(cur_out));
+    // A failed write must not answer success: the caller would believe the new
+    // tariff/args are stored, and the audit trail would record a change that
+    // never happened.
+    if sqlx::query("UPDATE model_configs SET vllm_args=?, price_input=?, price_output=? WHERE id=?")
+        .bind(&args)
+        .bind(price_input)
+        .bind(price_output)
+        .bind(mid)
+        .execute(pool)
+        .await
+        .is_err()
+    {
+        return auth::html_status(StatusCode::INTERNAL_SERVER_ERROR);
+    }
+    // Only the engine args change the LiteLLM route. A price-only edit must not
+    // delete and recreate it: the brief gap would fail in-flight requests for
+    // nothing, since LiteLLM's cost is the budget unit and ignores this price.
+    let args_changed = args != cur_args.unwrap_or_default();
+    let ok = if args_changed {
+        let engine = engine.filter(|e| !e.is_empty()).unwrap_or_else(|| "vllm".into());
+        crate::litellm_models::register(&name, &args, &engine).await
+    } else {
+        true
+    };
+    let tail = if args_changed && !ok { " — routage LiteLLM ÉCHOUÉ" } else { "" };
+    let note = if price_input != cur_in || price_output != cur_out { price_note(price_input, price_output) } else { String::new() };
+    crate::sessions::log_audit(pool, &s.username, "model.edit", &format!("{name} — modèle mis à jour{tail}{note}")).await;
+    if !args_changed {
+        json_ok("Modèle mis à jour.", json!({}))
+    } else if ok {
+        json_ok("Modèle mis à jour (routage LiteLLM rafraîchi).", json!({}))
     } else {
         json_ok(
-            "Args du modèle mis à jour.",
+            "Modèle mis à jour.",
             json!({"warning": "Rafraîchissement LiteLLM échoué : les limites de contexte annoncées par la passerelle peuvent être fausses."}),
         )
     }
@@ -472,4 +561,34 @@ pub async fn admin_image_launch(State(state): State<AppState>, headers: HeaderMa
         ok,
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn form(pairs: &[(&str, &str)]) -> std::collections::HashMap<String, String> {
+        pairs.iter().map(|(k, v)| ((*k).to_string(), (*v).to_string())).collect()
+    }
+
+    #[test]
+    fn a_reference_price_is_optional_positive_and_bounded() {
+        // Absent: the caller leaves the stored price untouched.
+        assert_eq!(form_price(&form(&[]), "price_input"), Ok(None));
+        // Empty: back to the global rate.
+        assert_eq!(form_price(&form(&[("price_input", "  ")]), "price_input"), Ok(Some(None)));
+        // French decimal comma accepted; zero is a legitimate reference (free).
+        assert_eq!(form_price(&form(&[("price_input", "0,30")]), "price_input"), Ok(Some(Some(0.3))));
+        assert_eq!(form_price(&form(&[("price_input", "0")]), "price_input"), Ok(Some(Some(0.0))));
+        // Refused: negative, non-numeric, non-finite, absurd.
+        for bad in ["-1", "abc", "inf", "NaN", "1e9"] {
+            assert_eq!(form_price(&form(&[("price_input", bad)]), "price_input"), Err(()), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_audit_note_names_both_sides() {
+        assert_eq!(price_note(Some(0.3), Some(1.2)), " — tarif entrée 0.3, sortie 1.2 (par million de tokens)");
+        assert_eq!(price_note(None, Some(1.0)), " — tarif entrée défaut, sortie 1 (par million de tokens)");
+    }
 }

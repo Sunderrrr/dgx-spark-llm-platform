@@ -24,6 +24,7 @@ import { ActivityHeatmap } from "./_components/ActivityHeatmap";
 import { RecordsCard } from "./_components/RecordsCard";
 import { UserDetailDialog } from "./_components/UserDetailDialog";
 import { money, num, pct, type RankingData } from "./_components/types";
+import { rate } from "@/lib/money";
 
 /* The ranking is about ACTUALLY consumed tokens (input + generated), not
  * about weighted cost, which underestimates prompt-heavy loads by a factor
@@ -220,8 +221,8 @@ export default function RankingPage({ seed }: { seed?: Seed<{ ranking: RankingDa
                 </Text>
                 <Text type="supporting" color="secondary">
                   {t("Coût de référence : ce que la consommation aurait coûté sur une API commerciale. Chaque modèle est facturé au tarif fixé dans Admin → Modèles, sinon au tarif par défaut de {i} (entrée) et {o} (sortie) par million de tokens. Une indication, pas une facture.")
-                    .replace("{i}", money(data.prices.input, currency, locale))
-                    .replace("{o}", money(data.prices.output, currency, locale))}
+                    .replace("{i}", rate(data.prices.input, currency, locale))
+                    .replace("{o}", rate(data.prices.output, currency, locale))}
                 </Text>
                 {unattributed.length > 0 && (
                   <Text type="supporting" color="secondary">

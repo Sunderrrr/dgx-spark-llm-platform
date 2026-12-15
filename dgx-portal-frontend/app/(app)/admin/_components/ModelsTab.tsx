@@ -27,7 +27,7 @@ import {
   ArrowDownTrayIcon,
 } from "@heroicons/react/24/outline";
 import { useT, useLocale } from "@/lib/i18n";
-import { money } from "@/lib/money";
+import { rate } from "@/lib/money";
 import { HfModelSearch, PresetSummary, type HfPreset } from "./ModelSearch";
 import { AddVoiceDialog } from "./VoiceCatalogDialog";
 import { AddImageDialog } from "./ImageCatalogDialog";
@@ -469,8 +469,8 @@ export function ModelsTab({ data, act, actionDisabled, setConfirmAction }: Admin
                   {data.ranking_prices && (
                     <Text type="supporting" color="secondary">
                       {t("Tarif de référence : {i} en entrée, {o} en sortie, par million de tokens")
-                        .replace("{i}", money(cfg.price_input ?? data.ranking_prices.input, data.ranking_prices.currency, locale))
-                        .replace("{o}", money(cfg.price_output ?? data.ranking_prices.output, data.ranking_prices.currency, locale))}
+                        .replace("{i}", rate(cfg.price_input ?? data.ranking_prices.input, data.ranking_prices.currency, locale))
+                        .replace("{o}", rate(cfg.price_output ?? data.ranking_prices.output, data.ranking_prices.currency, locale))}
                     </Text>
                   )}
                   {/* A `local:<slug>` entry names a DIRECTORY, not a repository:

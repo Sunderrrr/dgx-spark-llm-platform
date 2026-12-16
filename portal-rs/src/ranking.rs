@@ -348,22 +348,25 @@ async fn ranking_inner(
     // Current period, per bucket, key AND model. The actual model is carried
     // beside the public `model_group` so the reference cost can follow the model
     // that was really called (an `auto-model` request bills the served model).
-    // The raw subquery extracts the cache counts once per SpendLogs row, then
+    // The materialized raw CTE extracts the cache counts once per SpendLogs row
+    // (without MATERIALIZED the planner inlines it and evaluates each JSON
+    // path/regex twice: once for the cache sums and once for `pr`), then
     // Postgres aggregates in ranking.py's order, so ties come out as they do in
     // Flask. `pr` is the regular input clamped per row before summing: a
     // malformed row whose cache counts exceed its prompt must not reduce
     // another row's billable input. `p` stays the full prompt total displayed.
     let (cache_read_sql, cache_creation_sql) = spend_cache_sql();
     let sql = format!(
-        "SELECT b::text, api_key, model_group, model, p::bigint, c::bigint, cr::bigint, cc::bigint, pr::bigint, n FROM (\
+        "WITH raw AS MATERIALIZED (\
+         SELECT api_key, model_group, model, prompt_tokens, completion_tokens, status, \
+         {cached} AS cached, {creation} AS creation, {b} AS b \
+         FROM \"LiteLLM_SpendLogs\" WHERE \"startTime\" >= $2::timestamp{model_sql}) \
+         SELECT b::text, api_key, model_group, model, p::bigint, c::bigint, cr::bigint, cc::bigint, pr::bigint, n FROM (\
          SELECT b, api_key, model_group, model, SUM(prompt_tokens) AS p, SUM(completion_tokens) AS c, \
          SUM(cached)::bigint AS cr, SUM(creation)::bigint AS cc, \
          SUM(GREATEST(COALESCE(prompt_tokens,0) - cached - creation, 0))::bigint AS pr, \
          COUNT(*) FILTER (WHERE status = 'success') AS n \
-         FROM (SELECT api_key, model_group, model, prompt_tokens, completion_tokens, status, \
-               {cached} AS cached, {creation} AS creation, {b} AS b \
-               FROM \"LiteLLM_SpendLogs\" WHERE \"startTime\" >= $2::timestamp{model_sql}) raw \
-         GROUP BY b, api_key, model_group, model) s",
+         FROM raw GROUP BY b, api_key, model_group, model) s",
         b = w.bucket_sql,
         cached = cache_read_sql,
         creation = cache_creation_sql,
@@ -903,20 +906,22 @@ pub async fn user_detail(db: &Database, pool: Option<&PgPool>, username: &str, p
     let book = PriceBook::load(db, &price).await;
     // The actual model joins the grouping so each row is priced at the model
     // that was really called; the table still aggregates by the public name.
-    // `pr` is the regular input clamped per SpendLogs row (see ranking_inner).
+    // The materialized CTE extracts the cache counts once per row; `pr` is the
+    // regular input clamped per SpendLogs row (see ranking_inner).
     let (cache_read_sql, cache_creation_sql) = spend_cache_sql();
     let sql = format!(
-        "SELECT d::text, model_group, model, p::bigint, c::bigint, cr::bigint, cc::bigint, pr::bigint, n FROM (\
+        "WITH raw AS MATERIALIZED (\
+         SELECT ((\"startTime\" AT TIME ZONE 'UTC') AT TIME ZONE $1)::date AS d, model_group, model, \
+         prompt_tokens, completion_tokens, {cached} AS cached, {creation} AS creation \
+         FROM \"LiteLLM_SpendLogs\" WHERE api_key = ANY($2) \
+         AND \"startTime\" >= (((now() AT TIME ZONE $1) - make_interval(days => $3)) AT TIME ZONE $1) AT TIME ZONE 'UTC' \
+         AND status = 'success') \
+         SELECT d::text, model_group, model, p::bigint, c::bigint, cr::bigint, cc::bigint, pr::bigint, n FROM (\
          SELECT d, model_group, model, \
          SUM(COALESCE(prompt_tokens,0)) AS p, SUM(COALESCE(completion_tokens,0)) AS c, \
          SUM(cached)::bigint AS cr, SUM(creation)::bigint AS cc, \
          SUM(GREATEST(COALESCE(prompt_tokens,0) - cached - creation, 0))::bigint AS pr, COUNT(*) AS n \
-         FROM (SELECT ((\"startTime\" AT TIME ZONE 'UTC') AT TIME ZONE $1)::date AS d, model_group, model, \
-               prompt_tokens, completion_tokens, {cached} AS cached, {creation} AS creation \
-               FROM \"LiteLLM_SpendLogs\" WHERE api_key = ANY($2) \
-               AND \"startTime\" >= (((now() AT TIME ZONE $1) - make_interval(days => $3)) AT TIME ZONE $1) AT TIME ZONE 'UTC' \
-               AND status = 'success') raw \
-         GROUP BY d, model_group, model) s",
+         FROM raw GROUP BY d, model_group, model) s",
         cached = cache_read_sql,
         creation = cache_creation_sql,
     );

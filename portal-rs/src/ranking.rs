@@ -115,19 +115,38 @@ pub async fn prices(db: &Database) -> Value {
 mod prices;
 use prices::PriceBook;
 
+/// One integer token count read from a SpendLogs JSON path, guarding the cast.
+///
+/// A single row whose usage block holds a non-numeric scalar (a string, a
+/// boolean, a malformed value) would make PostgreSQL abort the whole
+/// aggregation on `::bigint`, and the leaderboard would silently blank for
+/// everyone. Only a plain non-negative number is read — JSON numbers may
+/// render as `12.0`, hence the optional decimal part, and more than 18 integer
+/// digits could overflow `bigint` — anything else counts 0.
+fn spend_token_sql(path: &str) -> String {
+    format!("CASE WHEN ({path}) ~ '^[0-9]{{1,18}}(\\.[0-9]+)?$' THEN ({path})::numeric::bigint ELSE 0 END")
+}
+
 /// Cache tokens of one SpendLogs row, as LiteLLM's custom-pricing helper reads
 /// them for OpenAI-compatible providers (all our routes: `openai/` and
 /// `hosted_vllm/`): prompt_tokens already includes cache reads and cache
 /// creations. The top-level `cache_*_input_tokens` fields are the fallback for
 /// usage blocks that carry them directly; `GREATEST` keeps a non-zero value
 /// from either shape (a row can carry both with the same count).
-const SPEND_CACHE_READ_SQL: &str = "GREATEST(\
-    COALESCE((metadata->'usage_object'->'prompt_tokens_details'->>'cached_tokens')::bigint, 0), \
-    COALESCE((metadata->'usage_object'->>'cache_read_input_tokens')::bigint, 0))";
-const SPEND_CACHE_CREATION_SQL: &str = "GREATEST(\
-    COALESCE((metadata->'usage_object'->'prompt_tokens_details'->>'cache_write_tokens')::bigint, 0), \
-    COALESCE((metadata->'usage_object'->'prompt_tokens_details'->>'cache_creation_tokens')::bigint, 0), \
-    COALESCE((metadata->'usage_object'->>'cache_creation_input_tokens')::bigint, 0))";
+fn spend_cache_sql() -> (String, String) {
+    let read = format!(
+        "GREATEST({}, {})",
+        spend_token_sql("metadata->'usage_object'->'prompt_tokens_details'->>'cached_tokens'"),
+        spend_token_sql("metadata->'usage_object'->>'cache_read_input_tokens'"),
+    );
+    let creation = format!(
+        "GREATEST({}, {}, {})",
+        spend_token_sql("metadata->'usage_object'->'prompt_tokens_details'->>'cache_write_tokens'"),
+        spend_token_sql("metadata->'usage_object'->'prompt_tokens_details'->>'cache_creation_tokens'"),
+        spend_token_sql("metadata->'usage_object'->>'cache_creation_input_tokens'"),
+    );
+    (read, creation)
+}
 
 /// `ranking_inner`'s row: (bucket, key, model_group, actual model, prompt,
 /// completion, cache reads, cache creations, requests).
@@ -329,6 +348,7 @@ async fn ranking_inner(
     // The inner query is ranking.py's, verbatim: Postgres then aggregates in
     // the same order, and ties in the ranking come out as they do in Flask.
     // Only the outer select converts the types.
+    let (cache_read_sql, cache_creation_sql) = spend_cache_sql();
     let sql = format!(
         "SELECT b::text, api_key, model_group, model, p::bigint, c::bigint, cr::bigint, cc::bigint, n FROM (\
          SELECT {b} AS b, api_key, model_group, model, SUM(prompt_tokens) AS p, SUM(completion_tokens) AS c, \
@@ -336,8 +356,8 @@ async fn ranking_inner(
          COUNT(*) FILTER (WHERE status = 'success') AS n FROM \"LiteLLM_SpendLogs\" \
          WHERE \"startTime\" >= $2::timestamp{model_sql} GROUP BY b, api_key, model_group, model) s",
         b = w.bucket_sql,
-        cached = SPEND_CACHE_READ_SQL,
-        creation = SPEND_CACHE_CREATION_SQL,
+        cached = cache_read_sql,
+        creation = cache_creation_sql,
     );
     let mut q = sqlx::query_as::<_, RankingRow>(&sql)
         .bind(&tz)
@@ -874,6 +894,7 @@ pub async fn user_detail(db: &Database, pool: Option<&PgPool>, username: &str, p
     let book = PriceBook::load(db, &price).await;
     // The actual model joins the grouping so each row is priced at the model
     // that was really called; the table still aggregates by the public name.
+    let (cache_read_sql, cache_creation_sql) = spend_cache_sql();
     let sql = format!(
         "SELECT d::text, model_group, model, p::bigint, c::bigint, cr::bigint, cc::bigint, n FROM (\
          SELECT ((\"startTime\" AT TIME ZONE 'UTC') AT TIME ZONE $1)::date AS d, model_group, model, \
@@ -882,8 +903,8 @@ pub async fn user_detail(db: &Database, pool: Option<&PgPool>, username: &str, p
          FROM \"LiteLLM_SpendLogs\" WHERE api_key = ANY($2) \
          AND \"startTime\" >= (((now() AT TIME ZONE $1) - make_interval(days => $3)) AT TIME ZONE $1) AT TIME ZONE 'UTC' \
          AND status = 'success' GROUP BY d, model_group, model) s",
-        cached = SPEND_CACHE_READ_SQL,
-        creation = SPEND_CACHE_CREATION_SQL,
+        cached = cache_read_sql,
+        creation = cache_creation_sql,
     );
     let rows: Result<Vec<DetailRow>, _> =
         sqlx::query_as(&sql).bind(&tz).bind(&keys).bind(days as i32).fetch_all(pool).await;

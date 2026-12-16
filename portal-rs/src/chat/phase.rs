@@ -23,15 +23,19 @@ const FILE_TOOL_RESULT_MAX: usize = 40_000;
 /// they can reach 100 000 characters (E.g. Claude-BugHunter's osint-methodology
 /// is ~91k). Keep them whole for the deciding round and for the final answer.
 const SKILL_TOOL_RESULT_MAX: usize = 110_000;
-const SKILLS_REINJECT_MAX: usize = 140_000;
+/// A turn may load a skill (up to 110 000 characters with its file list) and
+/// then read a bundled reference file (up to 100 000): the final payload must
+/// hold both without truncating the file or evicting the skill instructions.
+const SKILLS_REINJECT_MAX: usize = 240_000;
 const TOOLS_MAX_DELAY: Duration = Duration::from_secs(60);
 const TOOLS_MSG_MAX: usize = 1500;
 const TOOLS_TOTAL_MAX: usize = 8000;
 const TOOLS_LAST: usize = 6;
 const TOOLS_RESULT_PROMPT: usize = 6000;
-/// Must hold a complete large skill result plus the system/user context; the
-/// oldest tool rounds are still dropped first when this budget is exceeded.
-const TOOLS_PROMPT_MAX: usize = 140_000;
+/// Must hold a complete large skill result, its reference-file read and the
+/// system/user context; the oldest tool rounds are still dropped first when
+/// this budget is exceeded.
+const TOOLS_PROMPT_MAX: usize = 240_000;
 const HEARTBEAT: Duration = Duration::from_secs(8);
 
 /// What the phase may use.
@@ -410,16 +414,36 @@ mod tests {
 
     #[test]
     fn oldest_tool_rounds_go_first() {
-        let big = "x".repeat(100000);
+        let big = "x".repeat(150000);
         let mut short = vec![
             json!({"role": "user", "content": "q"}),
             json!({"role": "assistant", "content": "", "tool_calls": [{}]}),
             json!({"role": "tool", "content": big}),
             json!({"role": "assistant", "content": "", "tool_calls": [{}]}),
-            json!({"role": "tool", "content": "x".repeat(50000)}),
+            json!({"role": "tool", "content": "x".repeat(100000)}),
         ];
         bound_tools_prompt(&mut short);
         assert_eq!(short.len(), 3);
-        assert_eq!(short[2]["content"].as_str().unwrap().len(), 50000);
+        assert_eq!(short[2]["content"].as_str().unwrap().len(), 100000);
+    }
+
+    #[test]
+    fn skill_and_reference_file_fit_together_without_truncation() {
+        let skill = "S".repeat(110_000);
+        let file = "F".repeat(100_000);
+        let mut short = vec![
+            json!({"role": "user", "content": "q"}),
+            json!({"role": "assistant", "content": "", "tool_calls": [{}]}),
+            json!({"role": "tool", "content": skill.clone()}),
+            json!({"role": "assistant", "content": "", "tool_calls": [{}]}),
+            json!({"role": "tool", "content": file.clone()}),
+        ];
+        bound_tools_prompt(&mut short);
+        assert_eq!(short.len(), 5, "a skill + reference read must not evict the first round");
+        assert_eq!(short[2]["content"].as_str().unwrap().chars().count(), 110_000);
+        assert_eq!(short[4]["content"].as_str().unwrap().chars().count(), 100_000);
+        let out = reinjection(&Outcome { skills_loaded: vec![skill, file], ..Default::default() }, None);
+        assert!(out.chars().count() > 209_000, "reinjection truncated the file: {}", out.chars().count());
+        assert!(out.ends_with("FFFFFFFFFF"));
     }
 }

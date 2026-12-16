@@ -14,7 +14,8 @@
   compétence) sont inchangés.
   Les grosses compétences ne sont plus tronquées à 40 000 caractères lorsqu'elles
   sont chargées par l'outil `use_skill` : le résultat de l'outil va jusqu'à
-  110 000 caractères, la réinjection finale jusqu'à 140 000, et `read_skill_file`
+  110 000 caractères, la réinjection finale jusqu'à 240 000 (une compétence
+  complète + un fichier de référence de 100 000 caractères), et `read_skill_file`
   lit un fichier de référence jusqu'à 100 000 caractères (de quoi couvrir
   `osint-methodology` et ses références). Les résultats des autres outils
   (recherche web, fichiers) gardent leurs plafonds.

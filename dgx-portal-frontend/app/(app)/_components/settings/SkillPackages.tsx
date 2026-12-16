@@ -301,11 +301,13 @@ function ImportDialog({ mode, onClose, onDone }: {
               {result?.imported?.length ? (
                 <Banner status="success" title={t("{n} compétence(s) importée(s) : {names}")
                   .replace("{n}", String(result.imported.length))
-                  .replace("{names}", result.imported.map((s) => s.name).join(", "))} />
+                  .replace("{names}", result.imported.slice(0, 8).map((s) => s.name).join(", ")
+                    + (result.imported.length > 8 ? " …" : ""))} />
               ) : null}
               {result?.skipped?.length ? (
-                <Banner status="warning" title={t("Ignorées :") + " " + result.skipped
-                  .map((s) => `${s.name} (${s.reason})`).join(" ; ")} />
+                <Banner status="warning" title={t("Ignorées :") + " " + result.skipped.slice(0, 8)
+                  .map((s) => `${s.name} (${s.reason})`).join(" ; ")
+                  + (result.skipped.length > 8 ? " …" : "")} />
               ) : null}
             </VStack>
           </LayoutContent>

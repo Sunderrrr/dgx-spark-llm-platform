@@ -12,7 +12,7 @@ use crate::keys::AccountInfo;
 use crate::clock::now_s;
 
 pub const MAX_MCP_SERVERS: i64 = 16;
-pub const MAX_SKILLS: i64 = 50;
+pub const MAX_SKILLS: i64 = crate::skillstore::MAX_SKILLS;
 pub const CONVERSATIONS_MAX: i64 = 30;
 pub const CHAT_RATE_MAX: i64 = 20;
 pub const CHAT_RATE_WINDOW: f64 = 60.0;

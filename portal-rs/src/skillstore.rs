@@ -304,7 +304,9 @@ pub const MAX_EXPANDED_BYTES: usize = 96 * 1024 * 1024;
 
 pub const MAX_FILE_BYTES: u64 = 1024 * 1024;
 pub const MAX_SKILL_BYTES: usize = 5 * 1024 * 1024;
-pub const MAX_SKILLS_PER_IMPORT: usize = 50;
+/// One import may carry many skills: a Claude Code plugin/bundle (Claude-BugHunter,
+/// 87 skills) must fit in a single Git or .zip import.
+pub const MAX_SKILLS_PER_IMPORT: usize = 100;
 
 /// One skill read from files: name, description, instructions, version, files.
 #[derive(Debug, Clone, PartialEq)]
@@ -432,8 +434,8 @@ pub fn skills_from_zip(data: &[u8], subpath: &str) -> Result<(Vec<Skill>, Vec<(S
     }
     let mut skills = Vec::new();
     let mut skipped = Vec::new();
-    // One budget for the whole archive: a per-skill cap multiplied by 50 skills
-    // still let a 3 MB upload inflate to gigabytes.
+    // One budget for the whole archive: a per-skill cap multiplied by
+    // MAX_SKILLS_PER_IMPORT still let a 3 MB upload inflate to gigabytes.
     let mut inflated = 0usize;
     for root in roots.iter().take(MAX_SKILLS_PER_IMPORT) {
         if inflated > MAX_EXPANDED_BYTES {
@@ -706,7 +708,9 @@ pub async fn fetch_git_skills(url: &str, reference: &str, path: &str, ldap_host:
 
 // ── Storage ─────────────────────────────────────────────────────────────────
 
-pub const MAX_SKILLS: i64 = 50;
+/// Per-account cap, aligned with MAX_SKILLS_PER_IMPORT so a complete large bundle
+/// imports in one pass.
+pub const MAX_SKILLS: i64 = 100;
 
 fn now_seconds() -> String {
     chrono::Utc::now().naive_utc().format("%Y-%m-%dT%H:%M:%S").to_string()
@@ -902,5 +906,60 @@ mod tests {
             };
             assert_eq!(got, c["res"], "case {}", c["label"]);
         }
+    }
+
+    /// A complete large bundle (Claude-BugHunter ships 87 skills) must import in
+    /// one pass; the import cap is 100, above which roots are reported skipped.
+    #[test]
+    fn large_bundles_import_up_to_100_skills() {
+        use std::io::Write;
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut w = zip::ZipWriter::new(&mut buf);
+            let opts: zip::write::SimpleFileOptions = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            for i in 0..(MAX_SKILLS_PER_IMPORT + 1) {
+                let name = format!("skill-{i:03}");
+                assert!(w.start_file(format!("{name}/SKILL.md"), opts).is_ok());
+                let body = format!("---\nname: {name}\ndescription: Skill {i}\n---\n\nDo the thing.\n");
+                assert!(w.write_all(body.as_bytes()).is_ok());
+            }
+            assert!(w.finish().is_ok());
+        }
+        let (skills, skipped) = skills_from_zip(buf.get_ref(), "").expect("archive");
+        assert_eq!(skills.len(), MAX_SKILLS_PER_IMPORT);
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].0, format!("skill-{:03}", MAX_SKILLS_PER_IMPORT));
+        assert!(skipped[0].1.contains("Trop de compétences"));
+    }
+
+    /// A large first import lands 100 rows; the 101st is refused by the
+    /// per-account cap with an explicit reason (not silently dropped).
+    #[tokio::test]
+    async fn account_cap_stops_at_100_and_reports_the_extra() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.expect("sqlite");
+        sqlx::query("CREATE TABLE skills (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT, name TEXT, \
+                    description TEXT, instructions TEXT, created_at TEXT, source TEXT, source_url TEXT, \
+                    source_ref TEXT, source_path TEXT, version TEXT, synced_at TEXT, enabled INTEGER)")
+            .execute(&pool).await.expect("schema skills");
+        sqlx::query("CREATE TABLE skill_files (skill_id INTEGER, username TEXT, path TEXT, content TEXT)")
+            .execute(&pool).await.expect("schema files");
+        let skills: Vec<Skill> = (0..(MAX_SKILLS + 1))
+            .map(|i| Skill {
+                name: format!("s{i:03}"),
+                description: "d".into(),
+                instructions: "i".into(),
+                version: String::new(),
+                files: vec![("SKILL.md".into(), "x".into())],
+            })
+            .collect();
+        let (status, body) = import_skills(&pool, "u", &skills, &[], false, "git", Some("https://example.test/r"), Some("main"), Some("skills"))
+            .await.expect("import");
+        assert_eq!(status, 200);
+        assert_eq!(body["imported"].as_array().unwrap().len() as i64, MAX_SKILLS);
+        assert_eq!(body["skipped"].as_array().unwrap().len(), 1);
+        assert!(body["skipped"][0]["reason"].as_str().unwrap().contains("maximum 100"));
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM skills WHERE username = 'u'").fetch_one(&pool).await.unwrap();
+        assert_eq!(count, MAX_SKILLS);
     }
 }

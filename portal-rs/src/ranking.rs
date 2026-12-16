@@ -120,11 +120,13 @@ use prices::PriceBook;
 /// A single row whose usage block holds a non-numeric scalar (a string, a
 /// boolean, a malformed value) would make PostgreSQL abort the whole
 /// aggregation on `::bigint`, and the leaderboard would silently blank for
-/// everyone. Only a plain non-negative number is read — JSON numbers may
-/// render as `12.0`, hence the optional decimal part, and more than 18 integer
-/// digits could overflow `bigint` — anything else counts 0.
+/// everyone. `substring(… FROM '^…$')` validates and extracts in one pass, so
+/// each JSON path is traversed once per field. Only a plain non-negative
+/// number is read — JSON numbers may render as `12.0`, hence the optional
+/// decimal part, and more than 18 integer digits could overflow `bigint` —
+/// anything else is NULL and counts 0.
 fn spend_token_sql(path: &str) -> String {
-    format!("CASE WHEN ({path}) ~ '^[0-9]{{1,18}}(\\.[0-9]+)?$' THEN ({path})::numeric::bigint ELSE 0 END")
+    format!("COALESCE(substring(({path}) FROM '^([0-9]{{1,18}}(\\.[0-9]+)?)$')::numeric::bigint, 0)")
 }
 
 /// Cache tokens of one SpendLogs row, as LiteLLM's custom-pricing helper reads

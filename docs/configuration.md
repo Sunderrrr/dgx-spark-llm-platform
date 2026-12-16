@@ -128,7 +128,10 @@ directory — the send now goes out in a daemon thread).
 Budgets are enforced **per account** (a LiteLLM *user*), shared across all of that
 user's keys — creating extra keys does not raise the cap. Pricing is set at model
 registration time by by the portal (`portal-rs/src/litellm_models.rs`), not in
-`litellm/config.yaml`: prompt and generated tokens both count 1 budget unit each.
+`litellm/config.yaml`: prompt, generated, cache-read and cache-creation tokens each
+count 1 budget unit. The cache costs are declared explicitly at 1/token (in both
+`litellm_params` and `model_info`) so a cached prompt token counts once, neither 0
+nor twice, and LiteLLM's warning about uncosted cache fields stays silent.
 
 Default on a running deployment: **200,000,000 tokens/week** per account
 (`KEY_MAX_BUDGET` / `KEY_BUDGET_DURATION`, editable in **Admin → token limit**, no
@@ -152,12 +155,20 @@ The token budget and the leaderboard's reference cost are **separate**. LiteLLM
 bills the quota from the per-token cost fields the portal registers (1 per token),
 so `spend` reads as tokens and `max_budget` is a token count; never put a currency
 price there. The reference prices — `ranking_price_input`, `ranking_price_output`
-and `ranking_price_currency` in **Admin → Config → « Classement »**, plus the
-optional per-model input/output price in **Admin → Models → « Modifier »** — only
-feed the portal's computed « ce que ça aurait coûté »: a price per million tokens,
-rounded to cents, shown as an indication (an unknown model, or a model without its
-own price, keeps the Config default). LiteLLM's own cost tracking therefore stays
-in budget units and it cannot display the reference prices; see
+`ranking_price_cache_read`, `ranking_price_cache_creation` and
+`ranking_price_currency` in **Admin → Config → « Classement »**, plus the optional
+per-model input/output/cache-read/cache-creation prices in **Admin → Models →
+« Modifier »** — only feed the portal's computed « ce que ça aurait coûté »: a
+price per million tokens, rounded to cents, shown as an indication (an unknown
+model, or a model without its own price, keeps the Config default). The cost is
+split the way LiteLLM's own custom pricing does: regular input tokens at the input
+rate, cached prompt tokens at the cache-read rate and cache-creation tokens at the
+cache-creation rate (cached counts come from each SpendLogs row's `metadata`
+usage block). A cache price left empty keeps the model's input price; when the
+model has no input price either, it keeps the global cache rate, which itself
+falls back to the global input rate. Leaving both cache fields empty therefore
+preserves « every prompt token at the input price ». LiteLLM's own cost tracking
+stays in budget units and it cannot display the reference prices; see
 [features → leaderboard](features.md#leaderboard).
 
 ## The Admin configuration tab
@@ -168,8 +179,8 @@ Runtime-adjustable settings, no restart needed:
 |---|---|---|
 | Default token limit | **Admin → token limit** | writes `KEY_MAX_BUDGET` / `KEY_BUDGET_DURATION` for new and existing accounts |
 | Per-user / per-group quotas | **Users** | precedence: user override → group → global default |
-| Model catalog | **Admin** | add/edit/remove chat, OCR and voice models. Launch and stop the served model; each chat model can carry its own reference price (per million tokens, input/output) for the leaderboard's computed cost |
-| Leaderboard reference price | **Admin → Config → « Classement »** | default input/output price per million tokens and currency of « ce que ça aurait coûté »; a model's own price (Admin → Models) overrides it. Separate from the token budget |
+| Model catalog | **Admin** | add/edit/remove chat, OCR and voice models. Launch and stop the served model; each chat model can carry its own reference prices (per million tokens: input, output, cache read, cache creation) for the leaderboard's computed cost |
+| Leaderboard reference price | **Admin → Config → « Classement »** | default input/output/cache-read/cache-creation prices per million tokens and currency of « ce que ça aurait coûté »; a model's own prices (Admin → Models) override them. Separate from the token budget |
 | Media sidecars | **Admin** | start/stop each sidecar independently of the chat model |
 | Maintenance mode | **Admin** | blocks non-admin traffic everywhere without stopping any backend — see [operations](operations.md#maintenance-mode) |
 | Email config & test | **Admin** | `GET /admin/email/config` (never returns the password) and `POST /admin/email/test` |

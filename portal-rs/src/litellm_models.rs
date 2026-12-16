@@ -84,6 +84,13 @@ async fn upsert(public_name: &str, upstream: &str, max_input: i64, max_output: i
         "api_key": api_key,
         "input_cost_per_token": 1,
         "output_cost_per_token": 1,
+        // Cache tokens are budget tokens too: one unit per cache-read /
+        // cache-creation token, like input and output. LiteLLM's custom
+        // pricing defaults them to the input cost; write them explicitly so
+        // its "cache costs default to 0" warning stops and /model/info shows
+        // the real unit. The portal's manual reference prices are separate.
+        "cache_read_input_token_cost": 1,
+        "cache_creation_input_token_cost": 1,
     });
     if let Some(k) = kwargs {
         params["chat_template_kwargs"] = k.clone();
@@ -96,6 +103,11 @@ async fn upsert(public_name: &str, upstream: &str, max_input: i64, max_output: i
         "model_info": {
             "mode": "chat",
             "supports_function_calling": true,
+            // Repeated here because LiteLLM's registration warning reads the
+            // cache pricing from model_info (probe on 1.113.5: both places
+            // persist, pricing_overrides lists all four rates).
+            "cache_read_input_token_cost": 1,
+            "cache_creation_input_token_cost": 1,
             // Capabilities advertised to clients must be the engine's own: an
             // app greys out its thinking control when `supports_reasoning` is
             // absent, and sends a level this template may reject when the list
@@ -246,8 +258,14 @@ pub async fn register_decisions(name: &str) -> bool {
             "api_key": "dummy",
             "input_cost_per_token": 1,
             "output_cost_per_token": 1,
+            "cache_read_input_token_cost": 1,
+            "cache_creation_input_token_cost": 1,
         },
-        "model_info": {"mode": "decisions"},
+        "model_info": {
+            "mode": "decisions",
+            "cache_read_input_token_cost": 1,
+            "cache_creation_input_token_cost": 1,
+        },
     });
     let (existing, before) = entry(name).await;
     if let Some(id) = &existing {

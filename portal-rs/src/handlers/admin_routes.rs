@@ -198,8 +198,9 @@ pub async fn api_admin(State(state): State<AppState>, uri: Uri, headers: HeaderM
     let ranking_prices = crate::ranking::prices(&state.db).await;
     let extra = json!({
         "running_models": running, "spend_data": spend, "ocr_status": ocr_s, "ocr_model_name": ocr_m, "video_status": video_s,
-        // The lead model cards show the effective reference price per million
-        // tokens; this is the default the Config « Classement » setting gives.
+        // The model cards show the effective reference prices per million tokens
+        // (input, output, cache read, cache creation); this is the default the
+        // Config « Classement » setting gives.
         "ranking_prices": ranking_prices,
         "voice_status": voice_s, "voice_model_name": voice_m, "asr_status": asr_s,
         "asr_model_name": if loaded { asr_i.get("type").cloned().unwrap_or(Value::Null) } else { Value::Null },

@@ -7,7 +7,7 @@ use super::admin_writes::{admin_form, json_error};
 use crate::clock::now_s;
 
 /// `instance_config.CONFIGURABLE`: (name, label, secret, code default).
-const CONFIGURABLE: [(&str, &str, bool, &str); 33] = [
+const CONFIGURABLE: [(&str, &str, bool, &str); 35] = [
     ("ldap_uri", "LDAP — URI", false, ""),
     ("ldap_base", "LDAP — base DN", false, "dc=example,dc=org"),
     ("ldap_users_dn", "LDAP — RDN des comptes", false, "ou=users"),
@@ -40,6 +40,8 @@ const CONFIGURABLE: [(&str, &str, bool, &str); 33] = [
     ("s3_secret_key", "S3 — clé secrète", true, ""),
     ("ranking_price_input", "Classement — prix en entrée (par million de tokens)", false, "2.50"),
     ("ranking_price_output", "Classement — prix en sortie (par million de tokens)", false, "10.00"),
+    ("ranking_price_cache_read", "Classement — prix cache lecture (par million de tokens)", false, ""),
+    ("ranking_price_cache_creation", "Classement — prix cache écriture (par million de tokens)", false, ""),
     ("ranking_price_currency", "Classement — devise", false, "USD"),
 ];
 

@@ -8,7 +8,8 @@
 //!   - a row with no previous value has no delta (never a division by zero);
 //!   - the reference cost is rounded to cents, per million tokens;
 //!   - each model may carry its own reference price (Admin → Models), else the
-//!     global rate from Admin → Config applies.
+//!     global rate from Admin → Config applies; cache-read and cache-creation
+//!     tokens are billed at their own rates, which fall back to the input rate.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -86,6 +87,7 @@ pub fn delta_pct(value: f64, previous: f64) -> Option<f64> {
 
 /// Reference prices per million tokens (ranking.prices): Admin → Config, else
 /// the code defaults; a value that does not parse falls back to the default.
+/// The cache rates fall back to the input rate when unset (empty = no discount).
 pub async fn prices(db: &Database) -> Value {
     async fn num(db: &Database, name: &str, default: f64, default_text: &str) -> f64 {
         let raw = db.get_config(name).await.unwrap_or_else(|| default_text.to_string());
@@ -99,9 +101,13 @@ pub async fn prices(db: &Database) -> Value {
         .chars()
         .take(8)
         .collect();
+    let input = num(db, "ranking_price_input", 2.5, "2.50").await;
+    let output = num(db, "ranking_price_output", 10.0, "10.00").await;
     json!({
-        "input": num(db, "ranking_price_input", 2.5, "2.50").await,
-        "output": num(db, "ranking_price_output", 10.0, "10.00").await,
+        "input": input,
+        "output": output,
+        "cache_read": num(db, "ranking_price_cache_read", input, "").await,
+        "cache_creation": num(db, "ranking_price_cache_creation", input, "").await,
         "currency": if currency.is_empty() { "USD".to_string() } else { currency },
     })
 }
@@ -109,10 +115,36 @@ pub async fn prices(db: &Database) -> Value {
 mod prices;
 use prices::PriceBook;
 
-/// `ranking_inner`'s row: (bucket, key, model_group, actual model, prompt, completion, requests).
-type RankingRow = (Option<String>, Option<String>, Option<String>, Option<String>, Option<i64>, Option<i64>, i64);
-/// `user_detail`'s row: (day, model_group, actual model, prompt, completion, requests).
-type DetailRow = (String, Option<String>, Option<String>, Option<i64>, Option<i64>, i64);
+/// Cache tokens of one SpendLogs row, as LiteLLM's custom-pricing helper reads
+/// them for OpenAI-compatible providers (all our routes: `openai/` and
+/// `hosted_vllm/`): prompt_tokens already includes cache reads and cache
+/// creations. The top-level `cache_*_input_tokens` fields are the fallback for
+/// usage blocks that carry them directly; `GREATEST` keeps a non-zero value
+/// from either shape (a row can carry both with the same count).
+const SPEND_CACHE_READ_SQL: &str = "GREATEST(\
+    COALESCE((metadata->'usage_object'->'prompt_tokens_details'->>'cached_tokens')::bigint, 0), \
+    COALESCE((metadata->'usage_object'->>'cache_read_input_tokens')::bigint, 0))";
+const SPEND_CACHE_CREATION_SQL: &str = "GREATEST(\
+    COALESCE((metadata->'usage_object'->'prompt_tokens_details'->>'cache_write_tokens')::bigint, 0), \
+    COALESCE((metadata->'usage_object'->'prompt_tokens_details'->>'cache_creation_tokens')::bigint, 0), \
+    COALESCE((metadata->'usage_object'->>'cache_creation_input_tokens')::bigint, 0))";
+
+/// `ranking_inner`'s row: (bucket, key, model_group, actual model, prompt,
+/// completion, cache reads, cache creations, requests).
+type RankingRow = (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+    Option<i64>,
+    i64,
+    i64,
+    i64,
+);
+/// `user_detail`'s row: (day, model_group, actual model, prompt, completion,
+/// cache reads, cache creations, requests).
+type DetailRow = (String, Option<String>, Option<String>, Option<i64>, Option<i64>, i64, i64, i64);
 
 /// Python's round(x, n): the correctly rounded decimal of the exact binary
 /// value, ties to even. Rust's `{:.n}` formatting does exactly that (checked
@@ -298,11 +330,14 @@ async fn ranking_inner(
     // the same order, and ties in the ranking come out as they do in Flask.
     // Only the outer select converts the types.
     let sql = format!(
-        "SELECT b::text, api_key, model_group, model, p::bigint, c::bigint, n FROM (\
+        "SELECT b::text, api_key, model_group, model, p::bigint, c::bigint, cr::bigint, cc::bigint, n FROM (\
          SELECT {b} AS b, api_key, model_group, model, SUM(prompt_tokens) AS p, SUM(completion_tokens) AS c, \
+         SUM({cached})::bigint AS cr, SUM({creation})::bigint AS cc, \
          COUNT(*) FILTER (WHERE status = 'success') AS n FROM \"LiteLLM_SpendLogs\" \
          WHERE \"startTime\" >= $2::timestamp{model_sql} GROUP BY b, api_key, model_group, model) s",
-        b = w.bucket_sql
+        b = w.bucket_sql,
+        cached = SPEND_CACHE_READ_SQL,
+        creation = SPEND_CACHE_CREATION_SQL,
     );
     let mut q = sqlx::query_as::<_, RankingRow>(&sql)
         .bind(&tz)
@@ -311,14 +346,14 @@ async fn ranking_inner(
         q = q.bind(m);
     }
     let mut agg: Ordered<Agg> = Ordered::default();
-    for (b, api_key, mdl, actual, p, c, n) in q.fetch_all(pool).await? {
+    for (b, api_key, mdl, actual, p, c, cached, created, n) in q.fetch_all(pool).await? {
         let Some(u) = owner_of(&api_key, &umap) else { continue };
         let (p, c) = (p.unwrap_or(0), c.unwrap_or(0));
         let a = agg.entry(&u);
         a.prompt += p;
         a.completion += c;
         a.requests += n;
-        a.cost += book.raw_cost(p, c, actual.as_deref(), mdl.as_deref());
+        a.cost += book.raw_cost(p, c, cached, created, actual.as_deref(), mdl.as_deref());
         let s = a.spark.entry(b.unwrap_or_default()).or_insert([0, 0, 0]);
         s[0] += p;
         s[1] += c;
@@ -839,24 +874,29 @@ pub async fn user_detail(db: &Database, pool: Option<&PgPool>, username: &str, p
     let book = PriceBook::load(db, &price).await;
     // The actual model joins the grouping so each row is priced at the model
     // that was really called; the table still aggregates by the public name.
-    let sql = "SELECT d::text, model_group, model, p::bigint, c::bigint, n FROM (\
-               SELECT ((\"startTime\" AT TIME ZONE 'UTC') AT TIME ZONE $1)::date AS d, model_group, model, \
-               SUM(COALESCE(prompt_tokens,0)) AS p, SUM(COALESCE(completion_tokens,0)) AS c, COUNT(*) AS n \
-               FROM \"LiteLLM_SpendLogs\" WHERE api_key = ANY($2) \
-               AND \"startTime\" >= (((now() AT TIME ZONE $1) - make_interval(days => $3)) AT TIME ZONE $1) AT TIME ZONE 'UTC' \
-               AND status = 'success' GROUP BY d, model_group, model) s";
+    let sql = format!(
+        "SELECT d::text, model_group, model, p::bigint, c::bigint, cr::bigint, cc::bigint, n FROM (\
+         SELECT ((\"startTime\" AT TIME ZONE 'UTC') AT TIME ZONE $1)::date AS d, model_group, model, \
+         SUM(COALESCE(prompt_tokens,0)) AS p, SUM(COALESCE(completion_tokens,0)) AS c, \
+         SUM({cached})::bigint AS cr, SUM({creation})::bigint AS cc, COUNT(*) AS n \
+         FROM \"LiteLLM_SpendLogs\" WHERE api_key = ANY($2) \
+         AND \"startTime\" >= (((now() AT TIME ZONE $1) - make_interval(days => $3)) AT TIME ZONE $1) AT TIME ZONE 'UTC' \
+         AND status = 'success' GROUP BY d, model_group, model) s",
+        cached = SPEND_CACHE_READ_SQL,
+        creation = SPEND_CACHE_CREATION_SQL,
+    );
     let rows: Result<Vec<DetailRow>, _> =
-        sqlx::query_as(sql).bind(&tz).bind(&keys).bind(days as i32).fetch_all(pool).await;
+        sqlx::query_as(&sql).bind(&tz).bind(&keys).bind(days as i32).fetch_all(pool).await;
     let Ok(rows) = rows else { return out };
     let mut per_model: Vec<(String, [i64; 3])> = Vec::new();
     let mut per_day: HashMap<String, [i64; 3]> = HashMap::new();
     let mut cost_by_model: HashMap<String, f64> = HashMap::new();
     let mut total_cost = 0.0;
-    for (d, mdl, actual, p, c, n) in rows {
+    for (d, mdl, actual, p, c, cached, created, n) in rows {
         let m = mdl.unwrap_or_else(|| "?".to_string());
         let m = if m.is_empty() { "?".to_string() } else { m };
         let (p, c) = (p.unwrap_or(0), c.unwrap_or(0));
-        let raw = book.raw_cost(p, c, actual.as_deref(), Some(m.as_str()));
+        let raw = book.raw_cost(p, c, cached, created, actual.as_deref(), Some(m.as_str()));
         total_cost += raw;
         *cost_by_model.entry(m.clone()).or_insert(0.0) += raw;
         let add = |acc: &mut [i64; 3]| {
@@ -1022,5 +1062,38 @@ mod tests {
         assert_eq!(streaks(&days, d("2026-10-06")), (3, 2));
         assert_eq!(streaks(&days, d("2026-10-08")), (3, 0));
         assert_eq!(streaks(&[], d("2026-10-08")), (0, 0));
+    }
+
+    #[tokio::test]
+    async fn prices_include_cache_rates_that_fall_back_to_input() {
+        let dir = std::env::temp_dir().join(format!("portal-ranking-prices-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let db = Database::new(&format!("sqlite:{}/t.db", dir.display())).await.unwrap();
+        for (k, v) in [("cfg_ranking_price_input", "4.00"), ("cfg_ranking_price_output", "8.00")] {
+            sqlx::query("INSERT INTO settings (key, value) VALUES (?, ?)")
+                .bind(k)
+                .bind(v)
+                .execute(db.pool())
+                .await
+                .unwrap();
+        }
+        let p = prices(&db).await;
+        assert_eq!(p["input"], 4.0);
+        assert_eq!(p["output"], 8.0);
+        // Empty cache settings keep « every prompt token at the input rate ».
+        assert_eq!(p["cache_read"], 4.0);
+        assert_eq!(p["cache_creation"], 4.0);
+        for (k, v) in [("cfg_ranking_price_cache_read", "0.40"), ("cfg_ranking_price_cache_creation", "8.00")] {
+            sqlx::query("INSERT INTO settings (key, value) VALUES (?, ?)")
+                .bind(k)
+                .bind(v)
+                .execute(db.pool())
+                .await
+                .unwrap();
+        }
+        let p = prices(&db).await;
+        assert_eq!(p["cache_read"], 0.4);
+        assert_eq!(p["cache_creation"], 8.0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

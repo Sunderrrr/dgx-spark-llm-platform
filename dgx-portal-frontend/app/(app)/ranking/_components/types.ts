@@ -27,7 +27,7 @@ export interface RankRow extends Record<string, unknown> {
   quota_pct?: number | null;
 }
 
-export type Prices = { input: number; output: number; currency: string };
+export type Prices = { input: number; output: number; cache_read?: number; cache_creation?: number; currency: string };
 
 export type RankingData = {
   rows: RankRow[];

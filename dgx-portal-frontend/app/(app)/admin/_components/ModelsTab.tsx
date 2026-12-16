@@ -28,6 +28,7 @@ import {
 } from "@heroicons/react/24/outline";
 import { useT, useLocale } from "@/lib/i18n";
 import { rate } from "@/lib/money";
+import { effectiveRates } from "@/lib/pricing";
 import { HfModelSearch, PresetSummary, type HfPreset } from "./ModelSearch";
 import { AddVoiceDialog } from "./VoiceCatalogDialog";
 import { AddImageDialog } from "./ImageCatalogDialog";
@@ -74,7 +75,6 @@ const DECISIONS_LABEL: Record<string, string> = {
 
 export function ModelsTab({ data, act, actionDisabled, setConfirmAction }: AdminTabProps) {
   const t = useT();
-  const locale = useLocale();
   const [newOcr, setNewOcr] = useState({ name: "", hf_model_id: "", vllm_args: "" });
   const [newVoice, setNewVoice] = useState({ name: "", repo_id: "Qwen3-TTS-12Hz-1.7B-Base" });
   const [catalogKind, setCatalogKind] = useState<CatalogKind>("llm");
@@ -465,14 +465,8 @@ export function ModelsTab({ data, act, actionDisabled, setConfirmAction }: Admin
                     {cfg.hf_model_id}
                   </Text>
                   {/* Effective reference price of the leaderboard's « coût de
-                      référence »: the model's own price, else the Config default. */}
-                  {data.ranking_prices && (
-                    <Text type="supporting" color="secondary">
-                      {t("Tarif de référence : {i} en entrée, {o} en sortie, par million de tokens")
-                        .replace("{i}", rate(cfg.price_input ?? data.ranking_prices.input, data.ranking_prices.currency, locale))
-                        .replace("{o}", rate(cfg.price_output ?? data.ranking_prices.output, data.ranking_prices.currency, locale))}
-                    </Text>
-                  )}
+                      référence »: the model's own rates, else the Config default. */}
+                  {data.ranking_prices && <ModelCardPrice cfg={cfg} prices={data.ranking_prices} />}
                   {/* A `local:<slug>` entry names a DIRECTORY, not a repository:
                       the console must also say where to fetch it from. */}
                   {cfg.hf_model_id.startsWith("local:") && (
@@ -738,12 +732,33 @@ export function ModelsTab({ data, act, actionDisabled, setConfirmAction }: Admin
   );
 }
 
-/** Make the args and the reference price of a catalog entry editable (POST
+type PriceDefaults = { input: number; output: number; cache_read?: number; cache_creation?: number; currency: string };
+
+/** The catalog card's effective reference rates: the model's own fields, else
+ *  the Config defaults (cache falls back to the model's input price when it has
+ *  one, matching portal-rs/src/ranking/prices.rs). */
+function ModelCardPrice({ cfg, prices }: { cfg: ModelCfg; prices: PriceDefaults }) {
+  const t = useT();
+  const locale = useLocale();
+  const r = effectiveRates(cfg, prices);
+  return (
+    <Text type="supporting" color="secondary">
+      {t("Tarif de référence : {i} en entrée, {o} en sortie, {r} en cache lecture, {w} en cache écriture, par million de tokens")
+        .replace("{i}", rate(r.input, prices.currency, locale))
+        .replace("{o}", rate(r.output, prices.currency, locale))
+        .replace("{r}", rate(r.cache_read, prices.currency, locale))
+        .replace("{w}", rate(r.cache_creation, prices.currency, locale))}
+    </Text>
+  );
+}
+
+/** Make the args and the reference prices of a catalog entry editable (POST
  * /admin/model/edit/<id>): they were frozen at creation time. Name, HF ID and
  * engine are displayed read-only — they are what identifies the entry, the
- * route only changes the engine args; the price only feeds the leaderboard's
- * « ce que ça aurait coûté » (empty = the global rate from Config). The backend
- * `warning` field (LiteLLM routing not refreshed) is shown when present. */
+ * route only changes the engine args; the prices only feed the leaderboard's
+ * « ce que ça aurait coûté » (empty = the global rate from Config; a cache
+ * price left empty keeps the model's input price). The backend `warning` field
+ * (LiteLLM routing not refreshed) is shown when present. */
 function ArgsEditForm({ cfg, isDisabled, onSubmit }: {
   cfg: ModelCfg;
   isDisabled: boolean;
@@ -755,6 +770,8 @@ function ArgsEditForm({ cfg, isDisabled, onSubmit }: {
   const [args, setArgs] = useState(cfg.vllm_args);
   const [priceIn, setPriceIn] = useState(cfg.price_input != null ? String(cfg.price_input) : "");
   const [priceOut, setPriceOut] = useState(cfg.price_output != null ? String(cfg.price_output) : "");
+  const [priceCacheRead, setPriceCacheRead] = useState(cfg.price_cache_read != null ? String(cfg.price_cache_read) : "");
+  const [priceCacheCreation, setPriceCacheCreation] = useState(cfg.price_cache_creation != null ? String(cfg.price_cache_creation) : "");
   return (
     <>
       <Button
@@ -766,6 +783,8 @@ function ArgsEditForm({ cfg, isDisabled, onSubmit }: {
           setArgs(cfg.vllm_args);
           setPriceIn(cfg.price_input != null ? String(cfg.price_input) : "");
           setPriceOut(cfg.price_output != null ? String(cfg.price_output) : "");
+          setPriceCacheRead(cfg.price_cache_read != null ? String(cfg.price_cache_read) : "");
+          setPriceCacheCreation(cfg.price_cache_creation != null ? String(cfg.price_cache_creation) : "");
           setIsOpen(true);
         }}
       />
@@ -791,6 +810,22 @@ function ArgsEditForm({ cfg, isDisabled, onSubmit }: {
               placeholder={t("ex. {v}").replace("{v}", "10.00")}
               size="sm"
             />
+            <TextInput
+              label={t("Prix cache (lecture)")}
+              description={t("Par million de tokens lus dans le cache. Vide : le prix d'entrée du modèle, ou le tarif cache par défaut (Config → Classement).")}
+              value={priceCacheRead}
+              onChange={setPriceCacheRead}
+              placeholder={t("ex. {v}").replace("{v}", "1.25")}
+              size="sm"
+            />
+            <TextInput
+              label={t("Prix cache (écriture)")}
+              description={t("Par million de tokens écrits dans le cache. Vide : le prix d'entrée du modèle, ou le tarif cache par défaut (Config → Classement).")}
+              value={priceCacheCreation}
+              onChange={setPriceCacheCreation}
+              placeholder={t("ex. {v}").replace("{v}", "2.50")}
+              size="sm"
+            />
           </Grid>
           <HStack gap={2} hAlign="end">
             <Button label={t("Annuler")} variant="ghost" size="sm" onClick={() => setIsOpen(false)} />
@@ -807,6 +842,8 @@ function ArgsEditForm({ cfg, isDisabled, onSubmit }: {
                   engine: cfg.engine,
                   price_input: priceIn.trim(),
                   price_output: priceOut.trim(),
+                  price_cache_read: priceCacheRead.trim(),
+                  price_cache_creation: priceCacheCreation.trim(),
                 });
                 if (res.ok) {
                   setIsOpen(false);

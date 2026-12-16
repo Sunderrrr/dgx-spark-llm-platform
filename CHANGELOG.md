@@ -1,5 +1,19 @@
 # Changelog
 
+## [Unreleased]
+
+- **Classement — prix du cache** : le coût de référence facture désormais les
+  tokens lus dans le cache et les tokens écrits dans le cache à leurs propres
+  tarifs par million de tokens (`ranking_price_cache_read` et
+  `ranking_price_cache_creation` dans **Admin → Config → « Classement »**,
+  surcharge par modèle dans **Admin → Modèles** ; migration
+  `0003_model_cache_prices.sql`). Les réponses `/api/admin` (`ranking_prices`,
+  `model_cfgs`) et `/api/ranking` (`prices`) gagnent des champs optionnels ; les
+  tarifs cache laissés vides retombent sur le prix d'entrée, donc le montant
+  existant ne bouge pas. Les routes LiteLLM déclarent
+  `cache_read_input_token_cost` et `cache_creation_input_token_cost` à 1/token :
+  le budget en tokens continue de compter chaque token une seule fois.
+
 ## 2026-11-28 — grand nettoyage : code mort, doublons, dépendances, sécurité
 
 Six pull requests empilées, une par phase, **aucune fusionnée automatiquement**. Le détail

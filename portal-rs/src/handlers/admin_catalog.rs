@@ -36,13 +36,20 @@ fn form_price(
     }
 }
 
-/// One edited catalog entry read back: (name, engine, vllm_args, input price, output price).
-type EditRow = (String, Option<String>, Option<String>, Option<f64>, Option<f64>);
+/// One edited catalog entry read back: (name, engine, vllm_args, input price,
+/// output price, cache-read price, cache-creation price).
+type EditRow = (String, Option<String>, Option<String>, Option<f64>, Option<f64>, Option<f64>, Option<f64>);
 
 /// The audit trail's short note for the reference prices of a model.
-fn price_note(pin: Option<f64>, pout: Option<f64>) -> String {
+fn price_note(pin: Option<f64>, pout: Option<f64>, cread: Option<f64>, cwrite: Option<f64>) -> String {
     let p = |v: Option<f64>| v.map_or_else(|| "défaut".to_string(), |v| format!("{v}"));
-    format!(" — tarif entrée {}, sortie {} (par million de tokens)", p(pin), p(pout))
+    format!(
+        " — tarif entrée {}, sortie {}, cache lecture {}, écriture {} (par million de tokens)",
+        p(pin),
+        p(pout),
+        p(cread),
+        p(cwrite)
+    )
 }
 
 /// `<int:mid>`: digits only, else werkzeug's 404 before any other check.
@@ -154,18 +161,19 @@ pub async fn admin_model_add(State(state): State<AppState>, headers: HeaderMap, 
     if name.is_empty() || hf_id.is_empty() {
         return json_error("Nom et HF model ID requis.", StatusCode::BAD_REQUEST);
     }
-    let price_input = match form_price(&form, "price_input") {
-        Ok(v) => v.flatten(),
-        Err(()) => return json_error("Prix invalide : nombre positif inférieur à 1 000 000 attendu, ou champ vide pour le tarif par défaut.", StatusCode::BAD_REQUEST),
-    };
-    let price_output = match form_price(&form, "price_output") {
-        Ok(v) => v.flatten(),
-        Err(()) => return json_error("Prix invalide : nombre positif inférieur à 1 000 000 attendu, ou champ vide pour le tarif par défaut.", StatusCode::BAD_REQUEST),
+    let (price_input, price_output, price_cache_read, price_cache_creation) = match (
+        form_price(&form, "price_input"),
+        form_price(&form, "price_output"),
+        form_price(&form, "price_cache_read"),
+        form_price(&form, "price_cache_creation"),
+    ) {
+        (Ok(i), Ok(o), Ok(r), Ok(w)) => (i.flatten(), o.flatten(), r.flatten(), w.flatten()),
+        _ => return json_error("Prix invalide : nombre positif inférieur à 1 000 000 attendu, ou champ vide pour le tarif par défaut.", StatusCode::BAD_REQUEST),
     };
     let pool = state.db.pool();
     let r = sqlx::query(
-        "INSERT INTO model_configs (name, hf_model_id, vllm_args, engine, added_at, price_input, price_output) \
-         VALUES (?,?,?,?,?,?,?)",
+        "INSERT INTO model_configs (name, hf_model_id, vllm_args, engine, added_at, price_input, price_output, \
+         price_cache_read, price_cache_creation) VALUES (?,?,?,?,?,?,?,?,?)",
     )
     .bind(&name)
     .bind(&hf_id)
@@ -174,6 +182,8 @@ pub async fn admin_model_add(State(state): State<AppState>, headers: HeaderMap, 
     .bind(keys::iso(&chrono::Local::now().naive_local()))
     .bind(price_input)
     .bind(price_output)
+    .bind(price_cache_read)
+    .bind(price_cache_creation)
     .execute(pool)
     .await;
     match r {
@@ -184,7 +194,11 @@ pub async fn admin_model_add(State(state): State<AppState>, headers: HeaderMap, 
     add_announcement(pool, "model_add", &name, "").await;
     let ok = crate::litellm_models::register(&name, &args, &engine).await;
     let tail = if ok { "" } else { " — enregistrement LiteLLM ÉCHOUÉ" };
-    let note = if price_input.is_some() || price_output.is_some() { price_note(price_input, price_output) } else { String::new() };
+    let note = if price_input.is_some() || price_output.is_some() || price_cache_read.is_some() || price_cache_creation.is_some() {
+        price_note(price_input, price_output, price_cache_read, price_cache_creation)
+    } else {
+        String::new()
+    };
     crate::sessions::log_audit(pool, &s.username, "model.add", &format!("{name} ({engine}, {hf_id}){tail}{note}")).await;
     if ok {
         json_ok(&format!("Modèle {name} ajouté ({engine}) et routé par LiteLLM."), json!({}))
@@ -193,11 +207,12 @@ pub async fn admin_model_add(State(state): State<AppState>, headers: HeaderMap, 
     }
 }
 
-/// POST /admin/model/edit/<int:mid> - the engine args and the reference price;
-/// the route's context limits follow. The flags are checked by the runner at
-/// launch, not here. A reference price only feeds the leaderboard's computed
-/// cost (Admin → Config gives the default); LiteLLM's route stays priced at one
-/// budget unit per token, so the quota is untouched.
+/// POST /admin/model/edit/<int:mid> - the engine args and the reference prices
+/// (input, output, cache read, cache creation); the route's context limits
+/// follow. The flags are checked by the runner at launch, not here. Reference
+/// prices only feed the leaderboard's computed cost (Admin → Config gives the
+/// default); LiteLLM's route stays priced at one budget unit per token, so the
+/// quota is untouched.
 pub async fn admin_model_edit(State(state): State<AppState>, Path(mid): Path<String>, headers: HeaderMap, body: axum::body::Bytes) -> Response {
     let Some(mid) = int_id(&mid) else { return auth::html_status(StatusCode::NOT_FOUND) };
     let (s, form) = match admin_form(&state, &headers, &body, "/admin/model/edit/x").await {
@@ -205,30 +220,42 @@ pub async fn admin_model_edit(State(state): State<AppState>, Path(mid): Path<Str
         Err(r) => return r,
     };
     let args = field(&form, "vllm_args");
-    let (new_in, new_out) = match (form_price(&form, "price_input"), form_price(&form, "price_output")) {
-        (Ok(i), Ok(o)) => (i, o),
+    let (new_in, new_out, new_read, new_write) = match (
+        form_price(&form, "price_input"),
+        form_price(&form, "price_output"),
+        form_price(&form, "price_cache_read"),
+        form_price(&form, "price_cache_creation"),
+    ) {
+        (Ok(i), Ok(o), Ok(r), Ok(w)) => (i, o, r, w),
         _ => return json_error("Prix invalide : nombre positif inférieur à 1 000 000 attendu, ou champ vide pour le tarif par défaut.", StatusCode::BAD_REQUEST),
     };
     let pool = state.db.pool();
     let row: Option<EditRow> = sqlx::query_as(
-        "SELECT name, engine, vllm_args, CAST(price_input AS REAL), CAST(price_output AS REAL) FROM model_configs WHERE id=?",
+        "SELECT name, engine, vllm_args, CAST(price_input AS REAL), CAST(price_output AS REAL), \
+         CAST(price_cache_read AS REAL), CAST(price_cache_creation AS REAL) FROM model_configs WHERE id=?",
     )
     .bind(mid)
     .fetch_optional(pool)
     .await
     .ok()
     .flatten();
-    let Some((name, engine, cur_args, cur_in, cur_out)) = row else {
+    let Some((name, engine, cur_args, cur_in, cur_out, cur_read, cur_write)) = row else {
         return json_error("Modèle introuvable dans le catalogue.", StatusCode::NOT_FOUND);
     };
     let (price_input, price_output) = (new_in.unwrap_or(cur_in), new_out.unwrap_or(cur_out));
+    let (price_cache_read, price_cache_creation) = (new_read.unwrap_or(cur_read), new_write.unwrap_or(cur_write));
     // A failed write must not answer success: the caller would believe the new
     // tariff/args are stored, and the audit trail would record a change that
     // never happened.
-    if sqlx::query("UPDATE model_configs SET vllm_args=?, price_input=?, price_output=? WHERE id=?")
+    if sqlx::query(
+        "UPDATE model_configs SET vllm_args=?, price_input=?, price_output=?, price_cache_read=?, \
+         price_cache_creation=? WHERE id=?",
+    )
         .bind(&args)
         .bind(price_input)
         .bind(price_output)
+        .bind(price_cache_read)
+        .bind(price_cache_creation)
         .bind(mid)
         .execute(pool)
         .await
@@ -247,7 +274,15 @@ pub async fn admin_model_edit(State(state): State<AppState>, Path(mid): Path<Str
         true
     };
     let tail = if args_changed && !ok { " — routage LiteLLM ÉCHOUÉ" } else { "" };
-    let note = if price_input != cur_in || price_output != cur_out { price_note(price_input, price_output) } else { String::new() };
+    let note = if price_input != cur_in
+        || price_output != cur_out
+        || price_cache_read != cur_read
+        || price_cache_creation != cur_write
+    {
+        price_note(price_input, price_output, price_cache_read, price_cache_creation)
+    } else {
+        String::new()
+    };
     crate::sessions::log_audit(pool, &s.username, "model.edit", &format!("{name} — modèle mis à jour{tail}{note}")).await;
     if !args_changed {
         json_ok("Modèle mis à jour.", json!({}))
@@ -587,8 +622,14 @@ mod tests {
     }
 
     #[test]
-    fn the_audit_note_names_both_sides() {
-        assert_eq!(price_note(Some(0.3), Some(1.2)), " — tarif entrée 0.3, sortie 1.2 (par million de tokens)");
-        assert_eq!(price_note(None, Some(1.0)), " — tarif entrée défaut, sortie 1 (par million de tokens)");
+    fn the_audit_note_names_every_rate() {
+        assert_eq!(
+            price_note(Some(0.3), Some(1.2), Some(0.03), Some(0.36)),
+            " — tarif entrée 0.3, sortie 1.2, cache lecture 0.03, écriture 0.36 (par million de tokens)"
+        );
+        assert_eq!(
+            price_note(None, Some(1.0), None, None),
+            " — tarif entrée défaut, sortie 1, cache lecture défaut, écriture défaut (par million de tokens)"
+        );
     }
 }

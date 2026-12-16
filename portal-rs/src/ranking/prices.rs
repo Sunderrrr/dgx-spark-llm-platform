@@ -149,17 +149,21 @@ impl PriceBook {
         self.default
     }
 
-    /// Raw cost of one row, before the cents rounding applied to a total.
+    /// Raw cost of one row, or of a group of rows whose regular input was
+    /// clamped per row before summing, before the cents rounding applied to a
+    /// total.
     ///
     /// All our routes are OpenAI-compatible (`openai/`, `hosted_vllm/`):
-    /// `prompt` already includes cache-read and cache-creation tokens, as
-    /// LiteLLM's custom-pricing helper assumes. The regular input is what
-    /// remains, billed at the input rate.
-    pub(super) fn raw_cost(&self, prompt: i64, completion: i64, cache_read: i64, cache_creation: i64, model: Option<&str>, group: Option<&str>) -> f64 {
+    /// `prompt_tokens` already includes cache-read and cache-creation tokens, as
+    /// LiteLLM's custom-pricing helper assumes. `regular` is what remains
+    /// (`max(prompt - cached - creation, 0)`, computed per SpendLogs row in SQL
+    /// so one malformed row cannot reduce another row's billable input) and is
+    /// billed at the input rate.
+    pub(super) fn raw_cost(&self, regular: i64, completion: i64, cache_read: i64, cache_creation: i64, model: Option<&str>, group: Option<&str>) -> f64 {
         let r = self.rates(model, group);
+        let regular = regular.max(0) as f64;
         let read = cache_read.max(0) as f64;
         let created = cache_creation.max(0) as f64;
-        let regular = (prompt.max(0) as f64 - read - created).max(0.0);
         regular / 1e6 * r.input
             + read / 1e6 * r.cache_read
             + created / 1e6 * r.cache_creation
@@ -221,14 +225,15 @@ mod tests {
     fn cache_rates_price_regular_cached_and_created_tokens_separately() {
         let d = rates(2.5, 10.0, 0.25, 5.0);
         let b = book(d, &[("qwen4", Some(2.5), Some(10.0), Some(0.25), Some(5.0))]);
-        // prompt 400k includes 200k cached and 50k created; 150k regular.
-        // 150k*2.5 + 200k*0.25 + 50k*5 + 100k*10, per million.
-        let c = b.raw_cost(400_000, 100_000, 200_000, 50_000, Some("openai/qwen4"), Some("auto-model"));
+        // prompt 400k includes 200k cached and 50k created, so SQL sums 150k
+        // regular input; 150k*2.5 + 200k*0.25 + 50k*5 + 100k*10, per million.
+        let c = b.raw_cost(150_000, 100_000, 200_000, 50_000, Some("openai/qwen4"), Some("auto-model"));
         assert!(close(c, 0.375 + 0.05 + 0.25 + 1.0), "{c}");
-        // Without cache tokens the same prompt is billed at the input rate only.
+        // Without cache tokens the same regular input is billed at the input rate.
         assert!(close(b.raw_cost(400_000, 0, 0, 0, Some("openai/qwen4"), None), 1.0));
-        // Cached counts larger than the prompt never make the regular part negative.
-        assert!(close(b.raw_cost(100, 0, 1_000, 0, Some("openai/qwen4"), None), 1_000.0 * 0.25 / 1e6 + 0.0));
+        // A row whose cached count exceeds its own prompt contributes regular 0
+        // (clamped per row in SQL); its cache tokens are still priced.
+        assert!(close(b.raw_cost(0, 0, 1_000, 0, Some("openai/qwen4"), None), 1_000.0 * 0.25 / 1e6));
     }
 
     #[test]
@@ -313,8 +318,9 @@ mod tests {
         let b = PriceBook::load(&db, &price).await;
         // A priced model: all four rates come from the catalog, whatever the alias.
         assert_eq!(b.rates(Some("openai/qwen4"), Some("auto-model")), rates(0.3, 1.2, 0.03, 0.3));
-        // 1M prompt (500k cached), 1M completion: 500k*0.3 + 500k*0.03 + 1M*1.2.
-        assert!(close(b.raw_cost(1_000_000, 1_000_000, 500_000, 0, Some("openai/qwen4"), Some("auto-model")), 1.365));
+        // 1M prompt (500k cached → 500k regular), 1M completion:
+        // 500k*0.3 + 500k*0.03 + 1M*1.2.
+        assert!(close(b.raw_cost(500_000, 1_000_000, 500_000, 0, Some("openai/qwen4"), Some("auto-model")), 1.365));
         // ds4 is called as `deepseek-chat`: its catalog price still applies,
         // with cache falling back to its own input rate.
         assert_eq!(b.rates(Some("openai/deepseek-chat"), Some("deepseek-v4")), rates(1.0, 2.0, 1.0, 1.0));

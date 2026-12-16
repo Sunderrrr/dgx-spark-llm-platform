@@ -151,7 +151,7 @@ fn spend_cache_sql() -> (String, String) {
 }
 
 /// `ranking_inner`'s row: (bucket, key, model_group, actual model, prompt,
-/// completion, cache reads, cache creations, requests).
+/// completion, cache reads, cache creations, regular input, requests).
 type RankingRow = (
     Option<String>,
     Option<String>,
@@ -162,10 +162,11 @@ type RankingRow = (
     i64,
     i64,
     i64,
+    i64,
 );
 /// `user_detail`'s row: (day, model_group, actual model, prompt, completion,
-/// cache reads, cache creations, requests).
-type DetailRow = (String, Option<String>, Option<String>, Option<i64>, Option<i64>, i64, i64, i64);
+/// cache reads, cache creations, regular input, requests).
+type DetailRow = (String, Option<String>, Option<String>, Option<i64>, Option<i64>, i64, i64, i64, i64);
 
 /// Python's round(x, n): the correctly rounded decimal of the exact binary
 /// value, ties to even. Rust's `{:.n}` formatting does exactly that (checked
@@ -347,16 +348,22 @@ async fn ranking_inner(
     // Current period, per bucket, key AND model. The actual model is carried
     // beside the public `model_group` so the reference cost can follow the model
     // that was really called (an `auto-model` request bills the served model).
-    // The inner query is ranking.py's, verbatim: Postgres then aggregates in
-    // the same order, and ties in the ranking come out as they do in Flask.
-    // Only the outer select converts the types.
+    // The raw subquery extracts the cache counts once per SpendLogs row, then
+    // Postgres aggregates in ranking.py's order, so ties come out as they do in
+    // Flask. `pr` is the regular input clamped per row before summing: a
+    // malformed row whose cache counts exceed its prompt must not reduce
+    // another row's billable input. `p` stays the full prompt total displayed.
     let (cache_read_sql, cache_creation_sql) = spend_cache_sql();
     let sql = format!(
-        "SELECT b::text, api_key, model_group, model, p::bigint, c::bigint, cr::bigint, cc::bigint, n FROM (\
-         SELECT {b} AS b, api_key, model_group, model, SUM(prompt_tokens) AS p, SUM(completion_tokens) AS c, \
-         SUM({cached})::bigint AS cr, SUM({creation})::bigint AS cc, \
-         COUNT(*) FILTER (WHERE status = 'success') AS n FROM \"LiteLLM_SpendLogs\" \
-         WHERE \"startTime\" >= $2::timestamp{model_sql} GROUP BY b, api_key, model_group, model) s",
+        "SELECT b::text, api_key, model_group, model, p::bigint, c::bigint, cr::bigint, cc::bigint, pr::bigint, n FROM (\
+         SELECT b, api_key, model_group, model, SUM(prompt_tokens) AS p, SUM(completion_tokens) AS c, \
+         SUM(cached)::bigint AS cr, SUM(creation)::bigint AS cc, \
+         SUM(GREATEST(COALESCE(prompt_tokens,0) - cached - creation, 0))::bigint AS pr, \
+         COUNT(*) FILTER (WHERE status = 'success') AS n \
+         FROM (SELECT api_key, model_group, model, prompt_tokens, completion_tokens, status, \
+               {cached} AS cached, {creation} AS creation, {b} AS b \
+               FROM \"LiteLLM_SpendLogs\" WHERE \"startTime\" >= $2::timestamp{model_sql}) raw \
+         GROUP BY b, api_key, model_group, model) s",
         b = w.bucket_sql,
         cached = cache_read_sql,
         creation = cache_creation_sql,
@@ -368,14 +375,14 @@ async fn ranking_inner(
         q = q.bind(m);
     }
     let mut agg: Ordered<Agg> = Ordered::default();
-    for (b, api_key, mdl, actual, p, c, cached, created, n) in q.fetch_all(pool).await? {
+    for (b, api_key, mdl, actual, p, c, cached, created, regular, n) in q.fetch_all(pool).await? {
         let Some(u) = owner_of(&api_key, &umap) else { continue };
         let (p, c) = (p.unwrap_or(0), c.unwrap_or(0));
         let a = agg.entry(&u);
         a.prompt += p;
         a.completion += c;
         a.requests += n;
-        a.cost += book.raw_cost(p, c, cached, created, actual.as_deref(), mdl.as_deref());
+        a.cost += book.raw_cost(regular, c, cached, created, actual.as_deref(), mdl.as_deref());
         let s = a.spark.entry(b.unwrap_or_default()).or_insert([0, 0, 0]);
         s[0] += p;
         s[1] += c;
@@ -896,15 +903,20 @@ pub async fn user_detail(db: &Database, pool: Option<&PgPool>, username: &str, p
     let book = PriceBook::load(db, &price).await;
     // The actual model joins the grouping so each row is priced at the model
     // that was really called; the table still aggregates by the public name.
+    // `pr` is the regular input clamped per SpendLogs row (see ranking_inner).
     let (cache_read_sql, cache_creation_sql) = spend_cache_sql();
     let sql = format!(
-        "SELECT d::text, model_group, model, p::bigint, c::bigint, cr::bigint, cc::bigint, n FROM (\
-         SELECT ((\"startTime\" AT TIME ZONE 'UTC') AT TIME ZONE $1)::date AS d, model_group, model, \
+        "SELECT d::text, model_group, model, p::bigint, c::bigint, cr::bigint, cc::bigint, pr::bigint, n FROM (\
+         SELECT d, model_group, model, \
          SUM(COALESCE(prompt_tokens,0)) AS p, SUM(COALESCE(completion_tokens,0)) AS c, \
-         SUM({cached})::bigint AS cr, SUM({creation})::bigint AS cc, COUNT(*) AS n \
-         FROM \"LiteLLM_SpendLogs\" WHERE api_key = ANY($2) \
-         AND \"startTime\" >= (((now() AT TIME ZONE $1) - make_interval(days => $3)) AT TIME ZONE $1) AT TIME ZONE 'UTC' \
-         AND status = 'success' GROUP BY d, model_group, model) s",
+         SUM(cached)::bigint AS cr, SUM(creation)::bigint AS cc, \
+         SUM(GREATEST(COALESCE(prompt_tokens,0) - cached - creation, 0))::bigint AS pr, COUNT(*) AS n \
+         FROM (SELECT ((\"startTime\" AT TIME ZONE 'UTC') AT TIME ZONE $1)::date AS d, model_group, model, \
+               prompt_tokens, completion_tokens, {cached} AS cached, {creation} AS creation \
+               FROM \"LiteLLM_SpendLogs\" WHERE api_key = ANY($2) \
+               AND \"startTime\" >= (((now() AT TIME ZONE $1) - make_interval(days => $3)) AT TIME ZONE $1) AT TIME ZONE 'UTC' \
+               AND status = 'success') raw \
+         GROUP BY d, model_group, model) s",
         cached = cache_read_sql,
         creation = cache_creation_sql,
     );
@@ -915,11 +927,11 @@ pub async fn user_detail(db: &Database, pool: Option<&PgPool>, username: &str, p
     let mut per_day: HashMap<String, [i64; 3]> = HashMap::new();
     let mut cost_by_model: HashMap<String, f64> = HashMap::new();
     let mut total_cost = 0.0;
-    for (d, mdl, actual, p, c, cached, created, n) in rows {
+    for (d, mdl, actual, p, c, cached, created, regular, n) in rows {
         let m = mdl.unwrap_or_else(|| "?".to_string());
         let m = if m.is_empty() { "?".to_string() } else { m };
         let (p, c) = (p.unwrap_or(0), c.unwrap_or(0));
-        let raw = book.raw_cost(p, c, cached, created, actual.as_deref(), Some(m.as_str()));
+        let raw = book.raw_cost(regular, c, cached, created, actual.as_deref(), Some(m.as_str()));
         total_cost += raw;
         *cost_by_model.entry(m.clone()).or_insert(0.0) += raw;
         let add = |acc: &mut [i64; 3]| {

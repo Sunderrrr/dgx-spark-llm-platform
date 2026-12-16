@@ -79,6 +79,8 @@ const FIELDS: Record<string, Field> = {
   s3_secret_key: { label: "Clé secrète" },
   ranking_price_input: { label: "Prix en entrée", help: "Par million de tokens ; tarif par défaut des modèles sans prix propre (Admin → Modèles)." },
   ranking_price_output: { label: "Prix en sortie", help: "Par million de tokens générés ; tarif par défaut des modèles sans prix propre (Admin → Modèles)." },
+  ranking_price_cache_read: { label: "Prix cache (lecture)", help: "Par million de tokens lus dans le cache ; tarif par défaut des modèles sans prix propre (Admin → Modèles). Vide : le prix d'entrée." },
+  ranking_price_cache_creation: { label: "Prix cache (écriture)", help: "Par million de tokens écrits dans le cache ; tarif par défaut des modèles sans prix propre (Admin → Modèles). Vide : le prix d'entrée." },
   ranking_price_currency: { label: "Devise", help: "Code ISO : USD, EUR…" },
   security_contact: { label: "Contact sécurité", help: "Publié dans /.well-known/security.txt. Vide : le destinataire des alertes.", example: "mailto:security@example.org" },
 };
@@ -137,7 +139,7 @@ const SECTIONS: Section[] = [
   },
   {
     id: "classement", title: "Classement", prefixes: ["ranking_"],
-    description: "Le tarif par défaut du « ce que ça aurait coûté » de la page Classement ; chaque modèle peut avoir son propre prix dans Admin → Modèles.",
+    description: "Le tarif par défaut du « ce que ça aurait coûté » de la page Classement (entrée, sortie, cache lecture et écriture) ; chaque modèle peut avoir son propre prix dans Admin → Modèles.",
     state: () => ACTIVE,
   },
   {

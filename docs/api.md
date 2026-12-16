@@ -102,13 +102,17 @@ custom cost map. Do not read « spend 0 » as « free access »: an API key is
 required, and a revoked key stops the service as it stops chat.
 
 **Costs are the token budget.** Chat and decision routes are registered at one
-budget unit per token, so a key's spend reads as tokens and its `max_budget` is a
-token quota; a currency price set there would break quotas (see
+budget unit per token, cache-read and cache-creation tokens included explicitly at
+the same unit, so a key's spend reads as tokens and its `max_budget` is a token
+quota; a currency price set there would break quotas (see
 [configuration → token budget model](configuration.md#token-budget-model)). The
 leaderboard's « ce que ça aurait coûté » is a separate **reference price** computed
 by the portal from tokens and manually configured per-million rates — a default in
 Admin → Config → « Classement », optionally overridden per model in Admin → Models.
-It is an indication, not an invoice, and LiteLLM does not display it.
+It prices cached prompt tokens at the configured cache-read rate and
+cache-creation tokens at the cache-creation rate (regular input at the input rate),
+using the counts LiteLLM records in each SpendLogs row's metadata. It is an
+indication, not an invoice, and LiteLLM does not display it.
 
 ### Video — asynchronous, like OpenAI's
 
@@ -279,4 +283,3 @@ engine accepts. Two facts measured on 2026-11-26:
 The clean fix remains upstream (a `qwen` family in that file) — the alias is a shim for
 a client that decides by name, and it is named so on purpose: it is NOT an OpenAI model.
 ```
-

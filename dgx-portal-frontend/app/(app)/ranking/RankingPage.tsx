@@ -220,9 +220,11 @@ export default function RankingPage({ seed }: { seed?: Seed<{ ranking: RankingDa
                   {!data.has_prev && ` ${t("« Depuis le début » n'a pas de période précédente : aucune évolution à afficher.")}`}
                 </Text>
                 <Text type="supporting" color="secondary">
-                  {t("Coût de référence : ce que la consommation aurait coûté sur une API commerciale. Chaque modèle est facturé au tarif fixé dans Admin → Modèles, sinon au tarif par défaut de {i} (entrée) et {o} (sortie) par million de tokens. Une indication, pas une facture.")
+                  {t("Coût de référence : ce que la consommation aurait coûté sur une API commerciale. Chaque modèle est facturé au tarif fixé dans Admin → Modèles (entrée, sortie, cache), sinon au tarif par défaut de {i} (entrée), {o} (sortie), {r} (cache lecture) et {w} (cache écriture) par million de tokens ; les tokens lus ou écrits dans le cache sont facturés à leur tarif. Une indication, pas une facture.")
                     .replace("{i}", rate(data.prices.input, currency, locale))
-                    .replace("{o}", rate(data.prices.output, currency, locale))}
+                    .replace("{o}", rate(data.prices.output, currency, locale))
+                    .replace("{r}", rate(data.prices.cache_read ?? data.prices.input, currency, locale))
+                    .replace("{w}", rate(data.prices.cache_creation ?? data.prices.input, currency, locale))}
                 </Text>
                 {unattributed.length > 0 && (
                   <Text type="supporting" color="secondary">

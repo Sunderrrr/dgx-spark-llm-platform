@@ -12,9 +12,12 @@ export type ModelCfg = {
   hf_model_id: string;
   engine: string;
   vllm_args: string;
-  /** Reference price per million tokens, in the leaderboard currency; null = Config default. */
+  /** Reference prices per million tokens, in the leaderboard currency; null =
+   *  fallback (Config default, or the model's input rate for cache prices). */
   price_input?: number | null;
   price_output?: number | null;
+  price_cache_read?: number | null;
+  price_cache_creation?: number | null;
 };
 export type OcrCfg = { id: number; name: string; hf_model_id: string; vllm_args: string };
 export type VoiceCfg = { id: number; name: string; repo_id: string };
@@ -47,8 +50,10 @@ export type AdminData = {
   budget_grants: BudgetGrant[];
   default_key_budget: number;
   default_key_duration: string;
-  /** Default reference price per million tokens and its currency (Admin → Config). */
-  ranking_prices?: { input: number; output: number; currency: string };
+  /** Default reference prices per million tokens and their currency (Admin →
+   *  Config). Cache defaults are optional for a frontend that outlives an
+   *  older portal; the backend always sends them. */
+  ranking_prices?: { input: number; output: number; cache_read?: number; cache_creation?: number; currency: string };
   maintenance_mode: boolean;
   ocr_status: string;
   ocr_model_name: string | null;

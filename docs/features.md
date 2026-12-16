@@ -354,13 +354,18 @@ each user can choose to appear anonymously.
 
 The page also shows **what the consumption would have cost** on a commercial
 API. Prices are per million tokens in a reference currency, configured in
-**Admin → Config → « Classement »** (default input/output price and currency) and,
-optionally, **per model in Admin → Models → « Modifier »**. A model without its
-own price — or an unknown/historical model — keeps the default rate. The cost
+**Admin → Config → « Classement »** (default input, output, cache-read and
+cache-creation price, and currency) and, optionally, **per model in Admin →
+Models → « Modifier »**. Cached prompt tokens are billed at the cache-read rate and
+cache-creation tokens at the cache-creation rate instead of the full input rate —
+on this deployment most prompt tokens come from the prompt cache, so this is what
+makes the figure comparable to a commercial API's bill. A model without its own
+price — or an unknown/historical model — keeps the default rates; a partially set
+model price falls back to the default on the missing side, except a cache rate left
+empty on a model with its own input price, which keeps that input price. The cost
 follows the model LiteLLM actually called, so requests made through the
-`auto-model` alias use the served model's price, and a partially set model price
-falls back to the default on the missing side. This is an indication, not a bill:
-LiteLLM's own cost fields remain the token-budget unit (see
+`auto-model` alias use the served model's price. This is an indication, not a
+bill: LiteLLM's own cost fields remain the token-budget unit (see
 [configuration → token budget model](configuration.md#token-budget-model)).
 
 ### Admin

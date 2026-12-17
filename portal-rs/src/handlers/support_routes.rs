@@ -1,6 +1,7 @@
 //! Support thread and feedback, and the playground's model data
 //! (chat_routes.py): the parts of the chat pages that are plain reads and writes.
 use super::*;
+use crate::health::model_sees;
 
 /// GET /api/support/thread - the viewer's kept Support thread
 pub async fn api_support_thread(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -128,16 +129,6 @@ pub async fn support_feedback(State(state): State<AppState>, headers: HeaderMap,
     Json(json!({"ok": true})).into_response()
 }
 
-/// `_model_sees`: does this catalog entry read images, from ITS arguments.
-pub(crate) fn model_sees(args: &str, engine: &str) -> bool {
-    let toks: Vec<&str> = args.split_whitespace().collect();
-    match engine {
-        "llamacpp" => toks.contains(&"--mmproj"),
-        "exllamav3" => toks.windows(2).any(|w| w[0] == "--vision" && w[1] == "true"),
-        _ => toks.iter().any(|t| t.starts_with("--limit-mm-per-prompt")),
-    }
-}
-
 /// `_playground_model_limits` and `_playground_model_vision`: each catalog
 /// entry's window and whether it sees; `auto-model` inherits the running model's.
 pub(crate) async fn model_windows(state: &AppState, running: &[String]) -> Result<(serde_json::Map<String, Value>, serde_json::Map<String, Value>, serde_json::Map<String, Value>), sqlx::Error> {
@@ -234,15 +225,6 @@ mod tests {
         assert_eq!(py_int(&json!("1.0")), None);
         assert_eq!(py_int(&json!(null)), None);
         assert_eq!(py_int(&json!([1])), None);
-    }
-
-    #[test]
-    fn vision_is_read_from_the_arguments() {
-        assert!(model_sees("-m x --mmproj p.gguf", "llamacpp"));
-        assert!(!model_sees("-m x", "llamacpp"));
-        assert!(model_sees("--vision true", "exllamav3"));
-        assert!(!model_sees("--vision false", "exllamav3"));
-        assert!(model_sees("--limit-mm-per-prompt '{\"image\":1}'", "vllm"));
     }
 
     #[test]

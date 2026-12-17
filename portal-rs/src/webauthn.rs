@@ -143,7 +143,15 @@ fn bytes(v: Option<&Cbor>) -> Option<&[u8]> {
 /// RSA public key from the big-endian modulus and exponent bytes carried by a
 /// COSE key or an attestation certificate. rsa 0.10 takes crypto-bigint
 /// integers; these components are public, so the variable-time parser is fine.
+/// Empty, all-zero or oversized components are rejected before crypto-bigint
+/// sees them — an empty modulus must answer "invalid key", never panic.
 fn rsa_public_key(n: &[u8], e: &[u8]) -> Option<rsa::PublicKey> {
+    const MAX_RSA_BYTES: usize = rsa::PublicKey::MAX_SIZE / 8;
+    let n = &n[n.iter().position(|&b| b != 0)?..];
+    let e = &e[e.iter().position(|&b| b != 0)?..];
+    if n.len() > MAX_RSA_BYTES || e.len() > MAX_RSA_BYTES {
+        return None;
+    }
     rsa::PublicKey::new(
         rsa::BoxedUint::from_be_slice_vartime(n),
         rsa::BoxedUint::from_be_slice_vartime(e),
@@ -193,7 +201,12 @@ pub fn verify_sig(key: &PubKey, sig: &[u8], data: &[u8]) -> bool {
     match key {
         PubKey::Ec(k) => EcSig::from_der(sig).is_ok_and(|s| k.verify(data, &s).is_ok()),
         PubKey::Rsa(k) => {
+            use rsa::traits::PublicKeyParts as _;
             use rsa::signature::Verifier as _;
+            // RFC 8017: an RSASSA-PKCS1-v1_5 signature is exactly k octets.
+            if sig.len() != k.size() {
+                return false;
+            }
             // RS256 verification needs the digest 0.11 `Sha256` that rsa 0.10
             // re-exports; the rest of the crate keeps sha2 0.10 for its hashing.
             let vk = rsa::pkcs1v15::VerifyingKey::<rsa::sha2::Sha256>::new(k.clone());
@@ -450,7 +463,16 @@ mod tests {
             bad[0] ^= 1;
             assert!(!verify_sig(&key, &bad, data));
             assert!(!verify_sig(&key, &sig[..sig.len() - 1], data));
+            assert!(!verify_sig(&key, &[], data));
+            assert!(!verify_sig(&key, &vec![0u8; sig.len() + 1], data));
         }
         assert!(cose_key(&[0xa0]).is_err());
+        // Malformed components must return "invalid key", never reach
+        // crypto-bigint with an empty/oversized precision.
+        assert!(rsa_public_key(&[], &[1, 0, 1]).is_none());
+        assert!(rsa_public_key(&[0, 0], &[1, 0, 1]).is_none());
+        assert!(rsa_public_key(&[1], &[]).is_none());
+        assert!(rsa_public_key(&vec![0xff; rsa::PublicKey::MAX_SIZE / 8 + 1], &[1, 0, 1]).is_none());
+        assert!(rsa_public_key(&vec![0xff; rsa::PublicKey::MAX_SIZE / 8 + 1], &vec![0xff; rsa::PublicKey::MAX_SIZE / 8 + 1]).is_none());
     }
 }

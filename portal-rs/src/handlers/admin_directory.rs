@@ -558,7 +558,9 @@ pub async fn admin_update_request(State(state): State<AppState>, Path(id): Path<
         already = a;
     }
     let _ = sqlx::query("UPDATE model_requests SET status=?, updated_at=? WHERE id=?").bind(&status).bind(keys::iso(&chrono::Local::now().naive_local())).bind(id).execute(pool).await;
-    if !user.is_empty() {
+    // Do not notify an admin about a request they just handled themselves.
+    let notify = super::admin_writes::notify_requester(&s.username, &user);
+    if notify {
         if status == "done" {
             let what = if model_id.is_empty() { "demande validée" } else { model_id.as_str() };
             super::image_routes::add_notification(pool, &user, "request", &format!("Ton modèle est disponible : {what}.")).await;
@@ -571,15 +573,17 @@ pub async fn admin_update_request(State(state): State<AppState>, Path(id): Path<
     if status != "done" || model_id.is_empty() {
         return json_ok("Demande mise à jour.", json!({}));
     }
-    if let Some(to) = crate::ldap::lookup_email(pool, &user).await {
-        let instance = crate::chat::support_tools::platform_name(pool).await;
-        let web = std::env::var("DGX_WEB").unwrap_or_else(|_| "https://example.org".into());
-        let web = web.trim_end_matches('/');
-        let subject = format!("[{instance}] Ton modèle est disponible");
-        let text = format!(
-            "Bonne nouvelle — le modèle que tu as demandé est validé et disponible sur la plateforme {instance} :\n\n  {model_id}\n\nTu peux l'utiliser via l'API / le Playground une fois lancé.\n{web}/\n"
-        );
-        crate::mailer::send_user(pool, &to, &subject, &text).await;
+    if notify {
+        if let Some(to) = crate::ldap::lookup_email(pool, &user).await {
+            let instance = crate::chat::support_tools::platform_name(pool).await;
+            let web = std::env::var("DGX_WEB").unwrap_or_else(|_| "https://example.org".into());
+            let web = web.trim_end_matches('/');
+            let subject = format!("[{instance}] Ton modèle est disponible");
+            let text = format!(
+                "Bonne nouvelle — le modèle que tu as demandé est validé et disponible sur la plateforme {instance} :\n\n  {model_id}\n\nTu peux l'utiliser via l'API / le Playground une fois lancé.\n{web}/\n"
+            );
+            crate::mailer::send_user(pool, &to, &subject, &text).await;
+        }
     }
     let name = name.unwrap_or_default();
     if already {

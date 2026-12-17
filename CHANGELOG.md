@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- **Badge « Admin » et notifications après traitement d'une demande** :
+  - une demande traitée ne laisse plus le compteur en attente affiché jusqu'à
+    30 s : le compteur latéral est rafraîchi immédiatement après l'action,
+    ainsi qu'au retour de focus et à la navigation ;
+  - un administrateur qui traite **sa propre** demande de budget ou de modèle
+    ne se notifie plus lui-même (notification in-app et e-mail) : c'était la
+    source d'un badge de notification « 1 » impossible à expliquer une fois la
+    demande rejetée. Le journal d'audit conserve l'action.
 - **Administration — accès aux demandes en attente** : le bandeau « Ouvrir les
   demandes » de la vue d'ensemble changeait l'URL (`?tab=requests`) sans changer
   d'onglet ; il bascule désormais réellement sur **Demandes**. Un lien direct

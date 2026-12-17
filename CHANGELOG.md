@@ -2,6 +2,32 @@
 
 ## [Unreleased]
 
+- **Connexion — latence réduite sans toucher aux contrôles** : le coût restant
+  est celui de l'annuaire et du fournisseur d'identité, pas celui du portail.
+  Côté local, le `scrypt` stocké (`N=32768, r=8, p=1`, ~60 ms) reste la borne
+  volontaire ; l'écriture des compteurs d'échec, de la source, du registre et de
+  la session tient désormais en **une transaction**, le contrôle CSRF et le
+  « déjà connecté » partagent **une lecture** de session, et la vérification de
+  session de chaque requête lit registre et état du compte en **un seul
+  SELECT** (au lieu de six). Mesuré : ~61 ms p50 côté portail pour une connexion
+  locale (impossible à descendre sous ~50 ms sans affaiblir le hachage).
+  Côté LDAP, le hachage factice des noms sans compte local tourne toujours, au
+  même coût, mais **en parallèle** de la liaison d'annuaire (pool bloquant) :
+  la réponse coûte `max(KDF, bind)` au lieu de leur somme ; la liaison
+  Authentik (~1,7–2,9 s) reste dominante. Côté SSO, les métadonnées OIDC et le
+  JWKS sont mis en cache **5 min** (une requête réseau chacun, ~120–220 ms et
+  ~150–200 ms), un `kid` inconnu force un rafraîchissement immédiat (rotation
+  de clé) et une découverte en échec n'est jamais mise en cache ; l'identité
+  résolue garde son cache d'une heure, rafraîchi en échec fermé. Mesuré sur
+  harnais : callback SSO ~615 ms → ~215 ms après premier passage (premier
+  passage ~685 ms → ~511 ms), `/login/sso` ~127 ms → ~2 ms une fois les
+  métadonnées en cache. La page de connexion n'appelle plus `/api/csrf`
+  qu'une fois (le fournisseur de jeton partagé), ne relance plus
+  silencieusement un POST refusé en 400, et suit le 302 en `redirect:"manual"`
+  sans GET `/` suivi ni `/api/whoami` intermédiaire ; le `next` validé est
+  conservé (y compris après la 2FA). CSRF, révocation de session, rôle relu en
+  base, journal d'audit, verrouillage après six échecs, validation
+  `state`/`nonce`/`redirect_uri` et attributs de cookie sont inchangés.
 - **Dépendances — RSA 0.10** : `rsa` passe de 0.9 à 0.10 (RustCrypto) :
   exponentiation modulaire à temps constant (`crypto-bigint`), rejet implicite
   PKCS#1 v1.5, zéroisation des paramètres secrets et composants privés retirés

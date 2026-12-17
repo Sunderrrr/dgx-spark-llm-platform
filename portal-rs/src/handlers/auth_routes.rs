@@ -48,20 +48,34 @@ pub(crate) fn redirect_to(location: &str) -> Response {
 /// (or to the identity provider's end-session after an SSO login)
 pub async fn logout(State(state): State<AppState>, headers: HeaderMap, body: axum::body::Bytes) -> Response {
     let form = form_of(&headers, &body);
-    match auth::csrf_ok(&headers, form.get("csrf_token").map(String::as_str), &state.db).await {
-        Err(e) => return e.into_response(),
-        Ok(false) => return auth::csrf_refused(),
-        Ok(true) => {}
-    }
-    // csrf_ok held, so the cookie names a live session.
+    // ONE session read serves the CSRF check and the session's sid/sso flag.
     let Some(token) = auth::get_session_token(&headers) else { return auth::csrf_refused() };
-    let data = state.db.get_session(&token).await.ok().flatten().unwrap_or(Value::Null);
-    if let Some(sid) = data.get("sid").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-        if sqlx::query("UPDATE user_sessions SET revoked=1 WHERE sid=?").bind(sid).execute(state.db.pool()).await.is_err() {
+    let data = match state.db.get_session(&token).await {
+        Ok(d) => d,
+        Err(_) => return crate::auth::AuthError::Unavailable.into_response(),
+    };
+    if !auth::csrf_matches(data.as_ref(), form.get("csrf_token").map(String::as_str), &headers) {
+        return auth::csrf_refused();
+    }
+    // csrf_matches held, so the cookie names a live session.
+    let data = data.unwrap_or(Value::Null);
+    let sid = data.get("sid").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+    // Revoking the registry row and dropping the session row are one transaction:
+    // a logout either happened or did not.
+    let pool = state.db.pool();
+    let mut tx = match pool.begin().await {
+        Ok(t) => t,
+        Err(_) => return auth::html_status(StatusCode::INTERNAL_SERVER_ERROR),
+    };
+    if let Some(sid) = &sid {
+        if sqlx::query("UPDATE user_sessions SET revoked=1 WHERE sid=?").bind(sid).execute(&mut *tx).await.is_err() {
             return auth::html_status(StatusCode::INTERNAL_SERVER_ERROR);
         }
     }
-    if session_store::delete(state.db.pool(), &token).await.is_err() {
+    if sqlx::query("DELETE FROM web_sessions WHERE token_hash=?").bind(session_store::token_hash(&token)).execute(&mut *tx).await.is_err() {
+        return auth::html_status(StatusCode::INTERNAL_SERVER_ERROR);
+    }
+    if tx.commit().await.is_err() {
         return auth::html_status(StatusCode::INTERNAL_SERVER_ERROR);
     }
     let was_sso = data.get("sso").is_some_and(keys::truthy);

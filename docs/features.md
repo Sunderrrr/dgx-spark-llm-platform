@@ -65,6 +65,22 @@ Users write their own from the `/` menu (stored in the browser, like the
 snippets), and a skill's instructions go into the system prompt — which is
 bounded at 16 000 characters, enough for the longest of them.
 
+**Skill packages** (`Settings → Skills → Importer`) bring the Claude Code
+format to the platform: a folder with a `SKILL.md` (YAML front matter +
+instructions) and its bundled files, imported from a `.zip` or a Git repository
+(GitHub, GitLab, Gitea/Codeberg; optional branch and sub-folder). One import and
+one account can hold up to **100 skills**, so a complete bundle such as
+Claude-BugHunter (87 skills, imported from its `skills` folder) lands in one
+pass. Archives are bounded (25 MB compressed, 96 MB inflated, 5 MB and 200 files
+per skill) and text-only; the model sees every enabled skill in the compact
+`use_skill` catalogue and reads bundled files through `read_skill_file`.
+Instructions up to 100 000 characters (Claude-BugHunter's largest,
+`osint-methodology`, is ~91 000) are loaded whole by the skill tool and the
+final answer; reference files up to 100 000 characters are read whole. With a
+large pack (more than 20 enabled skills), the playground arms its skill tools
+only on an explicit skill name or two distinctive shared words instead of two
+common words, so unrelated questions do not trigger a skill round.
+
 **Tools** — the model calls the platform's own services when the request
 clearly asks for one, and only then (a mere mention triggers nothing). Five
 ship today, all with the same contract: the sidecar starts at first use behind a

@@ -38,7 +38,7 @@ pub async fn api_announcements(State(state): State<AppState>, headers: HeaderMap
 pub async fn api_skills(State(state): State<AppState>, headers: HeaderMap) -> Response {
     match viewer(&state, &headers).await {
         Err(r) => r,
-        Ok(s) => data_or_503(userdata::skills(state.db.pool(), &s.username, 50).await),
+        Ok(s) => data_or_503(userdata::skills(state.db.pool(), &s.username, skillstore::MAX_SKILLS).await),
     }
 }
 

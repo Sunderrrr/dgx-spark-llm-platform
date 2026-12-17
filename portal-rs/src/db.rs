@@ -196,34 +196,51 @@ impl Database {
         Ok(row.map(|(revoked, expires_at)| (revoked != 0, expires_at)))
     }
 
-    /// The facts auth.account_state decides on, read in one place.
+    /// The facts `auth::account_state` decides on, in ONE statement (blocked,
+    /// local account and its group's admin flag, owner, last directory role).
+    /// Every guarded request reads them, so the round-trips matter.
     pub async fn get_account_facts(&self, username: &str) -> Result<AccountFacts> {
-        let blocked: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM blocked_users WHERE username = ?")
-            .bind(username)
-            .fetch_optional(&self.pool)
-            .await?;
-        let local: Option<(i64, i64, Option<i64>)> = sqlx::query_as(
-            "SELECT u.enabled, u.is_admin, g.is_admin FROM local_users u \
-             LEFT JOIN user_groups g ON g.name = u.group_name WHERE u.username = ?",
+        let row: (i64, Option<i64>, Option<i64>, Option<i64>, Option<String>, Option<i64>) = sqlx::query_as(
+            "SELECT EXISTS(SELECT 1 FROM blocked_users b WHERE b.username = ?), \
+                    u.enabled, u.is_admin, g.is_admin, \
+                    (SELECT value FROM settings WHERE key = 'owner_username'), \
+                    us.last_is_admin \
+             FROM (SELECT ? AS username) q \
+             LEFT JOIN local_users u ON u.username = q.username \
+             LEFT JOIN user_groups g ON g.name = u.group_name \
+             LEFT JOIN user_sources us ON us.username = q.username",
         )
         .bind(username)
-        .fetch_optional(&self.pool)
+        .bind(username)
+        .fetch_one(&self.pool)
         .await?;
-        let owner = self.get_setting_set("owner_username").await;
-        let source: Option<(Option<i64>,)> =
-            sqlx::query_as("SELECT last_is_admin FROM user_sources WHERE username = ?")
-                .bind(username)
-                .fetch_optional(&self.pool)
-                .await?;
-        Ok(AccountFacts {
-            blocked: blocked.is_some(),
-            local: local.map(|(enabled, own, group)| LocalAccount {
-                enabled: enabled != 0,
-                is_admin: own != 0 || group.unwrap_or(0) != 0,
-            }),
-            is_owner: owner.as_deref() == Some(username),
-            last_is_admin: source.and_then(|(v,)| v).map(|v| v != 0),
-        })
+        Ok(account_facts_from(row, username))
+    }
+
+    /// The session guard's two reads — the registry row of `sid` and the
+    /// account facts — in ONE statement. An empty `sid` (a session predating
+    /// the registry) leaves the registry columns NULL.
+    pub async fn get_session_guard(&self, sid: &str, username: &str) -> Result<(Option<(bool, f64)>, AccountFacts)> {
+        let row: (Option<i64>, Option<f64>, i64, Option<i64>, Option<i64>, Option<i64>, Option<String>, Option<i64>) =
+            sqlx::query_as(
+                "SELECT s.revoked, s.expires_at, \
+                        EXISTS(SELECT 1 FROM blocked_users b WHERE b.username = ?), \
+                        u.enabled, u.is_admin, g.is_admin, \
+                        (SELECT value FROM settings WHERE key = 'owner_username'), \
+                        us.last_is_admin \
+                 FROM (SELECT ? AS sid, ? AS username) q \
+                 LEFT JOIN user_sessions s ON s.sid = q.sid \
+                 LEFT JOIN local_users u ON u.username = q.username \
+                 LEFT JOIN user_groups g ON g.name = u.group_name \
+                 LEFT JOIN user_sources us ON us.username = q.username",
+            )
+            .bind(username)
+            .bind(sid)
+            .bind(username)
+            .fetch_one(&self.pool)
+            .await?;
+        let registry = row.0.zip(row.1).map(|(revoked, expires_at)| (revoked != 0, expires_at));
+        Ok((registry, account_facts_from((row.2, row.3, row.4, row.5, row.6, row.7), username)))
     }
 
     /// Read a setting from the database, decrypted when it is a credential.
@@ -440,9 +457,37 @@ impl Database {
     }
 }
 
+/// Build the pure account facts from the one-statement reads above (order:
+/// blocked, local enabled, own admin flag, group admin flag, owner setting,
+/// last directory role). The owner setting is opened through `config_store`,
+/// as `get_setting_set` did (`owner_username` is not sealed, but the boundary
+/// is the same for every setting).
+fn account_facts_from(row: (i64, Option<i64>, Option<i64>, Option<i64>, Option<String>, Option<i64>), username: &str) -> AccountFacts {
+    let owner = row.4
+        .map(|v| crate::config_store::open_value(&v))
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty());
+    AccountFacts {
+        blocked: row.0 != 0,
+        local: row.1.map(|enabled| LocalAccount {
+            enabled: enabled != 0,
+            is_admin: row.2.unwrap_or(0) != 0 || row.3.unwrap_or(0) != 0,
+        }),
+        is_owner: owner.as_deref() == Some(username),
+        last_is_admin: row.5.map(|v| v != 0),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::PasswordManagement;
+    use super::{Database, PasswordManagement};
+    use sqlx::sqlite::{SqlitePool, SqlitePoolOptions};
+
+    async fn migrated_pool() -> SqlitePool {
+        let pool = SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        pool
+    }
 
     #[test]
     fn a_local_row_is_authoritative() {
@@ -465,6 +510,66 @@ mod tests {
         let m = PasswordManagement::from_parts(false, "");
         assert_eq!(m.management, "unknown");
         assert!(m.sources.is_empty());
+    }
+
+    /// The facts of the session guard in ONE statement: blocked, local role
+    /// (own flag or group), owner, last directory role, missing data.
+    #[tokio::test]
+    async fn account_facts_are_read_in_one_statement() {
+        let pool = migrated_pool().await;
+        sqlx::query("INSERT INTO settings (key, value) VALUES ('owner_username', 'alice')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO user_groups (name, is_admin, created_at) VALUES ('platform-admins', 1, '2026-01-01')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO local_users (username, password_hash, fullname, is_admin, group_name, enabled, created_at) VALUES ('alice','x','Alice',0,'platform-admins',1,'2026-01-01')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO local_users (username, password_hash, fullname, is_admin, enabled, created_at) VALUES ('bob','x','Bob',0,0,'2026-01-01')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO blocked_users (username, blocked_at) VALUES ('bob','2026-01-02')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO user_sources (username, sources, last_is_admin) VALUES ('carol','ldap',1)").execute(&pool).await.unwrap();
+        let db = Database { pool };
+
+        let alice = db.get_account_facts("alice").await.unwrap();
+        assert!(!alice.blocked);
+        assert!(alice.is_owner);
+        assert_eq!(alice.local.map(|l| (l.enabled, l.is_admin)), Some((true, true)), "the group carries the admin flag");
+        assert_eq!(alice.last_is_admin, None);
+        let bob = db.get_account_facts("bob").await.unwrap();
+        assert!(bob.blocked);
+        assert!(!bob.is_owner);
+        assert_eq!(bob.local.map(|l| (l.enabled, l.is_admin)), Some((false, false)));
+        let carol = db.get_account_facts("carol").await.unwrap();
+        assert!(!carol.blocked);
+        assert!(!carol.is_owner);
+        assert!(carol.local.is_none());
+        assert_eq!(carol.last_is_admin, Some(true));
+        let nobody = db.get_account_facts("nobody").await.unwrap();
+        assert!(!nobody.blocked);
+        assert!(nobody.local.is_none());
+        assert!(!nobody.is_owner);
+        assert_eq!(nobody.last_is_admin, None);
+    }
+
+    /// Registry row and facts in ONE statement: live, revoked, expired, a
+    /// session without `sid`, and an unknown account.
+    #[tokio::test]
+    async fn the_session_guard_reads_registry_and_facts_together() {
+        let pool = migrated_pool().await;
+        sqlx::query("INSERT INTO local_users (username, password_hash, fullname, is_admin, enabled, created_at) VALUES ('alice','x','Alice',0,1,'2026-01-01')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO user_sessions (sid, username, auth_at, expires_at, revoked, created_at) VALUES ('sid-1','alice',1,9999999999.0,0,1)").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO user_sessions (sid, username, auth_at, expires_at, revoked, created_at) VALUES ('sid-2','alice',1,9999999999.0,1,1)").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO user_sessions (sid, username, auth_at, expires_at, revoked, created_at) VALUES ('sid-3','alice',1,1.0,0,1)").execute(&pool).await.unwrap();
+        let db = Database { pool };
+
+        let (reg, facts) = db.get_session_guard("sid-1", "alice").await.unwrap();
+        assert_eq!(reg.map(|(revoked, expires)| (revoked, expires > 100.0)), Some((false, true)));
+        assert_eq!(facts.local.map(|l| l.enabled), Some(true));
+        let (reg, _) = db.get_session_guard("sid-2", "alice").await.unwrap();
+        assert_eq!(reg.map(|(revoked, _)| revoked), Some(true));
+        let (reg, _) = db.get_session_guard("sid-3", "alice").await.unwrap();
+        assert_eq!(reg.map(|(_, expires)| expires), Some(1.0));
+        let (reg, facts) = db.get_session_guard("", "alice").await.unwrap();
+        assert!(reg.is_none(), "a session without sid has no registry row");
+        assert_eq!(facts.local.map(|l| l.enabled), Some(true), "the facts still come back");
+        let (reg, facts) = db.get_session_guard("missing", "ghost").await.unwrap();
+        assert!(reg.is_none());
+        assert!(facts.local.is_none());
     }
 }
 

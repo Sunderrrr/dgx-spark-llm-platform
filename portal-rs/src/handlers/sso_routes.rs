@@ -4,10 +4,13 @@
 use super::*;
 
 fn to(location: &str) -> Response {
+    // A non-ASCII target (e.g. an accented `next` path) would make the
+    // `Location` header invalid; encode it once, for every SSO redirect.
+    let location = auth::redirect_target(location);
     (
         StatusCode::FOUND,
-        [(axum::http::header::LOCATION, location.to_string()), (axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8".to_string())],
-        auth::werkzeug_redirect_body(location),
+        [(axum::http::header::LOCATION, location.clone()), (axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8".to_string())],
+        auth::werkzeug_redirect_body(&location),
     )
         .into_response()
 }
@@ -113,16 +116,25 @@ pub async fn oauth_callback(State(state): State<AppState>, connect: Option<axum:
     if let Some(gs) = &groups {
         is_admin = is_admin || gs.iter().any(|g| *g == c.admin_group || crate::ldap::is_admin_group(g, &c.admin_group));
     }
+    // The three gates below read three rows that used to be three round-trips.
+    // One statement, same order of refusals, same audit lines.
+    let (managed, passkey, blocked): (Option<i64>, Option<i64>, Option<i64>) = sqlx::query_as(
+        "SELECT (SELECT 1 FROM local_users WHERE username=?), \
+                (SELECT enabled FROM user_security WHERE username=?), \
+                (SELECT 1 FROM blocked_users WHERE username=?)",
+    )
+    .bind(&username)
+    .bind(&username)
+    .bind(&username)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or((None, None, None));
     // A name the portal manages locally is NOT entered through the directory, by
     // either door: the password form already refuses it, and this callback used to
     // open the same account and inherit its local role (red-team of the 2026-11-23
     // fix). Same rule, same place: the local row is authoritative.
-    let managed: Option<i64> = sqlx::query_scalar("SELECT 1 FROM local_users WHERE username=?")
-        .bind(&username)
-        .fetch_optional(pool)
-        .await
-        .ok()
-        .flatten();
     if managed.is_some() {
         crate::sessions::log_audit(pool, &username, "login.refuse", "nom géré localement : connexion SSO refusée").await;
         return to("/login?refused=managed");
@@ -134,38 +146,51 @@ pub async fn oauth_callback(State(state): State<AppState>, connect: Option<axum:
     // was optional. Same gate, same place: refuse and let the password door ask
     // for the key. Directory accounts only — a locally managed name never reaches
     // this line.
-    let passkey: Option<i64> = sqlx::query_scalar("SELECT enabled FROM user_security WHERE username=?")
-        .bind(&username)
-        .fetch_optional(pool)
-        .await
-        .ok()
-        .flatten();
     if passkey.unwrap_or(0) != 0 {
         crate::sessions::log_audit(pool, &username, "login.refuse", "second facteur exigé : connexion SSO refusée").await;
         return to("/login?refused=passkey");
     }
-    if sqlx::query_scalar::<_, i64>("SELECT 1 FROM blocked_users WHERE username=?").bind(&username).fetch_optional(pool).await.ok().flatten().is_some() {
+    if blocked.is_some() {
         crate::sessions::log_audit(pool, &username, "login.refuse", "compte bloqué par un administrateur").await;
         return to("/login?refused=blocked");
     }
+    // `sso_next` is not removed from the stored session here: `apply_session`
+    // consumes the row on success, and a new `/login/sso` overwrites the field.
+    // A second save here cost a commit on every callback for a row about to go.
     let nxt = data.remove("sso_next").and_then(|v| v.as_str().map(str::to_string));
-    if let Some(t) = &token {
-        let _ = crate::session_store::save(pool, t, &data).await;
-    }
+    // The return path is validated and made header-safe before the session
+    // commit, as in the password login (`to` encodes idempotently).
+    let next = auth::redirect_target(&crate::login::safe_next(nxt.as_deref()));
     // `_import_directory_groups`: the directory's memberOf and the token's own claim.
     super::admin_groups::import_groups(pool, &username, "ldap", &ldap_groups).await;
     if let Some(gs) = &groups {
         super::admin_groups::import_groups(pool, &username, "sso", gs).await;
     }
     is_admin = is_admin || super::admin_groups::rights_from_groups(&state, &username).await.0;
-    crate::login::record_source(pool, &username, "sso", &fullname, is_admin).await;
-    super::admin_groups::apply_group_quota(&state, &username).await;
     let ip = auth::client_ip(&headers, connect.map(|c| c.0.ip()));
-    let session_token = match crate::login::apply_session(&state, &headers, &ip, &username, &fullname, is_admin, true).await {
+    let session_token = match crate::login::open_session(
+        &state,
+        &headers,
+        &ip,
+        crate::login::SignIn {
+            username: &username,
+            fullname: &fullname,
+            is_admin,
+            via_sso: true,
+            source: Some("sso"),
+            reset_attempts: &[],
+        },
+    )
+    .await
+    {
         Ok(t) => t,
         Err(r) => return r,
     };
-    let mut r = to(&crate::login::safe_next(nxt.as_deref()));
+    // The group quota pass reads the `user_sources` row written by the session
+    // transaction; the session is committed first, so the (never fatal) quota
+    // work holds no write lock.
+    super::admin_groups::apply_group_quota(&state, &username).await;
+    let mut r = to(&next);
     if let Ok(v) = axum::http::HeaderValue::from_str(&crate::session_store::set_cookie(&session_token)) {
         r.headers_mut().insert(axum::http::header::SET_COOKIE, v);
     }
@@ -174,7 +199,7 @@ pub async fn oauth_callback(State(state): State<AppState>, connect: Option<axum:
 
 #[cfg(test)]
 mod callback_url_tests {
-    use super::callback_url_for;
+    use super::{callback_url_for, to};
     use axum::http::{HeaderMap, HeaderValue};
 
     fn headers(host: &str) -> HeaderMap {
@@ -209,5 +234,15 @@ mod callback_url_tests {
             callback_url_for(Some("   "), &h),
             "https://localhost:5000/api/oauth2-redirect"
         );
+    }
+
+    /// A non-ASCII `next` target would make the `Location` header invalid;
+    /// every SSO redirect goes through the same encoder.
+    #[test]
+    fn redirects_percent_encode_non_ascii_targets() {
+        let r = to("/image/file/é?x=1&y=2");
+        assert_eq!(r.headers()[axum::http::header::LOCATION], "/image/file/%C3%A9?x=1&y=2");
+        assert_eq!(r.status().as_u16(), 302);
+        assert_eq!(to("/login?refused=managed").headers()[axum::http::header::LOCATION], "/login?refused=managed");
     }
 }

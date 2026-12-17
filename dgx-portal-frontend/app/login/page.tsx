@@ -11,20 +11,34 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Divider } from "@astryxdesign/core/Divider";
 import { ShieldCheckIcon, ArrowRightOnRectangleIcon, CpuChipIcon } from "@heroicons/react/24/outline";
-import { fetchCsrfToken } from "@/lib/api";
 import { getPasskeyAssertion } from "@/lib/webauthn";
 import { useT, tServer } from "@/lib/i18n";
 import { useBranding } from "@/lib/branding";
+import { useCsrf } from "@/lib/useCsrf";
 import { OwnerSetup } from "./OwnerSetup";
 
 // Self-hosted (public/login-bg*.jpg) to respect the CSP img-src 'self' —
 // no dependency on an external CDN. Photos: snowy forests, Nordic landscapes (Unsplash).
 const BACKGROUNDS = ["/login-bg.jpg", "/login-bg-2.jpg", "/login-bg-3.jpg"];
 
+// The `next` target carried by the login URL. The server validated it and put
+// it in the redirect's Location; with `redirect: "manual"` the page cannot read
+// that header, so it re-applies the same rule: a local relative path only, never
+// a scheme, a protocol-relative `//host`, a backslash or a control character.
+function safeNext(): string {
+  const raw = new URLSearchParams(window.location.search).get("next") ?? "";
+  if (!raw.startsWith("/") || raw.startsWith("//") || raw.includes("://") || raw.includes("\\") || /[\u0000-\u001F\u007F-\u009F]/.test(raw)) return "/";
+  return raw;
+}
+
 export default function LoginPage() {
   const t = useT();
   const brand = useBranding();
-  const [csrf, setCsrf] = useState("");
+  // One CSRF token per page load, from the root provider. The page used to
+  // fetch its own too: two concurrent /api/csrf calls could create two
+  // anonymous sessions, leaving the page holding one token while the browser
+  // sent the other session's cookie — the first POST then failed with 400.
+  const csrf = useCsrf();
   const [oidcEnabled, setOidcEnabled] = useState(false);
   // A fresh instance: nobody administers it, the page creates the owner.
   const [setupRequired, setSetupRequired] = useState(false);
@@ -57,7 +71,6 @@ export default function LoginPage() {
     // a hydration mismatch — a random draw would differ between server and client.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setBg(BACKGROUNDS[Math.floor(Math.random() * BACKGROUNDS.length)]);
-    fetchCsrfToken().then(setCsrf).catch(() => {});
     fetch("/api/config")
       .then((r) => (r.ok ? r.json() : { oidc_enabled: false }))
       .then((d) => {
@@ -79,28 +92,32 @@ export default function LoginPage() {
     setIsSubmitting(true);
     setError("");
     try {
+      // `redirect: "manual"` keeps the 302 out of fetch. Following it used to
+      // render the whole home page for nothing, then call /api/whoami, then
+      // trigger a second full page load. On success the answer is an opaque
+      // redirect (status 0) and the browser has already stored the session
+      // cookie that the navigation below needs.
+      // The target comes from this page's own `next` parameter and is
+      // re-validated by `safeNext()`; it is also sent to the server so the
+      // 302's Location carries the same server-validated path.
+      const target = safeNext();
       const post = (token: string) =>
-        fetch("/login", {
+        fetch(target === "/" ? "/login" : `/login?next=${encodeURIComponent(target)}`, {
           method: "POST",
           credentials: "include",
+          redirect: "manual",
           headers: { "Content-Type": "application/x-www-form-urlencoded", "X-CSRFToken": token },
           body: new URLSearchParams({ username, password }).toString(),
         });
-      // Server reads the token from the header; a copy in the closure is needed
-      // after a CSRF retry, where the React state may not have flushed yet.
-      let activeCsrf = csrf;
-      let res = await post(activeCsrf);
-      // A 400 here is the CSRF token, not the password: the session cookie
-      // may have been replaced between the page load and the submission.
-      // We fetch the current token and retry once, rather than
-      // accusing the user of mistyping their credentials.
-      if (res.status === 400) {
-        const fresh = await fetchCsrfToken().catch(() => "");
-        if (fresh && fresh !== activeCsrf) {
-          activeCsrf = fresh;
-          setCsrf(fresh);
-          res = await post(fresh);
-        }
+      const res = await post(csrf);
+      // A 400 here is a CSRF refusal, not a wrong password: the session may
+      // have expired or its cookie been replaced. Say so instead of retrying
+      // silently behind the user's back.
+      if (res.type === "opaqueredirect" || res.status === 0) {
+        // Deliberate full reload: the new session cookie must reach the server
+        // render. `safeNext()` is the target the server validated.
+        window.location.assign(target);
+        return;
       }
       // 2nd factor: valid password/LDAP but the passkey is required. The backend
       // returns a {webauthn_required, publicKey, nonce} JSON and does NOT set the
@@ -110,19 +127,11 @@ export default function LoginPage() {
       if (res.ok && ct.includes("application/json")) {
         const body = await res.json().catch(() => null);
         if (body?.webauthn_required) {
-          await complete2FA(body, activeCsrf);
+          await complete2FA(body, csrf);
           return;
         }
       }
-      // A successful form redirects to /, which fetch follows — the presence of a
-      // valid session cookie is what we check, not the response body.
-      const who = await fetch("/api/whoami", { credentials: "include" });
-      if (who.ok) {
-        // Deliberate full reload: we just obtained a session cookie,
-        // and the server render must start over with it.
-        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-        window.location.assign("/");
-      } else if (res.status === 400) {
+      if (res.status === 400) {
         setError(t("Session expirée — recharge la page et réessaie."));
       } else if (res.status === 403) {
         // Account blocked by an administrator: the server sends the exact message.
@@ -130,6 +139,10 @@ export default function LoginPage() {
         // retried a password that was fine.
         const body = await res.json().catch(() => null);
         setError(body?.error ? tServer(body.error, t) : t("Accès révoqué pour ce compte. Contacte un administrateur."));
+      } else if (res.ok) {
+        // A 200 where a 302 was expected (some proxy rewrote it): the session
+        // is open, continue to the target.
+        window.location.assign(target);
       } else {
         setError(t("Identifiants incorrects."));
       }
@@ -161,8 +174,7 @@ export default function LoginPage() {
       return;
     }
     // Same full reload as the password login: a session was just opened.
-    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-    window.location.assign("/");
+    window.location.assign(safeNext());
   }
 
   return (
@@ -197,7 +209,7 @@ export default function LoginPage() {
               variant="primary"
               size="lg"
               icon={<Icon icon={ArrowRightOnRectangleIcon} size="sm" />}
-              isDisabled={!username || !password || isSubmitting}
+              isDisabled={!username || !password || !csrf || isSubmitting}
               isLoading={isSubmitting}
               onClick={submit}
             />

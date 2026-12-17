@@ -7,17 +7,18 @@
 import { VStack } from "@astryxdesign/core/Stack";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
-import { useRouter } from "next/navigation";
 import { useT } from "@/lib/i18n";
 import { PlatformStatus, type PlatformStatusData } from "./PlatformStatus";
 import type { AdminTabProps } from "./adminTypes";
 import { ValidationPanel } from "./ValidationPanel";
 
-export function OverviewTab({ platform, data, actionDisabled, setConfirmAction }: {
+export function OverviewTab({ platform, data, actionDisabled, setConfirmAction, onOpenRequests }: {
   platform: PlatformStatusData | null;
+  /** Switches the console to Demandes; pushing the same /admin path with a
+      different ?tab= changed the URL while the tab state stayed on overview. */
+  onOpenRequests: () => void;
 } & Pick<AdminTabProps, "data" | "actionDisabled" | "setConfirmAction">) {
   const t = useT();
-  const router = useRouter();
   return (
     <VStack gap={6}>
       {/* The maintenance switch lives HERE, not in Système: it is a STATE of
@@ -67,7 +68,7 @@ export function OverviewTab({ platform, data, actionDisabled, setConfirmAction }
               label={t("Ouvrir les demandes")}
               variant="secondary"
               size="sm"
-              onClick={() => router.push("/admin?tab=requests")}
+              onClick={onOpenRequests}
             />
           }
         />

@@ -105,15 +105,40 @@ def main() -> int:
             week_requests = []
             page.on("request", lambda req: week_requests.append(req.url)
                     if "/api/ranking?" in req.url else None)
-            page.evaluate("window.dispatchEvent(new Event('focus'))")
-            deadline = time.time() + 5
+            # Dispatch in the loop: hydration starts the 2 s debounce, so a
+            # single focus fired right after DOMContentLoaded can be swallowed
+            # on a loaded CI runner.
+            deadline = time.time() + 8
             while time.time() < deadline and not any("period=week" in u for u in week_requests):
-                page.wait_for_timeout(200)
+                page.evaluate("window.dispatchEvent(new Event('focus'))")
+                page.wait_for_timeout(300)
             if any("period=week" in u for u in week_requests):
                 p.ok("leaderboard refresh", "the week view refetched when the tab returned to the foreground")
             else:
                 p.fail("leaderboard refresh", "a fresh /api/ranking request for the current week view",
                        "no request fired on window focus")
+            # A failed foreground refresh must keep the populated table: it is
+            # a background update, not the user changing the view.
+            fail_pattern = re.compile(r"/api/ranking\?period=week&metric=total&by=account$")
+            page.route(fail_pattern, lambda route: route.fulfill(
+                status=503, content_type="application/json", body='{"error":"unavailable"}'))
+            before = len(week_requests)
+            deadline = time.time() + 8
+            while time.time() < deadline and len(week_requests) == before:
+                page.evaluate("window.dispatchEvent(new Event('focus'))")
+                page.wait_for_timeout(300)
+            page.wait_for_timeout(800)
+            try:
+                kept = page.locator('svg[aria-label="Activité sur la période"], '
+                                     'svg[aria-label="Activity over the period"]').count()
+                unavailable = c.visible_text(page, "Classement indisponible.", "Leaderboard unavailable.")
+                if kept > 0 and unavailable is None:
+                    p.ok("leaderboard refresh failure", "the populated table survives a failed foreground refresh")
+                else:
+                    p.fail("leaderboard refresh failure", "the existing trend graphs kept after a 503 refresh",
+                           f"{kept} graph(s), unavailable={unavailable is not None}")
+            finally:
+                page.unroute(fail_pattern)
         elif not rows:
             # No consumption over the period: an empty leaderboard IS a real
             # render, but the table structure or its empty state is required.
@@ -152,7 +177,15 @@ def main() -> int:
         # The day view has no rows until the first request of the local day:
         # its empty state must say « today » and point at the comparison
         # periods, instead of reading like a broken leaderboard.
-        empty_day = dict(r.json() or {})
+        empty_day = {
+            "prices": {"currency": "USD"}, "by": "account", "model": None,
+            "is_admin": False, "me_anonymous": False,
+        }
+        try:
+            if r.status == 200:
+                empty_day.update(r.json() or {})
+        except ValueError:
+            pass
         empty_day.update(period="day", rows=[], active_count=0, total=0, avg=0, models=[], cost_total=0, has_prev=True)
         day_pattern = re.compile(r"/api/ranking\?period=day&metric=total&by=account$")
         page.route(day_pattern, lambda route: route.fulfill(

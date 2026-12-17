@@ -67,18 +67,28 @@ export default function RankingPage({ seed }: { seed?: Seed<{ ranking: RankingDa
   // The default view came with the page: its first run skips the fetch.
   const servedView = useRef(fresh.ranking);
   const query = new URLSearchParams({ period, metric, by, ...(model !== ALL_MODELS ? { model } : {}) }).toString();
+  const previousQuery = useRef(query);
 
   useEffect(() => {
     // An outage must be distinguishable from an absence of consumption, and
     // the `alive` flag discards the answer of a view already left.
     if (servedView.current) {
       servedView.current = false;
+      previousQuery.current = query;
       return;
     }
+    const sameView = previousQuery.current === query;
+    previousQuery.current = query;
     let alive = true;
     getJSON<RankingData>(`/api/ranking?${query}`)
       .then((d) => { if (alive) setState({ data: d, failed: false }); })
-      .catch(() => { if (alive) setState({ data: null, failed: true }); });
+      .catch(() => {
+        if (!alive) return;
+        // A background refresh that fails must not wipe a populated
+        // leaderboard; a failed view change still reports the outage instead
+        // of showing the previous view's rows under the new controls.
+        setState((s) => (sameView && s.data ? s : { data: null, failed: true }));
+      });
     return () => { alive = false; };
   }, [query, refreshTick]);
 

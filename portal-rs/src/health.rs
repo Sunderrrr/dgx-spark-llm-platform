@@ -136,8 +136,18 @@ fn engine_base() -> String {
     }
 }
 
-fn client(timeout: u64) -> Option<reqwest::Client> {
-    reqwest::Client::builder().timeout(Duration::from_secs(timeout)).build().ok()
+/// The engine's timeout for a health probe: `/metrics` and `/slots` answer in
+/// milliseconds when the engine is up, and a frozen engine must not hold the
+/// 1 s dashboard poll longer than this.
+const ENGINE_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// One request to the engine over the shared client, with a per-request
+/// timeout. Building a fresh `reqwest::Client` per probe initialised a TLS
+/// backend and a pool (~30 ms each, measured for websearch): `uncached` used
+/// to build one for `/metrics` and another for `/slots`, on EVERY call the
+/// 1 s `/api/modelhealth` poll made after its cache expired.
+fn engine_get(path: &str) -> reqwest::RequestBuilder {
+    crate::sidecars::http().get(format!("{}{path}", engine_base())).timeout(ENGINE_TIMEOUT)
 }
 
 static SLOT_TASKS: Mutex<Option<HashMap<String, f64>>> = Mutex::new(None);
@@ -145,7 +155,7 @@ static SLOT_TASKS: Mutex<Option<HashMap<String, f64>>> = Mutex::new(None);
 /// vllm_health._slots_activity: what the engine does right now, session by
 /// session; None when it publishes no /slots (vLLM) or does not answer.
 async fn slots_activity() -> Option<Value> {
-    let slots: Value = client(4)?.get(format!("{}/slots", engine_base())).send().await.ok()?.json().await.ok()?;
+    let slots: Value = engine_get("/slots").send().await.ok()?.json().await.ok()?;
     let slots = slots.as_array()?;
     let now = now_s();
     let actives: Vec<&Value> = slots.iter().filter(|s| s.get("is_processing").and_then(Value::as_bool).unwrap_or(false)).collect();
@@ -207,7 +217,14 @@ async fn flow_from_spendlogs(pool: Option<&PgPool>) -> Option<(i64, i64, i64, Op
 }
 
 /// _health_without_metrics: TabbyAPI publishes no /metrics.
-async fn health_without_metrics(db: &Database, pool: Option<&PgPool>, model: &str, engine: &str, args: &str) -> Value {
+async fn health_without_metrics(
+    db: &Database,
+    pool: Option<&PgPool>,
+    model: &str,
+    engine: &str,
+    args: &str,
+    slots: Option<Value>,
+) -> Value {
     let flow = flow_from_spendlogs(pool).await;
     let (max_seqs, (ctx_in, ctx_out)) = (max_seqs_of(args, engine), ctx_split(args, engine));
     let cumulative = match flow {
@@ -226,7 +243,7 @@ async fn health_without_metrics(db: &Database, pool: Option<&PgPool>, model: &st
         "tps_avg": flow.and_then(|f| f.3),
         "tokens_prompt": flow.map(|f| f.2),
         "tps_prefill": prefill_last(db).await,
-        "slots": slots_activity().await,
+        "slots": slots,
     })
 }
 
@@ -255,16 +272,20 @@ async fn uncached(db: &Database, pool: Option<&PgPool>) -> Value {
         _ => ("vllm".to_string(), String::new()),
     };
     let engine = engine.as_str();
-    let text = match client(4) {
-        Some(c) => match c.get(format!("{}/metrics", engine_base())).send().await {
-            // TabbyAPI answers 404 with a body: the « no /metrics » case.
-            Ok(r) if r.status().as_u16() < 400 => r.text().await.ok(),
-            _ => None,
+    // The two engine reads are independent: run them together so a slow
+    // /slots does not add to /metrics, both over the shared client. TabbyAPI
+    // answers 404 on /metrics with a body: the « no /metrics » case.
+    let (text, slots) = tokio::join!(
+        async {
+            match engine_get("/metrics").send().await {
+                Ok(r) if r.status().as_u16() < 400 => r.text().await.ok(),
+                _ => None,
+            }
         },
-        None => None,
-    };
+        slots_activity(),
+    );
     let Some(text) = text else {
-        return health_without_metrics(db, pool, &model, engine, &args).await;
+        return health_without_metrics(db, pool, &model, engine, &args, slots).await;
     };
 
     let llama = engine == "llamacpp";
@@ -321,7 +342,7 @@ async fn uncached(db: &Database, pool: Option<&PgPool>) -> Value {
         (None, prom_sum(&text, "vllm:prompt_tokens_total").map(|v| v as i64), None)
     };
     let cumulative = db.generated_tokens_total(&model, generated).await;
-    let slots = match slots_activity().await {
+    let slots = match slots {
         Some(s) => s,
         // vLLM publishes no /slots: the counters still say how many work.
         None => match max_seqs {

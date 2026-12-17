@@ -147,7 +147,7 @@ export function HistoryDialog({
                         size="sm"
                         isIconOnly
                         icon={<Icon icon={ClipboardDocumentIcon} size="sm" />}
-                        onClick={() => exportConversation({ title: conv.title || t("Conversation"), model: conv.model || "", messages: conv.messages }, "json")}
+                        onClick={() => exportConversation({ title: conv.title || t("Conversation"), model: conv.model || "", messages: conv.messages, id: conv.id, omittedMessages: conv.omittedMessages }, "json")}
                       />
                       <Button
                         label={t("Partager")}

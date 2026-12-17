@@ -76,8 +76,16 @@ pub(crate) async fn runner_logs(n: usize) -> Vec<Value> {
     let noise = NOISE.get_or_init(|| regex::Regex::new(r#""GET /(?:v1/models|metrics|health\S*|version|ping)\b"#).expect("static regex"));
     let token = std::env::var("RUNNER_TOKEN").unwrap_or_default();
     let fetched = async {
-        let c = reqwest::Client::builder().timeout(std::time::Duration::from_secs(5)).build().ok()?;
-        let r = c.get(format!("{}/logs", crate::probes::runner_url())).bearer_auth(token).query(&[("n", "2000")]).send().await.ok()?;
+        // Shared client + per-request timeout: a fresh reqwest::Client per call
+        // cost ~30 ms before the request itself (measured on the admin poll).
+        let r = crate::sidecars::http()
+            .get(format!("{}/logs", crate::probes::runner_url()))
+            .timeout(std::time::Duration::from_secs(5))
+            .bearer_auth(token)
+            .query(&[("n", "2000")])
+            .send()
+            .await
+            .ok()?;
         if !r.status().is_success() {
             return None;
         }
@@ -94,15 +102,34 @@ pub(crate) async fn user_consumption(state: &AppState) -> Vec<Value> {
     let counts: std::collections::HashMap<String, i64> = counts.into_iter().collect();
     let mut users: Vec<(String, Value)> = Vec::new();
     let base = std::env::var("LITELLM_URL").unwrap_or_else(|_| "http://litellm:4000".to_string());
-    let listed = async {
-        let c = reqwest::Client::builder().timeout(std::time::Duration::from_secs(6)).build().ok()?;
-        let r = c.get(format!("{}/user/list", base.trim_end_matches('/'))).bearer_auth(std::env::var("LITELLM_MASTER_KEY").unwrap_or_default()).query(&[("page_size", "100")]).send().await.ok()?;
+    let key = std::env::var("LITELLM_MASTER_KEY").unwrap_or_default();
+    let day_start = chrono::Utc::now().date_naive().and_hms_opt(0, 0, 0).unwrap_or_default();
+    // The LiteLLM envelope list (HTTP) and today's tokens (PostgreSQL) are
+    // independent: run them together, and over the shared client — building a
+    // reqwest::Client here cost ~30 ms, more than the request itself. This
+    // function feeds /api/admin, /admin/consumption and /api/admin/users.
+    let listed_fut = async {
+        let r = crate::sidecars::http()
+            .get(format!("{}/user/list", base.trim_end_matches('/')))
+            .timeout(std::time::Duration::from_secs(6))
+            .bearer_auth(key)
+            .query(&[("page_size", "100")])
+            .send()
+            .await
+            .ok()?;
         if !r.status().is_success() {
             return None;
         }
         r.json::<Value>().await.ok()
     };
-    for u in listed.await.and_then(|v| v.get("users").and_then(Value::as_array).cloned()).unwrap_or_default() {
+    let toks_fut = async {
+        match state.spend.as_ref() {
+            Some(pool) => tokens_by_user(pool, day_start).await,
+            None => std::collections::HashMap::new(),
+        }
+    };
+    let (listed, toks) = tokio::join!(listed_fut, toks_fut);
+    for u in listed.and_then(|v| v.get("users").and_then(Value::as_array).cloned()).unwrap_or_default() {
         let Some(uid) = u.get("user_id").and_then(Value::as_str) else { continue };
         let Some(n) = counts.get(uid) else { continue };
         let mb = u.get("max_budget").cloned().unwrap_or(Value::Null);
@@ -120,11 +147,6 @@ pub(crate) async fn user_consumption(state: &AppState) -> Vec<Value> {
             users.push((name.clone(), json!({"username": name, "spend": 0, "max_budget": 0, "unlimited": false, "key_count": counts[name]})));
         }
     }
-    let day_start = chrono::Utc::now().date_naive().and_hms_opt(0, 0, 0).unwrap_or_default();
-    let toks = match state.spend.as_ref() {
-        Some(pool) => tokens_by_user(pool, day_start).await,
-        None => Default::default(),
-    };
     let mut out: Vec<Value> = users.into_iter().map(|(k, mut v)| {
         v["tokens"] = json!(toks.get(&k).copied().unwrap_or(0));
         v
@@ -302,8 +324,13 @@ pub async fn admin_sidecar_logs(State(state): State<AppState>, uri: Uri, headers
     }
     let token = std::env::var("RUNNER_TOKEN").unwrap_or_default();
     let fetched = async {
-        let c = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)).build().map_err(|_| ())?;
-        c.get(format!("{}/{kind}/logs", crate::probes::runner_url())).bearer_auth(token).send().await.map_err(|_| ())
+        crate::sidecars::http()
+            .get(format!("{}/{kind}/logs", crate::probes::runner_url()))
+            .timeout(std::time::Duration::from_secs(10))
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|_| ())
     };
     match fetched.await {
         Ok(r) if r.status().is_success() => match r.json::<Value>().await {

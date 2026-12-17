@@ -120,8 +120,14 @@ def main() -> int:
             # A failed foreground refresh must keep the populated table: it is
             # a background update, not the user changing the view.
             fail_pattern = re.compile(r"/api/ranking\?period=week&metric=total&by=account$")
-            page.route(fail_pattern, lambda route: route.fulfill(
-                status=503, content_type="application/json", body='{"error":"unavailable"}'))
+            failed_refreshes = []
+
+            def fail_refresh(route):
+                failed_refreshes.append(route.request.url)
+                route.fulfill(status=503, content_type="application/json",
+                              body='{"error":"unavailable"}')
+
+            page.route(fail_pattern, fail_refresh)
             before = len(week_requests)
             deadline = time.time() + 8
             while time.time() < deadline and len(week_requests) == before:
@@ -132,7 +138,11 @@ def main() -> int:
                 kept = page.locator('svg[aria-label="Activité sur la période"], '
                                      'svg[aria-label="Activity over the period"]').count()
                 unavailable = c.visible_text(page, "Classement indisponible.", "Leaderboard unavailable.")
-                if kept > 0 and unavailable is None:
+                if not failed_refreshes:
+                    p.fail("leaderboard refresh failure",
+                           "a fresh /api/ranking request intercepted by the 503 route",
+                           "no request fired on window focus")
+                elif kept > 0 and unavailable is None:
                     p.ok("leaderboard refresh failure", "the populated table survives a failed foreground refresh")
                 else:
                     p.fail("leaderboard refresh failure", "the existing trend graphs kept after a 503 refresh",

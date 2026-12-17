@@ -51,6 +51,14 @@ pub(crate) fn field(form: &HashMap<String, String>, key: &str) -> String {
     crate::memory::py_strip(form.get(key).map(String::as_str).unwrap_or("")).to_string()
 }
 
+/// Whether an admin action on a request should notify the requester (in-app,
+/// and by mail for a routed model). An admin handling their own request
+/// already knows the outcome; notifying them left an unread bell badge they
+/// could not explain.
+pub(crate) fn notify_requester(actor: &str, requester: &str) -> bool {
+    !requester.is_empty() && actor != requester
+}
+
 /// `re.sub(r'[^a-zA-Z0-9_-]', '-', name)[:40]`: a catalog name.
 fn catalog_name(raw: &str) -> String {
     raw.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '-' }).take(40).collect()
@@ -491,6 +499,13 @@ mod tests {
         assert!(!username_ok("a b"));
         assert!(!username_ok(""));
         assert!(!username_ok(&"a".repeat(65)));
+    }
+
+    #[test]
+    fn own_requests_do_not_notify() {
+        assert!(!notify_requester("alice", "alice"));
+        assert!(notify_requester("admin", "alice"));
+        assert!(!notify_requester("alice", ""));
     }
 }
 

@@ -123,7 +123,9 @@ pub async fn admin_budget_approve(State(state): State<AppState>, Path(id): Path<
         .bind(id)
         .execute(pool)
         .await;
-    super::image_routes::add_notification(pool, &user, "request", &format!("Budget accordé : +{} tokens.", grouped(amount))).await;
+    if super::admin_writes::notify_requester(&s.username, &user) {
+        super::image_routes::add_notification(pool, &user, "request", &format!("Budget accordé : +{} tokens.", grouped(amount))).await;
+    }
     let tail = match &expires_at {
         Some(exp) => format!(" (temporaire, retour à {base:.0} le {})", &exp[..16.min(exp.len())]),
         None => " (permanent)".to_string(),
@@ -180,7 +182,7 @@ pub async fn admin_budget_reject(State(state): State<AppState>, Path(id): Path<S
         .execute(pool)
         .await;
     let user = user.unwrap_or_default();
-    if !user.is_empty() {
+    if super::admin_writes::notify_requester(&s.username, &user) {
         super::image_routes::add_notification(pool, &user, "request", "Ta demande de budget a été refusée.").await;
     }
     crate::sessions::log_audit(pool, &s.username, "budget.reject", if user.is_empty() { "?" } else { &user }).await;

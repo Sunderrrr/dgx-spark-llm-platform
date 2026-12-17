@@ -113,6 +113,20 @@ pub fn ctx_split(args: &str, engine: &str) -> (i64, i64) {
     (slot, (slot.div_euclid(2)).min(262144))
 }
 
+/// Whether an entry's launch arguments give the engine image input: the
+/// `--mmproj` projector for llama.cpp, `--vision true` for exllamav3, and
+/// `--limit-mm-per-prompt` for vLLM. Pure: the playground's image control and
+/// LiteLLM's `supports_vision` advertisement both read this, so the capability
+/// clients see cannot drift from the model that was launched.
+pub fn model_sees(args: &str, engine: &str) -> bool {
+    let toks: Vec<&str> = args.split_whitespace().collect();
+    match engine {
+        "llamacpp" => toks.contains(&"--mmproj"),
+        "exllamav3" => toks.windows(2).any(|w| w[0] == "--vision" && w[1] == "true"),
+        _ => toks.iter().any(|t| t.starts_with("--limit-mm-per-prompt")),
+    }
+}
+
 /// The engine's base URL (VLLM_API_URL without its /v1).
 fn engine_base() -> String {
     let api = models::engine_api();
@@ -372,5 +386,14 @@ mod tests {
         assert_eq!(ctx_split("--max-model-len 262144", "vllm"), (262144, 131072));
         // Nothing declared: cautious 32k.
         assert_eq!(ctx_split("", "vllm"), (32768, 16384));
+    }
+
+    #[test]
+    fn vision_is_read_from_the_arguments() {
+        assert!(model_sees("-m x --mmproj p.gguf", "llamacpp"));
+        assert!(!model_sees("-m x", "llamacpp"));
+        assert!(model_sees("--vision true", "exllamav3"));
+        assert!(!model_sees("--vision false", "exllamav3"));
+        assert!(model_sees("--limit-mm-per-prompt '{\"image\":1}'", "vllm"));
     }
 }

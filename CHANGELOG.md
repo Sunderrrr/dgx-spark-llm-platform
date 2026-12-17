@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+- **Vision — LiteLLM annonce à nouveau `supports_vision`** : le modèle servi et
+  `auto-model` acceptaient déjà les images (le playground les envoyait), mais
+  `/model/info` et `/model_group/info` annonçaient `supports_vision: false` pour
+  eux : les clients qui lisent ces métadonnées masquaient donc leur pièce jointe
+  image. L'enregistrement LiteLLM déduit désormais `supports_vision` des
+  arguments de lancement, comme la bascule d'image du playground ; les routes
+  du modèle déjà en service et d'`auto-model` sont rafraîchies au démarrage du
+  portail, sans relancer le modèle servi. Vérifié : `auto-model` et le modèle
+  courant annoncent `supports_vision: true`, et une image envoyée à
+  `POST /v1/chat/completions` (comme depuis le playground) reçoit bien la
+  réponse du modèle.
 - **Classement — graphes visibles au réveil** : la page s'ouvre désormais sur la
   **semaine** au lieu du jour. Juste après minuit, la vue « Jour » n'avait
   aucune ligne tant que la première requête n'était pas arrivée : les graphes

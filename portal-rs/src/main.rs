@@ -72,6 +72,15 @@ async fn main() -> anyhow::Result<()> {
     if std::env::var("DGX_NO_REAPER").as_deref() != Ok("1") {
         portal_rs::budget_reaper::spawn(state.clone());
         portal_rs::asr_reaper::spawn(state.db.clone());
+        // A registration fix (e.g. `supports_vision`) must reach the model that
+        // is already serving without relaunching it — a relaunch would kill
+        // in-flight generations. Refresh its LiteLLM routes once at startup;
+        // launches and Admin → Models edits keep them current afterwards.
+        let refresh_state = state.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            portal_rs::litellm_models::refresh_served_routes(&refresh_state).await;
+        });
     }
 
     info!("Portal Rust starting on 0.0.0.0:{}", port);

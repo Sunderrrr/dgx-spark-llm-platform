@@ -4,6 +4,8 @@
 use serde_json::{json, Value};
 use std::time::Duration;
 
+use crate::health::model_sees;
+
 fn base() -> String {
     crate::probes::litellm_url().trim_end_matches('/').to_string()
 }
@@ -100,29 +102,7 @@ async fn upsert(public_name: &str, upstream: &str, max_input: i64, max_output: i
     let body = json!({
         "model_name": public_name,
         "litellm_params": params,
-        "model_info": {
-            "mode": "chat",
-            "supports_function_calling": true,
-            // Repeated here because LiteLLM's registration warning reads the
-            // cache pricing from model_info (probe on 1.113.5: both places
-            // persist, pricing_overrides lists all four rates).
-            "cache_read_input_token_cost": 1,
-            "cache_creation_input_token_cost": 1,
-            // Capabilities advertised to clients must be the engine's own: an
-            // app greys out its thinking control when `supports_reasoning` is
-            // absent, and sends a level this template may reject when the list
-            // is wider than reality. Measured 2026-11-25: `high` → 400.
-            "supports_reasoning": caps.reasoning,
-            "reasoning_effort_levels": caps.levels.clone(),
-            "supports_none_reasoning_effort": caps.levels.iter().any(|l| l == "none"),
-            "supports_minimal_reasoning_effort": caps.levels.iter().any(|l| l == "minimal"),
-            "supports_low_reasoning_effort": caps.levels.iter().any(|l| l == "low"),
-            "supports_high_reasoning_effort": caps.levels.iter().any(|l| l == "high"),
-            "supports_xhigh_reasoning_effort": caps.levels.iter().any(|l| l == "xhigh"),
-            "supports_max_reasoning_effort": caps.levels.iter().any(|l| l == "max"),
-            "max_input_tokens": max_input,
-            "max_output_tokens": max_output,
-        },
+        "model_info": model_info(max_input, max_output, caps),
     });
     let (existing, before) = entry(public_name).await;
     if let Some(id) = &existing {
@@ -143,31 +123,69 @@ async fn upsert(public_name: &str, upstream: &str, max_input: i64, max_output: i
     false
 }
 
-/// Is the model name known to LiteLLM right now? A launch outside the portal
-/// (or a registration that failed) leaves the chat answering 400 « Invalid model
-/// name » while the model is serving (2026-11-23).
-pub async fn registered(name: &str) -> bool {
-    let Ok(r) = crate::sidecars::http()
-        .get(format!("{}/v1/models", base()))
-        .bearer_auth(master_key())
-        .timeout(std::time::Duration::from_secs(10))
-        .send()
-        .await
-    else {
-        return false;
-    };
-    let Ok(v) = r.json::<serde_json::Value>().await else { return false };
-    v.get("data")
-        .and_then(serde_json::Value::as_array)
-        .is_some_and(|a| a.iter().any(|m| m.get("id").and_then(serde_json::Value::as_str) == Some(name)))
+/// The `model_info` LiteLLM advertises to clients. Capabilities must be the
+/// engine's own: an app greys out its thinking control when `supports_reasoning`
+/// is absent, hides its image control when `supports_vision` is absent, and
+/// sends a level this template may reject when the list is wider than reality
+/// (measured 2026-11-25: `high` → 400). `supports_vision` comes from the launch
+/// args through the same `model_sees` rule the playground's image control uses.
+fn model_info(max_input: i64, max_output: i64, caps: &EngineCaps) -> Value {
+    json!({
+        "mode": "chat",
+        "supports_function_calling": true,
+        "supports_vision": caps.vision,
+        // Repeated here because LiteLLM's registration warning reads the
+        // cache pricing from model_info (probe on 1.113.5: both places
+        // persist, pricing_overrides lists all four rates).
+        "cache_read_input_token_cost": 1,
+        "cache_creation_input_token_cost": 1,
+        "supports_reasoning": caps.reasoning,
+        "reasoning_effort_levels": caps.levels.clone(),
+        "supports_none_reasoning_effort": caps.levels.iter().any(|l| l == "none"),
+        "supports_minimal_reasoning_effort": caps.levels.iter().any(|l| l == "minimal"),
+        "supports_low_reasoning_effort": caps.levels.iter().any(|l| l == "low"),
+        "supports_high_reasoning_effort": caps.levels.iter().any(|l| l == "high"),
+        "supports_xhigh_reasoning_effort": caps.levels.iter().any(|l| l == "xhigh"),
+        "supports_max_reasoning_effort": caps.levels.iter().any(|l| l == "max"),
+        "max_input_tokens": max_input,
+        "max_output_tokens": max_output,
+    })
 }
 
-/// Register the model if LiteLLM does not know it yet, and make sure the chat
-/// alias still designates it. Called once the engine reports the model running,
-/// so "a new model answers in the chat and through the API" holds even when the
-/// registration at launch time was lost.
+/// Does an existing LiteLLM entry advertise the vision capability the launch
+/// args demand? A missing `supports_vision` is stale, never "probably true".
+fn vision_matches(entry: Option<&Value>, vision: bool) -> bool {
+    entry
+        .and_then(|m| m.get("model_info"))
+        .and_then(|i| i.get("supports_vision"))
+        .and_then(Value::as_bool)
+        == Some(vision)
+}
+
+/// Does `auto-model` already point at this engine model with the expected
+/// vision capability? Used by the startup refresh to leave healthy routes alone.
+fn auto_points_to(entry: Option<&Value>, name: &str, engine: &str, vision: bool) -> bool {
+    let want = format!("openai/{}", upstream(name, engine));
+    let target = entry
+        .and_then(|m| m.get("litellm_params"))
+        .and_then(|p| p.get("model"))
+        .and_then(Value::as_str);
+    target == Some(want.as_str()) && vision_matches(entry, vision)
+}
+
+fn auto_model_name() -> String {
+    std::env::var("AUTO_MODEL_NAME").unwrap_or_else(|_| "auto-model".into())
+}
+
+/// Register the model if LiteLLM does not know it yet (or advertises a stale
+/// `supports_vision`), and make sure the chat alias still designates it. Called
+/// once the engine reports the model running, so "a new model answers in the
+/// chat and through the API" holds even when the registration at launch time
+/// was lost.
 pub async fn ensure_served(name: &str, args: &str, engine: &str) -> bool {
-    if !registered(name).await && !register(name, args, engine).await {
+    let vision = model_sees(args, engine);
+    let (_, existing) = entry(name).await;
+    if (existing.is_none() || !vision_matches(existing.as_ref(), vision)) && !register(name, args, engine).await {
         return false;
     }
     point_auto_model(name, args, engine).await
@@ -195,11 +213,12 @@ fn template_kwargs(args: &str) -> Option<serde_json::Value> {
 /// got `reasoning_effort "high" is not supported by the chat template`.
 #[derive(Default)]
 struct EngineCaps {
+    vision: bool,
     reasoning: bool,
     levels: Vec<String>,
 }
 
-async fn engine_caps() -> EngineCaps {
+async fn engine_caps(args: &str, engine: &str) -> EngineCaps {
     let base = std::env::var("VLLM_API_URL").unwrap_or_else(|_| "http://172.19.0.1:8000/v1".into());
     let root = base.trim_end_matches('/').trim_end_matches("/v1");
     let Ok(client) = reqwest::Client::builder().timeout(std::time::Duration::from_secs(3)).build()
@@ -215,6 +234,10 @@ async fn engine_caps() -> EngineCaps {
     let effort_ok = caps.and_then(|c| c.get("supports_reasoning_effort")).and_then(|b| b.as_bool()) == Some(true);
     let preserve = caps.and_then(|c| c.get("supports_preserve_reasoning")).and_then(|b| b.as_bool()) == Some(true);
     EngineCaps {
+        // The image capability the launch args give the engine (the same rule
+        // the playground's image control reads); LiteLLM advertises it so API
+        // clients do not hide their image attachment.
+        vision: model_sees(args, engine),
         // A template that preserves reasoning or accepts an effort produces
         // `reasoning_content`; one that does neither never will.
         reasoning: effort_ok || preserve || !levels.is_empty(),
@@ -229,7 +252,7 @@ pub async fn register(name: &str, args: &str, engine: &str) -> bool {
     // launched without --chat-template-kwargs keeps its template's default, so the
     // CLIENT chooses its reasoning level.
     let kwargs = template_kwargs(args);
-    let caps = engine_caps().await;
+    let caps = engine_caps(args, engine).await;
     upsert(name, &upstream(name, engine), max_input, max_output, &engine_api_key(engine), kwargs, &caps).await
 }
 
@@ -310,10 +333,47 @@ pub async fn point_auto_model(name: &str, args: &str, engine: &str) -> bool {
         return false;
     }
     let (max_input, max_output) = crate::health::ctx_split(args, engine);
-    let auto = std::env::var("AUTO_MODEL_NAME").unwrap_or_else(|_| "auto-model".into());
+    let auto = auto_model_name();
     let kwargs = template_kwargs(args);
-    let caps = engine_caps().await;
+    let caps = engine_caps(args, engine).await;
     upsert(&auto, &upstream(name, engine), max_input, max_output, &engine_api_key(engine), kwargs, &caps).await
+}
+
+/// Refresh the LiteLLM routes of the model that is already serving when the
+/// portal starts. Registration fixes (a capability such as `supports_vision`)
+/// must reach the existing model name and `auto-model` without relaunching the
+/// chat model, which would interrupt in-flight generations; healthy routes are
+/// left untouched. Best-effort: launches and Admin → Models edits keep them
+/// current afterwards.
+pub async fn refresh_served_routes(state: &crate::AppState) {
+    let running = crate::models::running_models().await;
+    let Some(name) = running.first() else { return };
+    if is_decision_model(name) {
+        return;
+    }
+    let row: Option<(Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT vllm_args, engine FROM model_configs WHERE name=? OR hf_model_id=? LIMIT 1",
+    )
+    .bind(name)
+    .bind(name)
+    .fetch_optional(state.db.pool())
+    .await
+    .ok()
+    .flatten();
+    let Some((args, engine)) = row else { return };
+    let args = args.unwrap_or_default();
+    let engine = engine.filter(|e| !e.is_empty()).unwrap_or_else(|| "vllm".into());
+    let vision = model_sees(&args, &engine);
+    let (_, served) = entry(name).await;
+    if !vision_matches(served.as_ref(), vision) && !register(name, &args, &engine).await {
+        eprintln!("LiteLLM: could not refresh the route of « {name} »");
+        return;
+    }
+    let auto = auto_model_name();
+    let (_, current_auto) = entry(&auto).await;
+    if !auto_points_to(current_auto.as_ref(), name, &engine, vision) && !point_auto_model(name, &args, &engine).await {
+        eprintln!("LiteLLM: could not refresh the route of « {auto} »");
+    }
 }
 
 #[cfg(test)]
@@ -327,5 +387,30 @@ mod tests {
         assert!(is_decision_model(&crate::decisions::model_name()));
         assert!(!is_decision_model("qwen38-27b"));
         assert!(!is_decision_model(""));
+    }
+
+    #[test]
+    fn registration_advertises_vision_and_refreshes_stale_routes() {
+        let mut caps = EngineCaps::default();
+        assert_eq!(model_info(196608, 65536, &caps)["supports_vision"], json!(false));
+        caps.vision = true;
+        assert_eq!(model_info(196608, 65536, &caps)["supports_vision"], json!(true));
+        let healthy = json!({
+            "litellm_params": {"model": "openai/qwen4"},
+            "model_info": {"supports_vision": true},
+        });
+        let stale = json!({
+            "litellm_params": {"model": "openai/qwen4"},
+            "model_info": {},
+        });
+        assert!(vision_matches(Some(&healthy), true));
+        assert!(!vision_matches(Some(&healthy), false));
+        assert!(!vision_matches(Some(&stale), true));
+        assert!(!vision_matches(Some(&stale), false));
+        assert!(!vision_matches(None, true));
+        assert!(auto_points_to(Some(&healthy), "qwen4", "llamacpp", true));
+        assert!(!auto_points_to(Some(&healthy), "other", "llamacpp", true));
+        assert!(!auto_points_to(Some(&stale), "qwen4", "llamacpp", true));
+        assert!(!auto_points_to(None, "qwen4", "llamacpp", true));
     }
 }

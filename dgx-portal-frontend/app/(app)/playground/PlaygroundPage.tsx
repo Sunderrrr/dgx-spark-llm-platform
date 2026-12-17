@@ -17,7 +17,7 @@ import { useStickToBottom } from "@/lib/useStickToBottom";
 import { useThemeMode } from "../../theme-provider";
 
 import type { Attachment, ChatMsg, Conversation, EditedFile, PlaygroundData, Settings } from "@/lib/types";
-import { type WebStep, fetchPlaygroundData, getJSON, sendJSON, streamChat } from "@/lib/api";
+import { type WebStep, fetchPlaygroundData, sendJSON, streamChat } from "@/lib/api";
 // System notices (dgx_notice) are shared with the Support assistant,
 // which also runs on the user's key: see lib/notices.ts.
 import { noticeText } from "@/lib/notices";
@@ -63,6 +63,7 @@ import {
 } from "@/lib/conversations";
 import { PlaygroundActions } from "./_components/PlaygroundActions";
 import { PlaygroundComposer } from "./_components/PlaygroundComposer";
+import { useSkillPackages } from "./useSkillPackages";
 import { ContextDialog } from "./_components/ContextDialog";
 import { DocumentPanel, type DocumentPanelProps } from "./_components/DocumentPanel";
 import { FilesDialog } from "./_components/FilesDialog";
@@ -378,9 +379,10 @@ export default function PlaygroundPage({
   useEffect(() => { currentIdRef.current = currentId; }, [currentId]);
 
   // The server sends the list's METADATA only (titles for the sidebar, at
-  // once); the full list — up to 8 MB — still comes from the effect below.
+  // once). A fresh seed is enough to fill the sidebar; full conversations are
+  // fetched on demand when one is opened (see selectConversation).
   const [conversations, setConversations] = useState<Conversation[]>(initial.conversations ?? []);
-  const [listLoaded, setListLoaded] = useState(false);
+  const [listLoaded, setListLoaded] = useState(Array.isArray(initial.conversations));
   const [ctxUsed, setCtxUsed] = useState(0);
   // Input/output split of the LAST generation (exact measurement reported
   // by LiteLLM via `usage`): prompt_tokens = what fills the window,
@@ -465,7 +467,14 @@ export default function PlaygroundPage({
     if (!csrf) return;
     let cancelled = false;
     (async () => {
-      await migrateLegacyConversations(csrf);
+      // Old browser-stored history still migrates once. A fresh server seed
+      // already carries the titles, so the full list is NOT fetched again on
+      // arrival: it only feeds the sidebar and its messages load on demand.
+      const migrated = await migrateLegacyConversations(csrf);
+      if (fresh.conversations && !migrated) {
+        if (!cancelled) setListLoaded(true);
+        return;
+      }
       const convs = await fetchConversations();
       if (!cancelled) {
         setConversations(convs);
@@ -475,7 +484,7 @@ export default function PlaygroundPage({
     return () => {
       cancelled = true;
     };
-  }, [csrf]);
+  }, [csrf, fresh.conversations]);
 
   useEffect(() => {
     if (fresh.data) return;
@@ -508,15 +517,9 @@ export default function PlaygroundPage({
     initFromUrlRef.current = true;
     if (modelName && runningModels.includes(modelName)) setModel(modelName);
     const conv = convId ? conversations.find((c) => c.id === convId) : undefined;
-    if (conv) {
-      setMessages(conv.messages.map(fromSaved));
-      setCurrentId(conv.id);
-      setTabs((prev) => prev.map((t) => (t.id === activeTabId ? { ...t, title: conv.title, currentId: conv.id } : t)));
-      if (conv.model && runningModels.includes(conv.model)) setModel(conv.model);
-      setCtxUsed(0);
-      setConvTokens(0);
-      setIoTokens(null);
-    }
+    // `selectConversation` fetches the content when the seed carried only the
+    // title (omittedMessages): a deep link must not open an empty thread.
+    if (conv) selectConversation(conv);
   }, [conversations, runningModels, listLoaded]);
   /* eslint-enable react-hooks/set-state-in-effect, react-hooks/exhaustive-deps */
 
@@ -825,23 +828,8 @@ export default function PlaygroundPage({
   const [skillCreatorOpen, setSkillCreatorOpen] = useState(false);
   const [editingSkill, setEditingSkill] = useState<Skill | null>(null);
   const customSkills = skills.filter((s) => !s.builtin);
-  // The account's skill packages (SKILL.md), offered in the same « / » menu.
-  const [pkgSkills, setPkgSkills] = useState<Skill[]>([]);
   // The package skill attached to the next message (sent as `skill`).
   const [invokedSkill, setInvokedSkill] = useState<string | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    getJSON<{ skills: { id: number; name: string; description: string; enabled: boolean }[] }>("/api/skills")
-      .then((r) => {
-        if (cancelled) return;
-        setPkgSkills(r.skills.filter((s) => s.enabled).map((s) => ({
-          id: `pkg:${s.id}`, name: s.name, alias: s.name, description: s.description,
-          prompt: "", pkg: true,
-        })));
-      })
-      .catch(() => { /* no skill packages: the menu keeps the presets */ });
-    return () => { cancelled = true; };
-  }, []);
 
   // Opens the creator (edit if an existing skill is provided) and
   // closes the « / » menu so as not to stack modal + menu.
@@ -1802,6 +1790,8 @@ export default function PlaygroundPage({
   }
 
   // Filtered skills (for keyboard navigation + the menu): base then created.
+  // The packages are fetched the first time « / » opens the menu.
+  const pkgSkills = useSkillPackages(slashQuery !== null);
   const baseHits = useMemo(
     () => (slashQuery !== null ? skills.filter((s) => s.builtin && skillMatches(s, slashQuery)) : []),
     [skills, slashQuery],

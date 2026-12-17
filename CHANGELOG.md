@@ -2,6 +2,43 @@
 
 ## [Unreleased]
 
+- **Réactivité des pages et de l'API** : profilage sur une instance isolée (même
+  code, même base copiée, mêmes services) avant/après. Les réponses restent
+  inchangées, à l'exception du détail signalé pour `/api/settings` :
+  - `GET /api/modelhealth` (sondé chaque seconde par l'accueil) : le client
+    HTTP est partagé — il en construisait deux par appel, ~30 ms chacun — et
+    `/metrics` et `/slots` partent en parallèle. À froid : 91,7 ms → 4,2 ms en
+    médiane locale (112–150 ms en production avant).
+  - `GET /api/home` à froid : 246,9 ms → 116,7 ms en médiane. Les sondes du
+    runner et des sidecars, la santé du moteur, l'enveloppe LiteLLM, les
+    réglages et les lignes de l'accueil sont lus en parallèle au lieu d'être
+    attendus l'un après l'autre ; le client LiteLLM de l'enveloppe est partagé.
+  - `GET /api/settings` : 1 785 002 → 76 860 octets (40,5 → 24,7 ms en médiane).
+    La liste `skills` ne transporte plus les `instructions` : la page ne les
+    lisait pas, et 87 compétences importées pesaient 1,66 Mo à elles seules. Le
+    navigateur charge une compétence (instructions + fichiers) à la demande par
+    `GET /api/skills/:id`. Les lectures indépendantes partent ensemble et
+    l'histogramme d'activité de 182 jours (scan PostgreSQL, ~30 ms) est gardé
+    60 s par vue.
+  - `GET /api/skills` : le compteur de fichiers exécutait une requête par
+    compétence (87 requêtes pour le pack complet) ; une sous-requête corrélée
+    les calcule en une passe : 14,8 ms → 5,6 ms, réponse identique.
+  - Administration : `user_consumption` (source de `/api/admin`,
+    `/admin/consumption` et `/api/admin/users`) réutilise le client HTTP partagé
+    et interroge LiteLLM et PostgreSQL en parallèle ; `runner_logs` et
+    `admin_sidecar_logs` aussi. `/api/admin` 151 → 68 ms, `/admin/consumption`
+    93 → 54 ms, `/api/admin/users` 104 → 63 ms, `/admin/runner/logs` 33 → 2,7 ms ;
+    les pages `/users` et `/admin` gagnent ~100–150 ms de TTFB.
+  - Playground : les titres des conversations étaient déjà rendus par le
+    serveur, mais la page retéléchargeait la liste complète (~111 Ko) et les
+    compétences (~78 Ko) à chaque arrivée. Elle s'appuie désormais sur le seed
+    (les messages d'une conversation ouverte sont chargés à la demande, y
+    compris pour un lien `?conv=`) et ne charge `/api/skills` qu'à l'ouverture
+    du menu « / ».
+  - Prefetch de Next.js : mesuré, désactiver le prefetch automatique des liens
+    de navigation ralentit les clics de 100 à 300 ms (par exemple `/request`
+    110 → 434 ms, `/ranking` 568 → 869 ms) pour ~20 requêtes de métadonnées en
+    moins par page ; il est donc conservé tel quel.
 - **Dépendances — RSA 0.10** : `rsa` passe de 0.9 à 0.10 (RustCrypto) :
   exponentiation modulaire à temps constant (`crypto-bigint`), rejet implicite
   PKCS#1 v1.5, zéroisation des paramètres secrets et composants privés retirés

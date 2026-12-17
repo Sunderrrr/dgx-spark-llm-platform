@@ -132,8 +132,10 @@ pub async fn runner_metrics() -> Value {
 async fn litellm_user_info(username: &str) -> (Option<Value>, String) {
     let key = std::env::var("LITELLM_MASTER_KEY").unwrap_or_default();
     let info = async {
-        let c = reqwest::Client::builder().timeout(Duration::from_secs(5)).build().ok()?;
-        let r = c
+        // Shared client, per-request timeout: building a reqwest::Client here
+        // initialised a TLS backend and a pool on every /api/home call (~30 ms,
+        // as measured for websearch), while the request itself is a few ms.
+        let r = crate::sidecars::http()
             .get(format!("{}/user/info", probes::litellm_url()))
             .timeout(Duration::from_secs(5))
             .bearer_auth(key)
@@ -406,55 +408,76 @@ pub async fn active_users(db: &Database, pool: Option<&PgPool>, model_health: &V
 
 /// app._index_data: the whole /api/home payload for one viewer.
 pub async fn index_data(db: &Database, pool: Option<&PgPool>, username: &str, is_admin: bool) -> Value {
-    let (running, sidecar_metrics) = crate::sidecars::running_and_metrics(db).await;
-    let my_requests: Vec<Value> = sqlx::query_as::<_, (i64, String, String, String, Option<String>, Option<String>, String, Option<String>)>(
-        "SELECT id, username, fullname, model_id, reason, status, created_at, updated_at FROM model_requests \
-         WHERE username = ? ORDER BY created_at DESC LIMIT 5",
-    )
-    .bind(username)
-    .fetch_all(db.pool())
-    .await
-    .unwrap_or_default()
-    .into_iter()
-    .map(|(id, u, f, m, r, s, c, up)| {
-        json!({"id": id, "username": u, "fullname": f, "model_id": m, "reason": r, "status": s,
-               "created_at": c, "updated_at": up})
-    })
-    .collect();
+    // The slow reads are independent: on a cold cache the runner/sidecar
+    // probes and the engine health each cost tens of milliseconds and used to
+    // be awaited one after the other, followed by the LiteLLM envelope and the
+    // account settings. Start them together; the account's own rows and the
+    // presence of a pending budget request ride along in the same join.
     let key_budget: f64 = std::env::var("KEY_MAX_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(200_000_000.0);
-    let default_budget: f64 = db
-        .get_setting("default_key_budget")
-        .await
-        .ok()
-        .flatten()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(key_budget);
-    let duration = db
-        .get_setting("default_key_duration")
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| std::env::var("KEY_BUDGET_DURATION").unwrap_or_else(|_| "7d".to_string()));
+    let running_fut = crate::sidecars::running_and_metrics(db);
+    let health_fut = health::vllm_health(db, pool);
     // The envelope that ACTUALLY blocks is LiteLLM's; the portal's own figure
     // is the fallback for an account LiteLLM does not know yet.
-    let (litellm_max, reset_at) = litellm_user_info(username).await;
+    let user_info_fut = litellm_user_info(username);
+    let my_requests_fut = async {
+        sqlx::query_as::<_, (i64, String, String, String, Option<String>, Option<String>, String, Option<String>)>(
+            "SELECT id, username, fullname, model_id, reason, status, created_at, updated_at FROM model_requests \
+             WHERE username = ? ORDER BY created_at DESC LIMIT 5",
+        )
+        .bind(username)
+        .fetch_all(db.pool())
+        .await
+        .unwrap_or_default()
+    };
+    let settings_fut = async {
+        let default_budget: f64 = db
+            .get_setting("default_key_budget")
+            .await
+            .ok()
+            .flatten()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(key_budget);
+        let duration = db
+            .get_setting("default_key_duration")
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| std::env::var("KEY_BUDGET_DURATION").unwrap_or_else(|_| "7d".to_string()));
+        (default_budget, duration)
+    };
+    let pending_fut = async {
+        sqlx::query_as::<_, (i64,)>("SELECT 1 FROM budget_requests WHERE username = ? AND status = 'pending'")
+            .bind(username)
+            .fetch_optional(db.pool())
+            .await
+            .ok()
+            .flatten()
+            .is_some()
+    };
+    let ((running, sidecar_metrics), model_health, (litellm_max, reset_at), my_requests, (default_budget, duration), pending) =
+        tokio::join!(running_fut, health_fut, user_info_fut, my_requests_fut, settings_fut, pending_fut);
+    let my_requests: Vec<Value> = my_requests
+        .into_iter()
+        .map(|(id, u, f, m, r, s, c, up)| {
+            json!({"id": id, "username": u, "fullname": f, "model_id": m, "reason": r, "status": s,
+                   "created_at": c, "updated_at": up})
+        })
+        .collect();
     let effective = match litellm_max.as_ref().and_then(Value::as_f64) {
         Some(v) => v,
         None => local_effective_budget(db, username, default_budget).await,
     };
-    let (used, remaining) = budget_remaining(pool, username, effective, budget_period_days(&duration)).await;
     let reset_at: String = reset_at.chars().take(16).collect::<String>().replace('T', " ");
-    let pending = sqlx::query_as::<_, (i64,)>("SELECT 1 FROM budget_requests WHERE username = ? AND status = 'pending'")
-        .bind(username)
-        .fetch_optional(db.pool())
-        .await
-        .ok()
-        .flatten()
-        .is_some();
-    let model_health = health::vllm_health(db, pool).await;
-    let (usage, by_model, sysmetrics) =
-        tokio::join!(user_hourly(pool, username), tokens_by_model(pool), runner_metrics());
-    let active = if is_admin { active_users(db, pool, &model_health).await } else { Value::Null };
+    // The budget query, the token histograms and the runner metrics are
+    // independent of one another; the admin's active-users aggregate needs the
+    // model health, already resolved by the first join.
+    let ((used, remaining), usage, by_model, sysmetrics, active) = tokio::join!(
+        budget_remaining(pool, username, effective, budget_period_days(&duration)),
+        user_hourly(pool, username),
+        tokens_by_model(pool),
+        runner_metrics(),
+        async { if is_admin { active_users(db, pool, &model_health).await } else { Value::Null } },
+    );
     json!({
         "running_models": running,
         "my_requests": my_requests,

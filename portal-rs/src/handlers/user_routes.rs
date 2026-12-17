@@ -253,6 +253,35 @@ pub async fn api_announcements_seen(State(state): State<AppState>, headers: Head
     }
 }
 
+/// The 182-day activity histogram is a PostgreSQL scan over the account's
+/// spend rows (30 ms measured for 6 500 rows) and the settings dialog re-reads
+/// it on every open. A short per-viewer cache keeps a reopened dialog instant;
+/// the day granularity of the histogram makes 60 s of staleness invisible.
+const ACTIVITY_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+static ACTIVITY_CACHE: std::sync::Mutex<Option<std::collections::HashMap<String, (std::time::Instant, Value)>>> =
+    std::sync::Mutex::new(None);
+
+async fn cached_activity(pool: Option<&sqlx::PgPool>, username: &str) -> Value {
+    {
+        let guard = ACTIVITY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(map) = guard.as_ref() {
+            if let Some((at, value)) = map.get(username) {
+                if at.elapsed() < ACTIVITY_TTL {
+                    return value.clone();
+                }
+            }
+        }
+    }
+    let value = settings::activity(pool, username, 182).await;
+    {
+        let mut guard = ACTIVITY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let map = guard.get_or_insert_with(std::collections::HashMap::new);
+        map.retain(|_, (at, _)| at.elapsed() < ACTIVITY_TTL * 4);
+        map.insert(username.to_string(), (std::time::Instant::now(), value.clone()));
+    }
+    value
+}
+
 /// GET /api/settings - the settings page's data (settings_routes.api_settings)
 pub async fn api_settings(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let session = match viewer(&state, &headers).await {
@@ -261,15 +290,20 @@ pub async fn api_settings(State(state): State<AppState>, headers: HeaderMap) -> 
     };
     let db = state.db.pool();
     let username = session.username.as_str();
-    let servers: Vec<Value> = match sqlx::query(
-        "SELECT id, name, url, description, allowed_tools, enabled, (auth_header IS NOT NULL) AS has_auth, created_at \
-         FROM mcp_servers WHERE username = ? ORDER BY created_at DESC",
-    )
-    .bind(username)
-    .fetch_all(db)
-    .await
-    {
-        Ok(rows) => rows.iter().map(|r| json!({
+    let key_budget: f64 = std::env::var("KEY_MAX_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(200_000_000.0);
+    // Independent reads: MCP servers, skill metadata, preferences, settings,
+    // the LiteLLM envelope (HTTP), the key count, the served model (engine
+    // probe) and the 182-day activity (PostgreSQL) are awaited together, so
+    // opening Settings costs the slowest read instead of their sum.
+    let servers_fut = async {
+        sqlx::query(
+            "SELECT id, name, url, description, allowed_tools, enabled, (auth_header IS NOT NULL) AS has_auth, created_at \
+             FROM mcp_servers WHERE username = ? ORDER BY created_at DESC",
+        )
+        .bind(username)
+        .fetch_all(db)
+        .await
+        .map(|rows| rows.iter().map(|r| json!({
             "id": r.get::<i64, _>("id"),
             "name": r.get::<Option<String>, _>("name"),
             "url": r.get::<Option<String>, _>("url"),
@@ -278,65 +312,90 @@ pub async fn api_settings(State(state): State<AppState>, headers: HeaderMap) -> 
             "enabled": r.get::<Option<i64>, _>("enabled"),
             "has_auth": r.get::<Option<i64>, _>("has_auth"),
             "created_at": r.get::<Option<String>, _>("created_at"),
-        })).collect(),
-        Err(_) => return data_or_503(Err(sqlx::Error::PoolTimedOut)),
+        })).collect::<Vec<Value>>())
     };
-    let skills: Vec<Value> = match sqlx::query(
-        "SELECT id, name, description, instructions, created_at, source, version, enabled \
-         FROM skills WHERE username = ? ORDER BY created_at DESC",
-    )
-    .bind(username)
-    .fetch_all(db)
-    .await
-    {
-        Ok(rows) => rows.iter().map(|r| json!({
+    // Metadata only: `instructions` is nearly all of a skill's size (87 skills
+    // weighed 1.78 MB of JSON here) and no reader of this payload renders it.
+    // The skill browser reads one skill — instructions and files — through
+    // GET /api/skills/:id, where that weight belongs.
+    let skills_fut = async {
+        sqlx::query(
+            "SELECT id, name, description, created_at, source, version, enabled \
+             FROM skills WHERE username = ? ORDER BY created_at DESC",
+        )
+        .bind(username)
+        .fetch_all(db)
+        .await
+        .map(|rows| rows.iter().map(|r| json!({
             "id": r.get::<i64, _>("id"),
             "name": r.get::<Option<String>, _>("name"),
             "description": r.get::<Option<String>, _>("description"),
-            "instructions": r.get::<Option<String>, _>("instructions"),
             "created_at": r.get::<Option<String>, _>("created_at"),
             "source": r.get::<Option<String>, _>("source"),
             "version": r.get::<Option<String>, _>("version"),
             "enabled": r.get::<Option<i64>, _>("enabled"),
-        })).collect(),
-        Err(_) => return data_or_503(Err(sqlx::Error::PoolTimedOut)),
+        })).collect::<Vec<Value>>())
     };
-    let pref: Option<(Option<String>, Option<String>, Option<String>)> =
-        sqlx::query_as("SELECT avatar_id, theme_id, lang FROM user_prefs WHERE username = ?")
-            .bind(username)
-            .fetch_optional(db)
+    let pref_fut = async {
+        sqlx::query_as::<_, (Option<String>, Option<String>, Option<String>)>(
+            "SELECT avatar_id, theme_id, lang FROM user_prefs WHERE username = ?",
+        )
+        .bind(username)
+        .fetch_optional(db)
+        .await
+        .ok()
+        .flatten()
+    };
+    let settings_fut = async {
+        let default_budget: f64 = state
+            .db
+            .get_setting("default_key_budget")
             .await
             .ok()
-            .flatten();
+            .flatten()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(key_budget);
+        let duration = state
+            .db
+            .get_setting("default_key_duration")
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| std::env::var("KEY_BUDGET_DURATION").unwrap_or_else(|_| "7d".to_string()));
+        (default_budget, duration)
+    };
+    let acct_fut = keys::account_info(username);
+    let key_count_fut = async {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM api_keys WHERE username = ?")
+            .bind(username)
+            .fetch_one(db)
+            .await
+            .unwrap_or(0)
+    };
+    let running_fut = models::running_models();
+    let activity_fut = cached_activity(state.spend.as_ref(), username);
+    let (servers_res, skills_res, pref, (default_budget, duration), acct, key_count, running, activity) = tokio::join!(
+        servers_fut,
+        skills_fut,
+        pref_fut,
+        settings_fut,
+        acct_fut,
+        key_count_fut,
+        running_fut,
+        activity_fut,
+    );
+    let servers = match servers_res {
+        Ok(v) => v,
+        Err(_) => return data_or_503(Err(sqlx::Error::PoolTimedOut)),
+    };
+    let skills = match skills_res {
+        Ok(v) => v,
+        Err(_) => return data_or_503(Err(sqlx::Error::PoolTimedOut)),
+    };
     let (avatar_id, theme_id, lang) = match pref {
         Some((a, t, l)) => (a, t, l),
         None => (None, None, None),
     };
-
-    let key_budget: f64 = std::env::var("KEY_MAX_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(200_000_000.0);
-    let default_budget: f64 = state
-        .db
-        .get_setting("default_key_budget")
-        .await
-        .ok()
-        .flatten()
-        .and_then(|v| v.trim().parse().ok())
-        .unwrap_or(key_budget);
-    let duration = state
-        .db
-        .get_setting("default_key_duration")
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| std::env::var("KEY_BUDGET_DURATION").unwrap_or_else(|_| "7d".to_string()));
-    let acct = keys::account_info(username).await;
-    let key_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM api_keys WHERE username = ?")
-        .bind(username)
-        .fetch_one(db)
-        .await
-        .unwrap_or(0);
-
-    let running = models::running_models().await;
     let ctx = match running.first() {
         Some(model) => match state.db.model_config(model).await {
             Ok(Some((engine, args))) => {
@@ -347,7 +406,6 @@ pub async fn api_settings(State(state): State<AppState>, headers: HeaderMap) -> 
         },
         None => None,
     };
-    let activity = settings::activity(state.spend.as_ref(), username, 182).await;
     let limits = settings::limits(
         db,
         username,

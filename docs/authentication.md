@@ -63,9 +63,11 @@ work was reduced around them without weakening a check:
   costs `max(KDF, bind)` instead of their sum. Directory settings are read in one
   statement; group import and quota stay as they were.
 - **SSO (OIDC)** — discovery metadata and the provider's JWKS are cached in memory
-  for 5 min (one network read each, ~120–220 ms and ~150–200 ms). An unknown
-  `kid` bypasses the JWKS cache immediately, so a key rotation takes effect on the
-  first token signed with the new key; a failed discovery is never cached. The
+  for 5 min (one network read each, ~120–220 ms and ~150–200 ms). Only a
+  complete 2xx discovery document is cached (a 4xx/5xx or incomplete answer is
+  never cached). An unknown `kid` — or a signature that fails against a cached
+  key, for a rotation under the same `kid` or a kid-less token — bypasses the
+  JWKS cache and refreshes once before refusing. The
   resolved identity keeps its own 1 h cache in `sso_identities`, refreshed
   fail-closed when stale. `state`, `nonce` and redirect URI stay single-use and
   every token is verified on every callback (signature, issuer, audience, expiry,
@@ -73,7 +75,10 @@ work was reduced around them without weakening a check:
 - **Login page** — the CSRF token comes from the single provider fetch; the POST
   uses `redirect: "manual"`, so there is no followed 302, no `/api/whoami` probe
   and no second full page load. A 400 is reported as an expired session instead of
-  being retried silently, and the validated `next` target is restored.
+  being retried silently, and the validated `next` target is restored. The server
+  re-encodes it for the `Location` header (visible ASCII; an accented path becomes
+  `%C3%A9`), and control characters or non-local targets fall back to `/` before
+  the session is committed.
 
 ## Local accounts
 

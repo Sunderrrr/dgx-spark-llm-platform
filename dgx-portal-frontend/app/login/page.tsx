@@ -27,7 +27,7 @@ const BACKGROUNDS = ["/login-bg.jpg", "/login-bg-2.jpg", "/login-bg-3.jpg"];
 // a scheme, a protocol-relative `//host`, a backslash or a control character.
 function safeNext(): string {
   const raw = new URLSearchParams(window.location.search).get("next") ?? "";
-  if (!raw.startsWith("/") || raw.startsWith("//") || raw.includes("://") || raw.includes("\\") || /[\t\n\r]/.test(raw)) return "/";
+  if (!raw.startsWith("/") || raw.startsWith("//") || raw.includes("://") || raw.includes("\\") || /[\u0000-\u001F\u007F-\u009F]/.test(raw)) return "/";
   return raw;
 }
 

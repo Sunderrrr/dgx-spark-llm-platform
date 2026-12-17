@@ -42,10 +42,12 @@ pub fn valid_username(u: &str) -> bool {
     (1..=64).contains(&u.len()) && u.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
-/// `_safe_next`: only a local relative path, else the home page.
+/// `_safe_next`: only a local relative path, else the home page. Control
+/// characters (tab, newline, NUL, …) and backslashes are refused: the target
+/// goes into a `Location` header and a redirect link.
 pub fn safe_next(target: Option<&str>) -> String {
     let Some(t) = target.filter(|t| !t.is_empty()) else { return "/".into() };
-    if t.contains(['\\', '\t', '\n']) || !t.starts_with('/') || t.starts_with("//") || t.contains("://") {
+    if t.chars().any(char::is_control) || t.contains('\\') || !t.starts_with('/') || t.starts_with("//") || t.contains("://") {
         return "/".into();
     }
     let (scheme, host, _) = crate::skillstore::url_parts(t);
@@ -87,7 +89,8 @@ mod tests {
     #[test]
     fn redirect_targets() {
         assert_eq!(safe_next(Some("/playground?x=1")), "/playground?x=1");
-        for bad in ["//evil.com", "/\\evil.com", "https://evil.com", "evil", "/a\tb"] {
+        assert_eq!(safe_next(Some("/image/file/a b/é")), "/image/file/a b/é", "a local accented path is kept for the encoder");
+        for bad in ["//evil.com", "/\\evil.com", "https://evil.com", "evil", "/a\tb", "/a\rb", "/a\0b", "/a\u{7f}b"] {
             assert_eq!(safe_next(Some(bad)), "/", "{bad}");
         }
         assert_eq!(safe_next(None), "/");
@@ -330,6 +333,12 @@ pub async fn login(state: AppState, headers: HeaderMap, connect: Option<std::net
         };
     }
 
+    // The redirect target is decided and made header-safe BEFORE the session
+    // commit: a non-ASCII/odd path used to fail `HeaderValue` after the commit
+    // and return a 500 with no cookie (an orphan session).
+    let next = safe_next(uri.query().and_then(|q| serde_urlencoded::from_str::<Vec<(String, String)>>(q).ok()).and_then(|v| v.into_iter().find(|(k, _)| k == "next").map(|(_, v)| v)).as_deref());
+    let location = crate::auth::redirect_target(&next);
+
     let token = match open_session(
         &state,
         &headers,
@@ -354,15 +363,14 @@ pub async fn login(state: AppState, headers: HeaderMap, connect: Option<std::net
         // (possibly slow, never fatal) quota work holds no write lock.
         crate::handlers::apply_group_quota(&state, &username).await;
     }
-    let next = safe_next(uri.query().and_then(|q| serde_urlencoded::from_str::<Vec<(String, String)>>(q).ok()).and_then(|v| v.into_iter().find(|(k, _)| k == "next").map(|(_, v)| v)).as_deref());
     (
         StatusCode::FOUND,
         [
-            (axum::http::header::LOCATION, next.clone()),
+            (axum::http::header::LOCATION, location.clone()),
             (axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8".into()),
             (axum::http::header::SET_COOKIE, crate::session_store::set_cookie(&token)),
         ],
-        crate::auth::werkzeug_redirect_body(&next),
+        crate::auth::werkzeug_redirect_body(&location),
     )
         .into_response()
 }
@@ -716,6 +724,90 @@ mod login_flow_tests {
         let csrf = data["csrf"].as_str().unwrap().to_string();
         assert_eq!(csrf.len(), 43, "a fresh token_urlsafe(32) replaces the absent one");
         assert_eq!(data["fullname"], "bob");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    const TEST_PASSWORD: &str = "test-password";
+
+    /// A werkzeug pbkdf2 hash with a known password (cheap in tests).
+    fn known_hash(password: &str, salt: &str) -> String {
+        let mut out = vec![0u8; 32];
+        pbkdf2::pbkdf2::<Hmac<Sha256>>(password.as_bytes(), salt.as_bytes(), 2, &mut out).unwrap();
+        format!("pbkdf2:sha256:2${salt}${}", hex::encode(out))
+    }
+
+    /// Call the real POST /login handler with an anonymous CSRF session and a
+    /// percent-encoded `next` query value. Returns the response, the old
+    /// anonymous token.
+    async fn post_login(state: &AppState, next_query: Option<&str>) -> (Response, String) {
+        let pool = state.db.pool();
+        let anon_token = format!("anon-{}", crate::session_store::new_token().unwrap());
+        let csrf = "csrf-test-token";
+        let mut anon = Map::new();
+        anon.insert("csrf".into(), serde_json::json!(csrf));
+        crate::session_store::save(pool, &anon_token, &anon).await.unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(axum::http::header::COOKIE, HeaderValue::from_str(&format!("session={anon_token}")).unwrap());
+        headers.insert(axum::http::header::CONTENT_TYPE, HeaderValue::from_static("application/x-www-form-urlencoded"));
+        let body = serde_urlencoded::to_string([("username", "alice"), ("password", TEST_PASSWORD), ("csrf_token", csrf)]).unwrap();
+        let mut target = "/login".to_string();
+        if let Some(q) = next_query {
+            target.push_str("?next=");
+            target.push_str(q);
+        }
+        let resp = login(state.clone(), headers, None, target.parse::<axum::http::Uri>().unwrap(), axum::body::Bytes::from(body)).await;
+        (resp, anon_token)
+    }
+
+    /// Kody finding 1: a non-ASCII `next` target made `POST /login` return 500
+    /// *after* `open_session` committed (browser got no cookie, orphan session).
+    /// The target must be percent-encoded before the response, control
+    /// characters and open redirects must fall back to `/`, and the response
+    /// must be a valid 302 whose cookie names the one session it created.
+    #[tokio::test]
+    async fn post_login_encodes_next_and_never_500s_after_opening_a_session() {
+        let (state, path) = temp_state("next-encoding").await;
+        let pool = state.db.pool();
+        sqlx::query("INSERT INTO local_users (username, password_hash, fullname, is_admin, enabled, created_at) VALUES ('alice', ?, 'Alice', 0, 1, '2026-01-01')")
+            .bind(known_hash(TEST_PASSWORD, "salt-next"))
+            .execute(pool)
+            .await
+            .unwrap();
+        let cases = [
+            ("%2Fimage%2Ffile%2Fa%20b%2F%C3%A9", "/image/file/a%20b/%C3%A9"),
+            ("%2Fimage%2Ffile%2F%C3%A9%3Fq%3D1%26x%3D2", "/image/file/%C3%A9?q=1&x=2"),
+            ("%2Fplayground", "/playground"),
+            ("%2F%2Fevil.example%2Fx", "/"),
+            ("https%3A%2F%2Fevil.example%2Fx", "/"),
+            ("%2F%5Cevil.example", "/"),
+            ("%2Fimage%2F%0Afile", "/"),
+            ("%2Fimage%2F%00file", "/"),
+            ("%2Fimage%2F%0Dfile", "/"),
+            ("%2Fimage%2F%7Ffile", "/"),
+        ];
+        for (i, (query, expected)) in cases.iter().enumerate() {
+            let (resp, anon_token) = post_login(&state, Some(query)).await;
+            assert_eq!(resp.status(), axum::http::StatusCode::FOUND, "case {i} ({query}) must not 500");
+            let location = resp
+                .headers()
+                .get(axum::http::header::LOCATION)
+                .expect("Location")
+                .to_str()
+                .expect("Location must be visible ASCII");
+            assert_eq!(location, *expected, "case {i} ({query})");
+            let set_cookie = resp.headers().get(axum::http::header::SET_COOKIE).expect("Set-Cookie").to_str().unwrap();
+            let token = set_cookie.strip_prefix("session=").and_then(|s| s.split(';').next()).expect("session token").to_string();
+            assert!(state.db.get_session(&anon_token).await.unwrap().is_none(), "old anonymous row consumed (case {i})");
+            assert!(state.db.get_session(&token).await.unwrap().is_some(), "the cookie names the committed session (case {i})");
+            // The failure mode this pins: a 500 after the commit left an orphan
+            // session row. Here exactly one live session exists, named by the
+            // cookie, with its one registry row; no leak.
+            assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM web_sessions").fetch_one(pool).await.unwrap(), 1, "one live session, no leak (case {i})");
+            assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM user_sessions WHERE username='alice'").fetch_one(pool).await.unwrap(), 1, "one registry row (case {i})");
+            crate::session_store::delete(pool, &token).await.unwrap();
+            sqlx::query("DELETE FROM user_sessions WHERE username='alice'").execute(pool).await.unwrap();
+        }
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM web_sessions").fetch_one(pool).await.unwrap(), 0, "no session rows left behind");
         let _ = std::fs::remove_file(&path);
     }
 }

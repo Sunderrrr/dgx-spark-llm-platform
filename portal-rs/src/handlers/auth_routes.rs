@@ -37,11 +37,12 @@ pub async fn api_csrf(State(state): State<AppState>, headers: HeaderMap) -> Resp
 
 /// werkzeug's `redirect(location)`: 302 and its HTML body.
 pub(crate) fn redirect_to(location: &str) -> Response {
+    let location = auth::redirect_target(location);
     let escaped = location.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&#34;").replace('\'', "&#39;");
     let body = format!(
         "<!doctype html>\n<html lang=en>\n<title>Redirecting...</title>\n<h1>Redirecting...</h1>\n<p>You should be redirected automatically to the target URL: <a href=\"{escaped}\">{escaped}</a>. If not, click the link.\n"
     );
-    (StatusCode::FOUND, [(axum::http::header::LOCATION, location.to_string()), (axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8".to_string())], body).into_response()
+    (StatusCode::FOUND, [(axum::http::header::LOCATION, location), (axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8".to_string())], body).into_response()
 }
 
 /// POST /logout - revoke the session server-side, drop it, back to the login page

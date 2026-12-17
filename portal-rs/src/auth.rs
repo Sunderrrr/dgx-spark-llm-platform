@@ -135,6 +135,32 @@ pub fn login_redirect(path: &str) -> Response {
     (StatusCode::FOUND, [(axum::http::header::LOCATION, target), (axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8".to_string())], body).into_response()
 }
 
+/// A redirect target made safe for a `Location` header and an HTML link:
+/// visible ASCII only. Bytes outside the URL-safe set (non-ASCII UTF-8, spaces,
+/// quotes, angle brackets, backslash…) are percent-encoded; well-formed `%XX`
+/// escapes are kept as written. `safe_next` has already refused control
+/// characters and non-local targets. `login_redirect` fills a `next=` query
+/// value (space as `+`); here the target URL itself is built (space as `%20`).
+pub fn redirect_target(target: &str) -> String {
+    let bytes = target.as_bytes();
+    let mut out = String::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        let hex = |c: u8| c.is_ascii_hexdigit();
+        let allowed = b.is_ascii_alphanumeric()
+            || b"-._~:/?#[]@!$&'()*+,;=".contains(&b)
+            || (b == b'%' && i + 2 < bytes.len() && hex(bytes[i + 1]) && hex(bytes[i + 2]));
+        if allowed {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+        i += 1;
+    }
+    out
+}
+
 /// Absolute session lifetime in seconds (SESSION_MAX_AGE, default 12 h).
 fn max_age() -> f64 {
     std::env::var("SESSION_MAX_AGE")
@@ -287,6 +313,17 @@ mod tests {
         let r = login_redirect("/image/file/a%20b/%C3%A9");
         assert_eq!(r.headers()[axum::http::header::LOCATION], "/login?next=/image/file/a+b/%C3%A9");
         assert_eq!(r.status(), StatusCode::FOUND);
+    }
+
+    #[test]
+    fn redirect_targets_are_visible_ascii_and_keep_url_syntax() {
+        assert_eq!(redirect_target("/image/file/a%20b/%C3%A9"), "/image/file/a%20b/%C3%A9");
+        assert_eq!(redirect_target("/image/file/a b/é"), "/image/file/a%20b/%C3%A9");
+        assert!(redirect_target("/image/file/é").is_ascii());
+        assert_eq!(redirect_target("/playground?x=1&y=2#frag"), "/playground?x=1&y=2#frag");
+        assert_eq!(redirect_target("/a\"b<c>d'e"), "/a%22b%3Cc%3Ed'e");
+        assert_eq!(redirect_target("/100%/x"), "/100%25/x");
+        assert_eq!(redirect_target("/a%2"), "/a%252");
     }
     use crate::db::LocalAccount;
 

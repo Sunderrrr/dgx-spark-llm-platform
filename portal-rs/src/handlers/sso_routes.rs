@@ -4,10 +4,13 @@
 use super::*;
 
 fn to(location: &str) -> Response {
+    // A non-ASCII target (e.g. an accented `next` path) would make the
+    // `Location` header invalid; encode it once, for every SSO redirect.
+    let location = auth::redirect_target(location);
     (
         StatusCode::FOUND,
-        [(axum::http::header::LOCATION, location.to_string()), (axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8".to_string())],
-        auth::werkzeug_redirect_body(location),
+        [(axum::http::header::LOCATION, location.clone()), (axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8".to_string())],
+        auth::werkzeug_redirect_body(&location),
     )
         .into_response()
 }
@@ -155,6 +158,9 @@ pub async fn oauth_callback(State(state): State<AppState>, connect: Option<axum:
     // consumes the row on success, and a new `/login/sso` overwrites the field.
     // A second save here cost a commit on every callback for a row about to go.
     let nxt = data.remove("sso_next").and_then(|v| v.as_str().map(str::to_string));
+    // The return path is validated and made header-safe before the session
+    // commit, as in the password login (`to` encodes idempotently).
+    let next = auth::redirect_target(&crate::login::safe_next(nxt.as_deref()));
     // `_import_directory_groups`: the directory's memberOf and the token's own claim.
     super::admin_groups::import_groups(pool, &username, "ldap", &ldap_groups).await;
     if let Some(gs) = &groups {
@@ -184,7 +190,7 @@ pub async fn oauth_callback(State(state): State<AppState>, connect: Option<axum:
     // transaction; the session is committed first, so the (never fatal) quota
     // work holds no write lock.
     super::admin_groups::apply_group_quota(&state, &username).await;
-    let mut r = to(&crate::login::safe_next(nxt.as_deref()));
+    let mut r = to(&next);
     if let Ok(v) = axum::http::HeaderValue::from_str(&crate::session_store::set_cookie(&session_token)) {
         r.headers_mut().insert(axum::http::header::SET_COOKIE, v);
     }
@@ -193,7 +199,7 @@ pub async fn oauth_callback(State(state): State<AppState>, connect: Option<axum:
 
 #[cfg(test)]
 mod callback_url_tests {
-    use super::callback_url_for;
+    use super::{callback_url_for, to};
     use axum::http::{HeaderMap, HeaderValue};
 
     fn headers(host: &str) -> HeaderMap {
@@ -228,5 +234,15 @@ mod callback_url_tests {
             callback_url_for(Some("   "), &h),
             "https://localhost:5000/api/oauth2-redirect"
         );
+    }
+
+    /// A non-ASCII `next` target would make the `Location` header invalid;
+    /// every SSO redirect goes through the same encoder.
+    #[test]
+    fn redirects_percent_encode_non_ascii_targets() {
+        let r = to("/image/file/é?x=1&y=2");
+        assert_eq!(r.headers()[axum::http::header::LOCATION], "/image/file/%C3%A9?x=1&y=2");
+        assert_eq!(r.status().as_u16(), 302);
+        assert_eq!(to("/login?refused=managed").headers()[axum::http::header::LOCATION], "/login?refused=managed");
     }
 }

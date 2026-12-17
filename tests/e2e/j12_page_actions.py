@@ -5,7 +5,7 @@
 Where « the page loads » proves nothing (an empty SPA answers 200), this
 journey does WHAT A USER DOES:
   /search   a Hugging Face search returns cards;
-  /ranking  a leaderboard shows (the ranked accounts are in it);
+  /ranking  a leaderboard shows (default week, ranked accounts and trend graphs);
   /request  the request form submits — then the test row is DELETED
             (try/finally) so the admin queue is not polluted;
   /memory   a preference is read and written (original state restored);
@@ -14,6 +14,7 @@ journey does WHAT A USER DOES:
             is announced honestly (available / on demand) — no heavy
             generation here (covered by « image tool »).
 """
+import json
 import re
 import sys
 import time
@@ -81,7 +82,9 @@ def main() -> int:
         # ── 2. /ranking: a leaderboard shows ────────────────────────────────
         page.goto(f"{c.BASE}/ranking", wait_until="domcontentloaded")
         page.wait_for_timeout(2500)
-        r = ctx.request.get(f"{c.BASE}/api/ranking?period=day&metric=total")
+        # The page opens on the week: at local midnight the day view is empty
+        # until the first request and used to read like a broken leaderboard.
+        r = ctx.request.get(f"{c.BASE}/api/ranking?period=week&metric=total")
         rows = (r.json() or {}).get("rows", []) if r.status == 200 else []
         text = page.locator("body").inner_text()
         # An account may appear anonymously (username null): the first NAMED
@@ -90,13 +93,71 @@ def main() -> int:
         if named and named[0]["username"] in text:
             p.ok("leaderboard shown", f"{len(rows)} ranked account(s), "
                                       f"first named « {named[0]['username']} » visible")
+            trend = page.locator('svg[aria-label="Activité sur la période"], '
+                                  'svg[aria-label="Activity over the period"]').count()
+            if trend > 0:
+                p.ok("leaderboard graphs", f"{trend} trend graph(s) shown with the default week view")
+            else:
+                p.fail("leaderboard graphs", "one trend graph per ranked account",
+                       "none rendered on the default leaderboard")
+            # A tab left open across a change refreshes when it returns to the
+            # foreground (never stay on a stale empty leaderboard).
+            week_requests = []
+            page.on("request", lambda req: week_requests.append(req.url)
+                    if "/api/ranking?" in req.url else None)
+            # Dispatch in the loop: hydration starts the 2 s debounce, so a
+            # single focus fired right after DOMContentLoaded can be swallowed
+            # on a loaded CI runner.
+            deadline = time.time() + 8
+            while time.time() < deadline and not any("period=week" in u for u in week_requests):
+                page.evaluate("window.dispatchEvent(new Event('focus'))")
+                page.wait_for_timeout(300)
+            if any("period=week" in u for u in week_requests):
+                p.ok("leaderboard refresh", "the week view refetched when the tab returned to the foreground")
+            else:
+                p.fail("leaderboard refresh", "a fresh /api/ranking request for the current week view",
+                       "no request fired on window focus")
+            # A failed foreground refresh must keep the populated table: it is
+            # a background update, not the user changing the view.
+            fail_pattern = re.compile(r"/api/ranking\?period=week&metric=total&by=account$")
+            failed_refreshes = []
+
+            def fail_refresh(route):
+                failed_refreshes.append(route.request.url)
+                route.fulfill(status=503, content_type="application/json",
+                              body='{"error":"unavailable"}')
+
+            page.route(fail_pattern, fail_refresh)
+            before = len(week_requests)
+            deadline = time.time() + 8
+            while time.time() < deadline and len(week_requests) == before:
+                page.evaluate("window.dispatchEvent(new Event('focus'))")
+                page.wait_for_timeout(300)
+            page.wait_for_timeout(800)
+            try:
+                kept = page.locator('svg[aria-label="Activité sur la période"], '
+                                     'svg[aria-label="Activity over the period"]').count()
+                unavailable = c.visible_text(page, "Classement indisponible.", "Leaderboard unavailable.")
+                if not failed_refreshes:
+                    p.fail("leaderboard refresh failure",
+                           "a fresh /api/ranking request intercepted by the 503 route",
+                           "no request fired on window focus")
+                elif kept > 0 and unavailable is None:
+                    p.ok("leaderboard refresh failure", "the populated table survives a failed foreground refresh")
+                else:
+                    p.fail("leaderboard refresh failure", "the existing trend graphs kept after a 503 refresh",
+                           f"{kept} graph(s), unavailable={unavailable is not None}")
+            finally:
+                page.unroute(fail_pattern)
         elif not rows:
             # No consumption over the period: an empty leaderboard IS a real
-            # render, but at least the table's structure is required.
-            if c.visible_text(page, "Rang", "Rank") is None:
-                p.fail("leaderboard shown", "the leaderboard's structure (« Rank »)",
+            # render, but the table structure or its empty state is required.
+            if ("Rang" in text or "Rank" in text
+                    or "Aucune consommation" in text or "No consumption" in text):
+                p.warn("leaderboard shown", "period without consumption: empty state or table structure checked")
+            else:
+                p.fail("leaderboard shown", "the leaderboard's structure or empty state",
                        "neither ranked accounts nor a table")
-            p.warn("leaderboard shown", "period without consumption: table structure checked")
         else:
             p.fail("leaderboard shown",
                    f"the first account « {rows[0].get('username')} » in the table",
@@ -122,6 +183,50 @@ def main() -> int:
             p.ok("records", f"{len(rec.json()['best_days'])} biggest day(s), {len(rec.json()['firsts'])} first(s)")
         else:
             p.fail("records", "best days, streaks and firsts from /api/ranking/records", f"HTTP {rec.status}")
+
+        # The day view has no rows until the first request of the local day:
+        # its empty state must say « today » and point at the comparison
+        # periods, instead of reading like a broken leaderboard.
+        empty_day = {
+            "prices": {"currency": "USD"}, "by": "account", "model": None,
+            "is_admin": False, "me_anonymous": False,
+        }
+        try:
+            if r.status == 200:
+                empty_day.update(r.json() or {})
+        except ValueError:
+            pass
+        empty_day.update(period="day", rows=[], active_count=0, total=0, avg=0, models=[], cost_total=0, has_prev=True)
+        day_pattern = re.compile(r"/api/ranking\?period=day&metric=total&by=account$")
+        page.route(day_pattern, lambda route: route.fulfill(
+            status=200, content_type="application/json", body=json.dumps(empty_day)))
+        page.get_by_text(c.either_label("Jour", "Day")).first.click()
+        try:
+            deadline = time.time() + 10
+            day_title = None
+            while time.time() < deadline:
+                day_title = c.visible_text(page, "Aucune consommation aujourd'hui.", "No consumption today yet.")
+                if day_title:
+                    break
+                page.wait_for_timeout(300)
+            if day_title:
+                hint = c.visible_text(
+                    page,
+                    "Les graphes de comparaison réapparaissent dès la première requête. "
+                    "En attendant, regarde la semaine, le mois ou tout.",
+                    "The comparison graphs return with the first request. "
+                    "Meanwhile, check the week, the month or all time.",
+                    anchored=False)
+                if hint:
+                    p.ok("leaderboard empty day", "an empty day says « today » and points to the other periods")
+                else:
+                    p.fail("leaderboard empty day", "the hint pointing to week/month/all",
+                           "the « today » title showed without its explanation")
+            else:
+                p.fail("leaderboard empty day", "« Aucune consommation aujourd'hui. » / « No consumption today yet. »",
+                       f"not shown within 10 s — text: {page.locator('body').inner_text()[:200]!r}")
+        finally:
+            page.unroute(day_pattern)
 
         # ── 3. /request: the form submits (then cleanup) ────────────────────
         model_id = f"e2e-validate/test-{time.strftime('%H%M%S')}"

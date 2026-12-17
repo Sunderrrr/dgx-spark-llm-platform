@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+- **Compétences — packs volumineux** : un import (Git ou `.zip`) et un compte
+  peuvent désormais porter jusqu'à **100 compétences** au lieu de 50, de quoi
+  importer en une passe un bundle Claude Code complet comme **Claude-BugHunter**
+  (87 skills) via `Settings → Skills → Depuis Git` (dépôt + dossier `skills`).
+  Le catalogue transmis au modèle (`use_skill`) reste **complet** au-delà de
+  6 000 caractères : les descriptions sont raccourcies à la juste mesure au lieu
+  de couper la fin de la liste, et la bannière d'import résume les longues
+  listes. Le plafond renvoyé par `/api/skills` suit la même constante ; les
+  garde-fous d'archive (25 Mo, 96 Mo décompressés, 5 Mo et 200 fichiers par
+  compétence) sont inchangés.
+  Les grosses compétences ne sont plus tronquées à 40 000 caractères lorsqu'elles
+  sont chargées par l'outil `use_skill` : le résultat de l'outil va jusqu'à
+  110 000 caractères, la réinjection finale jusqu'à 240 000 (une compétence
+  complète + un fichier de référence de 100 000 caractères), et `read_skill_file`
+  lit un fichier de référence jusqu'à 100 000 caractères (de quoi couvrir
+  `osint-methodology` et ses références). Les résultats des autres outils
+  (recherche web, fichiers) gardent leurs plafonds.
+  Au-delà de 20 compétences activées, l'armement automatique du playground ne se
+  déclenche plus sur deux mots communs (qui faisaient armer les outils pour une
+  question sans rapport, ex. « red »/« out ») : un nom de compétence explicite ou
+  deux mots réellement distinctifs (≤ 5 % des descriptions) sont requis ; les
+  petits ensembles gardent la règle historique.
 - **Classement — prix du cache** : le coût de référence facture désormais les
   tokens lus dans le cache et les tokens écrits dans le cache à leurs propres
   tarifs par million de tokens (`ranking_price_cache_read` et

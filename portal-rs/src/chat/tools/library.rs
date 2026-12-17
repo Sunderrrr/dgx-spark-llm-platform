@@ -2,7 +2,7 @@
 //! their enabled skills (loaded when a request matches), and their past
 //! conversations (searched when the request points to one). Both are framed
 //! as DATA for the model.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use regex::Regex;
@@ -11,7 +11,20 @@ use sqlx::SqlitePool;
 
 use crate::memory::py_take;
 
-const SKILL_FILE_MAX_CHARS: usize = 40_000;
+/// One bundled reference file may be large (probe lists, generated scripts);
+/// 40 000 characters cut Claude-BugHunter's two largest reference files.
+const SKILL_FILE_MAX_CHARS: usize = 100_000;
+/// Complete catalogue budget: large bundles (e.g. Claude-BugHunter's 87 skills)
+/// must keep every skill discoverable. The full `name: description` lines are
+/// kept while they fit; past this budget descriptions are shortened instead of
+/// dropping the tail of the list.
+const SKILL_CATALOG_MAX_CHARS: usize = 12_000;
+const SKILL_CATALOG_DESC_MAX: usize = 160;
+/// Above this many enabled skills, two shared words are no longer a signal:
+/// common words (« red », « out », « during »…) would arm the skill tools for
+/// unrelated requests. Large bundles switch to explicit names or two rare
+/// (>5 % document frequency) shared words. Small sets keep the historical rule.
+const LARGE_PACK_ROWS: usize = 20;
 const MAX_RESULTS: usize = 5;
 const SNIPPET: usize = 220;
 const SCAN_LIMIT: i64 = 400;
@@ -63,9 +76,35 @@ pub async fn enabled_skills(pool: &SqlitePool, username: &str) -> Vec<SkillRow> 
 }
 
 /// `matching_skills`: named outright, or sharing two meaningful words with the description.
+/// For large bundles, see LARGE_PACK_ROWS: only an explicit skill name or two
+/// rare shared words arm the skill tools, so an 87-skill pack does not turn
+/// every request into a tool round.
 pub fn matching_skills<'a>(rows: &'a [SkillRow], request: &str) -> Vec<&'a SkillRow> {
     let w = words(request);
     let lowered = request.to_lowercase();
+    if rows.len() > LARGE_PACK_ROWS {
+        let mut df: HashMap<String, usize> = HashMap::new();
+        for row in rows {
+            let mut theirs = words(&row.description);
+            theirs.extend(words(&row.name.replace('-', " ")));
+            for word in theirs {
+                *df.entry(word).or_insert(0) += 1;
+            }
+        }
+        let rare_limit = (rows.len() / 20).max(2);
+        return rows.iter()
+            .filter(|r| {
+                if lowered.contains(&r.name) || lowered.contains(&r.name.replace('-', " ")) {
+                    return true;
+                }
+                let mut theirs = words(&r.description);
+                theirs.extend(words(&r.name.replace('-', " ")));
+                let shared: Vec<&String> = w.intersection(&theirs).collect();
+                shared.len() >= 2
+                    && shared.iter().filter(|word| df.get(**word).copied().unwrap_or(0) <= rare_limit).count() >= 2
+            })
+            .collect();
+    }
     rows.iter()
         .filter(|r| {
             if lowered.contains(&r.name) || lowered.contains(&r.name.replace('-', " ")) {
@@ -83,7 +122,7 @@ pub fn skill_tools(rows: &[SkillRow]) -> Vec<Value> {
     if rows.is_empty() {
         return Vec::new();
     }
-    let catalog = py_take(&rows.iter().map(|r| format!("- {}: {}", r.name, r.description)).collect::<Vec<_>>().join("\n"), 6000);
+    let catalog = skill_catalog(rows);
     let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
     vec![
         json!({"type": "function", "function": {
@@ -95,6 +134,50 @@ pub fn skill_tools(rows: &[SkillRow]) -> Vec<Value> {
             "description": "Read a file bundled with a skill (script, reference, template), as listed by use_skill.",
             "parameters": {"type": "object", "properties": {"name": {"type": "string", "enum": names}, "path": {"type": "string"}}, "required": ["name", "path"]}}}),
     ]
+}
+
+/// The `- name: description` catalogue shown by `use_skill`. Small sets keep the
+/// historical format untouched; a set too long for the budget keeps every name
+/// and shares the remaining characters between shortened descriptions, so a
+/// large imported bundle does not hide its last skills from the model.
+fn skill_catalog(rows: &[SkillRow]) -> String {
+    let full = rows.iter().map(|r| format!("- {}: {}", r.name, r.description)).collect::<Vec<_>>().join("\n");
+    if full.chars().count() <= SKILL_CATALOG_MAX_CHARS {
+        return full;
+    }
+    let compact: Vec<(&str, String)> = rows
+        .iter()
+        .map(|r| (r.name.as_str(), r.description.split_whitespace().collect::<Vec<_>>().join(" ")))
+        .collect();
+    let names_total: usize = compact.iter().map(|(name, _)| name.chars().count()).sum();
+    // "- " + name + ": " + description + newline, per row.
+    let overhead = compact.len() * 5;
+    let budget = SKILL_CATALOG_MAX_CHARS.saturating_sub(names_total + overhead);
+    let per_desc = if compact.is_empty() { 0 } else { (budget / compact.len()).min(SKILL_CATALOG_DESC_MAX) };
+    let mut lines = Vec::with_capacity(compact.len());
+    for (name, desc) in &compact {
+        if per_desc == 0 {
+            lines.push(format!("- {name}"));
+            continue;
+        }
+        let chars: Vec<char> = desc.chars().collect();
+        let shown = if chars.len() > per_desc {
+            let mut cut: String = chars[..per_desc.saturating_sub(1)].iter().collect();
+            let keep = cut.trim_end().len();
+            cut.truncate(keep);
+            format!("{cut}…")
+        } else {
+            desc.clone()
+        };
+        lines.push(format!("- {name}: {shown}"));
+    }
+    let out = lines.join("\n");
+    if out.chars().count() <= SKILL_CATALOG_MAX_CHARS {
+        return out;
+    }
+    // Pathological names: keep the list bounded even if descriptions are gone.
+    let names_only = compact.iter().map(|(name, _)| format!("- {name}")).collect::<Vec<_>>().join("\n");
+    py_take(&names_only, SKILL_CATALOG_MAX_CHARS)
 }
 
 /// `exec_use_skill`: (instructions + the skill's files, ok).
@@ -282,5 +365,47 @@ mod tests {
             assert_eq!(read_skill_file(&pool, "u", c["name"].as_str().unwrap(), c["path"].as_str().unwrap()).await, (c["text"].as_str().unwrap().to_string(), c["ok"].as_bool().unwrap()));
         }
         assert_eq!(serde_json::to_value(skill_tools(&rows)).unwrap(), fx["tools"]);
+    }
+
+    #[test]
+    fn large_skill_packs_keep_every_name_in_the_catalogue() {
+        let rows: Vec<SkillRow> = (0..87)
+            .map(|i| SkillRow {
+                id: i,
+                name: format!("hunt-skill-{i:02}"),
+                description: format!("Skill {i} keeps a long description that must not push later skills out of the catalogue. {}", "details ".repeat(40)),
+            })
+            .collect();
+        let tools = skill_tools(&rows);
+        let description = tools[0]["function"]["description"].as_str().unwrap();
+        for row in &rows {
+            assert!(description.contains(&row.name), "missing {} from catalogue", row.name);
+        }
+        assert!(description.chars().count() <= SKILL_CATALOG_MAX_CHARS + 200,
+                "catalogue grew past its budget: {}", description.chars().count());
+        let names = tools[0]["function"]["parameters"]["properties"]["name"]["enum"].as_array().unwrap();
+        assert_eq!(names.len(), 87);
+    }
+
+    #[test]
+    fn large_packs_do_not_arm_on_common_words() {
+        let mut rows: Vec<SkillRow> = (0..30)
+            .map(|i| SkillRow {
+                id: i,
+                name: format!("some-skill-{i:02}"),
+                description: format!("Hunting guide for red teams about targets and red flags, item {i}."),
+            })
+            .collect();
+        rows.push(SkillRow { id: 30, name: "openapi-review".into(), description: "Review an OpenAPI spec for security issues.".into() });
+        rows.push(SkillRow { id: 31, name: "out-skill".into(), description: "Out-of-scope notes for red team work.".into() });
+        // "red" is in every description, "out" only in one: the historical
+        // two-shared-words rule would arm this unrelated question.
+        assert!(matching_skills(&rows, "Explain step by step, thinking out loud, why the sky is blue and red at sunset.").is_empty());
+        // Explicit names always arm, even in a large pack.
+        let named: Vec<&str> = matching_skills(&rows, "Use the openapi-review skill please.").iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(named, vec!["openapi-review"]);
+        // Two rare shared words remain a strong signal.
+        let distinctive: Vec<&str> = matching_skills(&rows, "review this openapi spec").iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(distinctive, vec!["openapi-review"]);
     }
 }

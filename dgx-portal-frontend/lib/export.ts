@@ -12,6 +12,9 @@
 export type ExportConversation = {
   title: string;
   model: string;
+  /** Present when the list row came from a metadata-only seed: hydrate before exporting. */
+  id?: string;
+  omittedMessages?: boolean;
   messages: {
     role: "user" | "assistant";
     content: string;

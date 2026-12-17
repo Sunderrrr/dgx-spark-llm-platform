@@ -764,10 +764,12 @@ viewer's own sessions, the 12-character identifiers, the origin filled in only
 where missing, the audit line written in Flask's format with the 5 000-row
 trimming included, the error paths identical). Checked on two throwaway
 sessions of the demo account: each backend revoked one, both gone from the
-listing, both audit rows present. `/api/settings` (the settings page's data: MCP servers, skills,
-preferences, the account block, the 182-day activity and the real quotas.
-Identical to Flask on the demo account, which has 13 MCP servers and activity
-to compare. The page's writes live under other prefixes), `/api/notifications`
+listing, both audit rows present. `/api/settings` (the settings page's data: MCP servers, skill
+metadata, preferences, the account block, the 182-day activity and the real
+quotas. Skill instructions are deliberately not part of it any more: they are
+read one skill at a time by `GET /api/skills/:id`, an 87-skill bundle weighing
+1.78 MB. Identical to Flask on the demo account, which has 13 MCP servers and
+activity to compare. The page's writes live under other prefixes), `/api/notifications`
 and `/api/announcements`, with their
 mark-as-seen POSTs (CSRF checked first, as Flask does). Also ported:
 `/api/skills`. Not routed:

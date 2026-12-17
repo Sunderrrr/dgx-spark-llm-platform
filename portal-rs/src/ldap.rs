@@ -38,22 +38,51 @@ impl Config {
     }
 }
 
-async fn setting(pool: &SqlitePool, name: &str, default: &str) -> String {
-    // Through the boundary: these keys are credentials as often as they are
-    // hosts, and a sealed value must not reach an LDAP bind or an SMTP login.
-    let v: Option<String> = crate::config_store::get(pool, &format!("cfg_{name}")).await;
-    v.filter(|v| !v.is_empty()).unwrap_or_else(|| default.to_string())
+/// The `cfg_*` values of one section in ONE statement. Through the boundary:
+/// these keys are credentials as often as they are hosts, and a sealed value
+/// must not reach an LDAP bind or an SMTP login — `open_value` is the same
+/// decryption every other reader goes through.
+async fn settings_of(pool: &SqlitePool, names: &[&str]) -> HashMap<String, String> {
+    let keys: Vec<String> = names.iter().map(|n| format!("cfg_{n}")).collect();
+    let placeholders = vec!["?"; keys.len()].join(",");
+    let sql = format!("SELECT key, value FROM settings WHERE key IN ({placeholders})");
+    let mut q = sqlx::query_as::<_, (String, String)>(&sql);
+    for k in &keys {
+        q = q.bind(k);
+    }
+    let mut out = HashMap::new();
+    for (k, v) in q.fetch_all(pool).await.unwrap_or_default() {
+        let v = crate::config_store::open_value(&v);
+        if !v.trim().is_empty() {
+            out.insert(k, v);
+        }
+    }
+    out
+}
+
+fn config_from(m: &HashMap<String, String>) -> Config {
+    let get = |name: &str, default: &str| m.get(&format!("cfg_{name}")).cloned().unwrap_or_else(|| default.to_string());
+    Config {
+        uri: get("ldap_uri", ""),
+        base: get("ldap_base", "dc=example,dc=org"),
+        users_dn: get("ldap_users_dn", "ou=users"),
+        login_attr: get("ldap_login_attr", "cn"),
+        bind_dn: get("ldap_bind_dn", ""),
+        bind_pw: get("ldap_bind_pw", ""),
+    }
 }
 
 pub async fn config(pool: &SqlitePool) -> Config {
-    Config {
-        uri: setting(pool, "ldap_uri", "").await,
-        base: setting(pool, "ldap_base", "dc=example,dc=org").await,
-        users_dn: setting(pool, "ldap_users_dn", "ou=users").await,
-        login_attr: setting(pool, "ldap_login_attr", "cn").await,
-        bind_dn: setting(pool, "ldap_bind_dn", "").await,
-        bind_pw: setting(pool, "ldap_bind_pw", "").await,
-    }
+    config_from(&settings_of(pool, &["ldap_uri", "ldap_base", "ldap_users_dn", "ldap_login_attr", "ldap_bind_dn", "ldap_bind_pw"]).await)
+}
+
+/// The directory settings plus the admin group name, read together: the sign-in
+/// path needs both (`ldap_authenticate`, `ldap_resolve_sso_identity`), and used
+/// to run seven sequential point queries.
+async fn config_and_admin_group(pool: &SqlitePool) -> (Config, String) {
+    let m = settings_of(pool, &["ldap_uri", "ldap_base", "ldap_users_dn", "ldap_login_attr", "ldap_bind_dn", "ldap_bind_pw", "oidc_admin_group"]).await;
+    let admin = m.get("cfg_oidc_admin_group").cloned().unwrap_or_else(|| "admins".to_string());
+    (config_from(&m), admin)
 }
 
 /// A connection, its driver running in the background.
@@ -141,7 +170,7 @@ pub async fn authenticate(pool: &SqlitePool, username: &str, password: &str) -> 
     if password.is_empty() || !crate::handlers::username_ok(username) {
         return None;
     }
-    let c = config(pool).await;
+    let (c, admin_group) = config_and_admin_group(pool).await;
     let mut ldap = connect(&c.uri).await.ok()?;
     let user_dn = format!("{}={},{}", c.login_attr, dn_escape(username), c.users_base());
     ldap.simple_bind(&user_dn, password).await.ok()?.success().ok()?;
@@ -151,7 +180,6 @@ pub async fn authenticate(pool: &SqlitePool, username: &str, password: &str) -> 
     let e = SearchEntry::construct(rows.into_iter().next()?);
     let fullname = first(&e, "displayName").filter(|v| !v.is_empty()).or_else(|| first(&e, "cn")).unwrap_or(username).to_string();
     let groups = all(&e, "memberOf");
-    let admin_group = setting(pool, "oidc_admin_group", "admins").await;
     let is_admin = groups.iter().any(|g| is_admin_group(g, &admin_group));
     Some((is_admin, fullname, groups))
 }
@@ -185,6 +213,11 @@ pub async fn lookup_email(pool: &SqlitePool, username: &str) -> Option<String> {
 /// instead of making the user wait, so the window costs no login time.
 const SSO_IDENTITY_TTL_S: i64 = 3600;
 
+/// The `sso_identities` table comes from `migrations/0001_init.sql`; this helper
+/// only builds it for the in-memory pools the tests use. It used to run
+/// `CREATE TABLE IF NOT EXISTS` on every SSO sign-in — a write statement on the
+/// hot path for a table the schema already guarantees.
+#[cfg(test)]
 async fn sso_cache_init(pool: &SqlitePool) {
     let _ = sqlx::query(
         "CREATE TABLE IF NOT EXISTS sso_identities (\
@@ -238,7 +271,6 @@ async fn sso_cache_put(pool: &SqlitePool, sub: &str, v: &(String, bool, String, 
 /// seen before pays the directory round-trip. That keeps a dead or slow
 /// directory from turning every sign-in into a wait.
 pub async fn resolve_sso_identity(pool: &SqlitePool, sub: &str, email: &str) -> Option<(String, bool, String, Vec<String>)> {
-    sso_cache_init(pool).await;
     if let Some((value, fresh)) = sso_cache_get(pool, sub).await {
         if fresh {
             return Some(value);
@@ -263,7 +295,6 @@ pub async fn resolve_sso_identity(pool: &SqlitePool, sub: &str, email: &str) -> 
 /// changes an account's groups: without this, the next SSO login re-imported the
 /// old memberOf and re-granted a right the directory had just removed.
 pub async fn sso_cache_forget(pool: &SqlitePool, username: &str) {
-    sso_cache_init(pool).await;
     let _ = sqlx::query("DELETE FROM sso_identities WHERE username=?")
         .bind(username.to_lowercase())
         .execute(pool)
@@ -271,7 +302,7 @@ pub async fn sso_cache_forget(pool: &SqlitePool, username: &str) {
 }
 
 async fn lookup_sso_identity(pool: &SqlitePool, sub: &str, email: &str) -> Option<(String, bool, String, Vec<String>)> {
-    let c = config(pool).await;
+    let (c, admin_group) = config_and_admin_group(pool).await;
     if !c.service_account() {
         return None;
     }
@@ -294,7 +325,6 @@ async fn lookup_sso_identity(pool: &SqlitePool, sub: &str, email: &str) -> Optio
     let username = first(&e, "cn").filter(|u| !u.is_empty() && crate::handlers::username_ok(u))?.to_string();
     let fullname = first(&e, "displayName").filter(|v| !v.is_empty()).unwrap_or(&username).to_string();
     let groups = all(&e, "memberOf");
-    let admin_group = setting(pool, "oidc_admin_group", "admins").await;
     let is_admin = groups.iter().any(|g| is_admin_group(g, &admin_group));
     Some((username, is_admin, fullname, groups))
 }
@@ -495,5 +525,30 @@ mod tests {
         assert_eq!(entry_state(&m("nsAccountLock", "true")), DISABLED);
         assert_eq!(entry_state(&m("pwdAccountLockedTime", "20260101000000Z")), DISABLED);
         assert_eq!(entry_state(&HashMap::new()), ACTIVE);
+    }
+
+    /// `config` reads every directory key in one statement, keeps the code
+    /// defaults, and the sign-in path also gets the admin group in that read.
+    #[tokio::test]
+    async fn config_reads_all_directory_keys_in_one_go() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::query("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)").execute(&pool).await.unwrap();
+        for (k, v) in [
+            ("cfg_ldap_uri", "ldap://127.0.0.1:1"),
+            ("cfg_ldap_bind_dn", "cn=svc,dc=example,dc=org"),
+            ("cfg_oidc_admin_group", "platform-admins"),
+        ] {
+            sqlx::query("INSERT INTO settings (key, value) VALUES (?, ?)").bind(k).bind(v).execute(&pool).await.unwrap();
+        }
+        let c = config(&pool).await;
+        assert_eq!(c.uri, "ldap://127.0.0.1:1");
+        assert_eq!(c.bind_dn, "cn=svc,dc=example,dc=org");
+        assert_eq!(c.base, "dc=example,dc=org", "unset values keep the code defaults");
+        assert_eq!(c.users_dn, "ou=users");
+        assert_eq!(c.login_attr, "cn");
+        assert_eq!(c.bind_pw, "", "an unset secret stays empty");
+        let (cfg2, admin) = config_and_admin_group(&pool).await;
+        assert_eq!(cfg2.uri, c.uri);
+        assert_eq!(admin, "platform-admins");
     }
 }

@@ -41,6 +41,45 @@ recorded — LDAP cannot be queried per request, and the portal never *infers* a
 demotion from a record that is merely absent (the first version of the fix did,
 and logged everyone out).
 
+The per-request guard reads the session row and, in one statement, the registry
+row plus the account facts it decides on (blocked, local row and its group,
+owner, last directory role). It stays the only place that validates a session:
+revocation, role refresh and account state are still checked at every request.
+
+## Login latency and caches
+
+The directory and the identity provider dominate sign-in time; the portal's own
+work was reduced around them without weakening a check:
+
+- **Local password** — the stored hash is `scrypt` (`N=32768, r=8, p=1`, ~60 ms on
+  the CPU), so that KDF is the floor and is deliberately not lowered. A successful
+  sign-in does its writes — attempt reset, source bookkeeping, session registry
+  and session row — in one transaction, and the CSRF check and "already signed in"
+  redirect share one session read. Measured server time: ~61 ms p50.
+- **LDAP** — the bind is the floor (measured ~1.7–2.9 s on this box when the
+  directory verifies a password, ~25–50 ms network RTT). A name with no local row
+  still runs the throwaway KDF (same cost as a managed account's wrong password),
+  but on the blocking pool and concurrently with the directory bind, so the answer
+  costs `max(KDF, bind)` instead of their sum. Directory settings are read in one
+  statement; group import and quota stay as they were.
+- **SSO (OIDC)** — discovery metadata and the provider's JWKS are cached in memory
+  for 5 min (one network read each, ~120–220 ms and ~150–200 ms). Only a
+  complete 2xx discovery document is cached (a 4xx/5xx or incomplete answer is
+  never cached). An unknown `kid` — or a signature that fails against a cached
+  key, for a rotation under the same `kid` or a kid-less token — bypasses the
+  JWKS cache and refreshes once before refusing. The
+  resolved identity keeps its own 1 h cache in `sso_identities`, refreshed
+  fail-closed when stale. `state`, `nonce` and redirect URI stay single-use and
+  every token is verified on every callback (signature, issuer, audience, expiry,
+  nonce).
+- **Login page** — the CSRF token comes from the single provider fetch; the POST
+  uses `redirect: "manual"`, so there is no followed 302, no `/api/whoami` probe
+  and no second full page load. A 400 is reported as an expired session instead of
+  being retried silently, and the validated `next` target is restored. The server
+  re-encodes it for the `Location` header (visible ASCII; an accented path becomes
+  `%C3%A9`), and control characters or non-local targets fall back to `/` before
+  the session is committed.
+
 ## Local accounts
 
 Local user management is admin-only: create users, assign groups with quota/admin

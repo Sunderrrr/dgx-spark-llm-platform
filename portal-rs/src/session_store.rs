@@ -65,6 +65,37 @@ pub async fn save(pool: &SqlitePool, token: &str, data: &Map<String, Value>) -> 
     Ok(())
 }
 
+/// `save_session` inside a caller's transaction.
+///
+/// A sign-in groups its writes — registry row, this session row, attempt reset,
+/// source bookkeeping — into ONE commit: each commit is an fsync on this box,
+/// and the visible cost of a login is the number of them. Same TTLs and sweep as
+/// `save`.
+pub(crate) async fn save_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    token: &str,
+    data: &Map<String, Value>,
+) -> Result<(), sqlx::Error> {
+    let now = now_s();
+    let ttl = if data.contains_key("username") { lifetime() } else { ANONYMOUS_LIFETIME_S };
+    sqlx::query(
+        "INSERT INTO web_sessions (token_hash, data, expires_at, updated_at) VALUES (?,?,?,?) \
+         ON CONFLICT(token_hash) DO UPDATE SET data=excluded.data, expires_at=excluded.expires_at, updated_at=excluded.updated_at",
+    )
+    .bind(token_hash(token))
+    .bind(dumps(&Value::Object(data.clone())))
+    .bind(now + ttl)
+    .bind(now)
+    .execute(&mut **tx)
+    .await?;
+    let mut roll = [0u8; 1];
+    if getrandom::getrandom(&mut roll).is_ok() && roll[0] < 5 {
+        // ~2 %: same cue as `save`, inside the caller's transaction.
+        sqlx::query("DELETE FROM web_sessions WHERE expires_at<=?").bind(now).execute(&mut **tx).await?;
+    }
+    Ok(())
+}
+
 /// The emptied session (logout): no row.
 pub async fn delete(pool: &SqlitePool, token: &str) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM web_sessions WHERE token_hash=?").bind(token_hash(token)).execute(pool).await.map(|_| ())

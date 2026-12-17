@@ -3,9 +3,19 @@
 //! id_token checked (signature by the provider's JWKS, issuer, audience,
 //! expiry, nonce), then the identity resolved by the DIRECTORY, never taken
 //! from the token's editable claims.
+//!
+//! Discovery metadata and the signing keys are the two network reads made on
+//! every SSO sign-in; both are cached in memory for a bounded TTL (300 s). An
+//! unknown `kid`, or a signature that fails against a cached key (rotation under
+//! the same `kid`, kid-less token), forces a refresh once before refusing.
+//! Everything that decides whether a token is accepted — issuer, audience,
+//! expiry, nonce, signature — is still verified on every callback.
+use jsonwebtoken::jwk::{Jwk, JwkSet};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// `sso_client._UA`: some IdPs behind Cloudflare refuse non-browser agents.
 const UA: &str = "Mozilla/5.0 (DGX portal)";
@@ -19,30 +29,123 @@ pub struct Oidc {
     pub redirect_uri: String,
 }
 
-async fn setting(pool: &SqlitePool, name: &str, default: &str) -> String {
-    // Through the boundary: these keys are credentials as often as they are
-    // hosts, and a sealed value must not reach an LDAP bind or an SMTP login.
-    let v: Option<String> = crate::config_store::get(pool, &format!("cfg_{name}")).await;
-    v.filter(|v| !v.is_empty()).unwrap_or_else(|| default.to_string())
+/// The `cfg_*` values of the SSO section in ONE statement: six sequential point
+/// queries used to sit on both halves of every sign-in. Values are decrypted
+/// through the same `config_store` boundary as every other setting reader.
+async fn settings_of(pool: &SqlitePool, names: &[&str]) -> HashMap<String, String> {
+    let keys: Vec<String> = names.iter().map(|n| format!("cfg_{n}")).collect();
+    let placeholders = vec!["?"; keys.len()].join(",");
+    let sql = format!("SELECT key, value FROM settings WHERE key IN ({placeholders})");
+    let mut q = sqlx::query_as::<_, (String, String)>(&sql);
+    for k in &keys {
+        q = q.bind(k);
+    }
+    let mut out = HashMap::new();
+    for (k, v) in q.fetch_all(pool).await.unwrap_or_default() {
+        let v = crate::config_store::open_value(&v);
+        if !v.trim().is_empty() {
+            out.insert(k, v);
+        }
+    }
+    out
 }
 
 pub async fn config(pool: &SqlitePool) -> Option<Oidc> {
+    let m = settings_of(pool, &["oidc_metadata_url", "oidc_client_id", "oidc_client_secret", "oidc_admin_group", "oidc_redirect_uri"]).await;
+    let get = |name: &str, default: &str| m.get(&format!("cfg_{name}")).cloned().unwrap_or_else(|| default.to_string());
     let c = Oidc {
-        metadata_url: setting(pool, "oidc_metadata_url", "").await,
-        client_id: setting(pool, "oidc_client_id", "").await,
-        client_secret: setting(pool, "oidc_client_secret", "").await,
-        admin_group: setting(pool, "oidc_admin_group", "admins").await,
-        redirect_uri: setting(pool, "oidc_redirect_uri", "").await,
+        metadata_url: get("oidc_metadata_url", ""),
+        client_id: get("oidc_client_id", ""),
+        client_secret: get("oidc_client_secret", ""),
+        admin_group: get("oidc_admin_group", "admins"),
+        redirect_uri: get("oidc_redirect_uri", ""),
     };
     (!c.metadata_url.is_empty() && !c.client_id.is_empty() && !c.client_secret.is_empty()).then_some(c)
 }
 
-/// The provider's metadata (`_metadata`), {} when unreachable.
+/// How long a discovery document is reused without asking the provider.
+///
+/// Measured on this box: one metadata GET is ~120-220 ms, paid on `/login/sso`
+/// AND again on the callback. The endpoints it carries change rarely; five
+/// minutes bounds how long a moved endpoint could be used, and a failed fetch
+/// (non-2xx, invalid JSON, incomplete document) is never cached. Keyed by URL,
+/// so a newly configured provider is read at once.
+const METADATA_TTL: Duration = Duration::from_secs(300);
+static METADATA: Mutex<Option<(String, Instant, Value)>> = Mutex::new(None);
+
+/// Only a complete 2xx discovery document is worth caching: a maintenance page
+/// or a 200 JSON error body must not poison the cache for [`METADATA_TTL`].
+fn cacheable_metadata(v: &Value) -> bool {
+    ["authorization_endpoint", "token_endpoint", "jwks_uri"]
+        .iter()
+        .all(|k| v.get(*k).and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty()))
+}
+
+/// The provider's metadata (`_metadata`), {} when unreachable or not a complete
+/// discovery document. Cached for [`METADATA_TTL`] per URL; a failed fetch
+/// leaves the cache untouched.
 pub async fn metadata(url: &str) -> Value {
+    let cached = {
+        let g = METADATA.lock().unwrap_or_else(|e| e.into_inner());
+        g.as_ref()
+            .filter(|(u, at, v)| u == url && at.elapsed() < METADATA_TTL && cacheable_metadata(v))
+            .map(|(_, _, v)| v.clone())
+    };
+    match cached {
+        Some(v) => v,
+        None => {
+            let fresh = metadata_inner(url).await;
+            if cacheable_metadata(&fresh) {
+                *METADATA.lock().unwrap_or_else(|e| e.into_inner()) = Some((url.to_string(), Instant::now(), fresh.clone()));
+                fresh
+            } else {
+                json!({})
+            }
+        }
+    }
+}
+
+async fn metadata_inner(url: &str) -> Value {
     match crate::sidecars::http().get(url).header(reqwest::header::USER_AGENT, UA).timeout(Duration::from_secs(15)).send().await {
-        Ok(r) => r.json().await.unwrap_or_else(|_| json!({})),
+        // Like `fetch_jwks`: a 4xx/5xx error body is not metadata.
+        Ok(r) if r.status().is_success() => r.json().await.unwrap_or_else(|_| json!({})),
+        Ok(_) => json!({}),
         Err(_) => json!({}),
     }
+}
+
+/// How long a fetched JWKS is reused without asking the provider.
+///
+/// One JWKS GET is ~150-200 ms on every callback. Five minutes bounds how long
+/// a retired signing key would still be accepted; an unknown `kid` or a
+/// signature that fails against a cached key bypasses the cache and refreshes
+/// immediately, so a rotation takes effect on the first token signed with the
+/// new key. Keyed by `jwks_uri`.
+const JWKS_TTL: Duration = Duration::from_secs(300);
+static JWKS: Mutex<Option<(String, Instant, JwkSet)>> = Mutex::new(None);
+
+async fn fetch_jwks(uri: &str) -> Result<JwkSet, String> {
+    let r = crate::sidecars::http().get(uri).header(reqwest::header::USER_AGENT, UA).timeout(Duration::from_secs(15)).send().await.map_err(|e| e.to_string())?;
+    if !r.status().is_success() {
+        return Err(format!("jwks endpoint HTTP {}", r.status().as_u16()));
+    }
+    r.json::<JwkSet>().await.map_err(|e| e.to_string())
+}
+
+/// The provider's key set and whether it came from the cache (false when this
+/// call fetched it); `force_refresh` is the key-rotation path.
+async fn jwks_for(uri: &str, force_refresh: bool) -> Result<(JwkSet, bool), String> {
+    if !force_refresh {
+        let g = JWKS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((u, at, set)) = g.as_ref() {
+            if u == uri && at.elapsed() < JWKS_TTL {
+                return Ok((set.clone(), true));
+            }
+        }
+    }
+    let set = fetch_jwks(uri).await?;
+    *JWKS.lock().unwrap_or_else(|e| e.into_inner()) = Some((uri.to_string(), Instant::now(), set.clone()));
+    Ok((set, false))
 }
 
 /// `secrets.token_urlsafe(n)`.
@@ -101,28 +204,331 @@ pub async fn exchange(md: &Value, c: &Oidc, code: &str, redirect_uri: &str, nonc
 }
 
 async fn verify_id_token(md: &Value, c: &Oidc, id_token: &str, nonce: &str) -> Result<Value, String> {
-    use jsonwebtoken::{decode, decode_header, jwk::JwkSet, Algorithm, DecodingKey, Validation};
+    use jsonwebtoken::errors::ErrorKind;
+    use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
     let header = decode_header(id_token).map_err(|e| e.to_string())?;
-    let jwks_uri = md.get("jwks_uri").and_then(Value::as_str).ok_or("no jwks_uri")?;
-    let set: JwkSet = crate::sidecars::http().get(jwks_uri).header(reqwest::header::USER_AGENT, UA).timeout(Duration::from_secs(15)).send().await.map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
-    let jwk = match &header.kid {
-        Some(kid) => set.find(kid),
-        None => set.keys.first(),
-    }
-    .ok_or("no matching key")?;
-    let key = DecodingKey::from_jwk(jwk).map_err(|e| e.to_string())?;
     if !matches!(header.alg, Algorithm::RS256 | Algorithm::RS384 | Algorithm::RS512 | Algorithm::ES256 | Algorithm::ES384 | Algorithm::PS256) {
         return Err("unexpected id_token algorithm".into());
     }
+    let jwks_uri = md.get("jwks_uri").and_then(Value::as_str).ok_or("no jwks_uri")?;
+    let pick = |s: &JwkSet| match &header.kid {
+        Some(kid) => s.find(kid).cloned(),
+        None => s.keys.first().cloned(),
+    };
+    let (cached_set, cached) = jwks_for(jwks_uri, false).await?;
+    let mut from_cache = cached;
+    let jwk = match pick(&cached_set) {
+        Some(k) => k,
+        None => {
+            // Key rotation: the cached set does not know this kid. Ask the
+            // provider once, immediately, before refusing the token.
+            let (fresh, fresh_was_cached) = jwks_for(jwks_uri, true).await?;
+            from_cache = fresh_was_cached;
+            pick(&fresh).ok_or("no matching key")?
+        }
+    };
     let mut v = Validation::new(header.alg);
     v.set_audience(&[&c.client_id]);
     if let Some(iss) = md.get("issuer").and_then(Value::as_str) {
         v.set_issuer(&[iss]);
     }
     v.leeway = 120;
-    let data = decode::<Value>(id_token, &key, &v).map_err(|e| e.to_string())?;
-    if data.claims.get("nonce").and_then(Value::as_str) != Some(nonce) {
+    let decode_with = |jwk: &Jwk| -> Result<Value, jsonwebtoken::errors::Error> {
+        let key = DecodingKey::from_jwk(jwk)?;
+        decode::<Value>(id_token, &key, &v).map(|data| data.claims)
+    };
+    let claims = match decode_with(&jwk) {
+        Ok(claims) => claims,
+        Err(e) if matches!(e.kind(), ErrorKind::InvalidSignature) && from_cache => {
+            // A cached signing key can be stale: the provider may rotate the
+            // key under the same `kid`, or a kid-less token may now use another
+            // key. Refresh once and retry; a second failure is returned
+            // (fail-closed), never retried in a loop.
+            let (fresh, _) = jwks_for(jwks_uri, true).await?;
+            let retry_jwk = pick(&fresh).ok_or("no matching key")?;
+            decode_with(&retry_jwk).map_err(|e| e.to_string())?
+        }
+        Err(e) => return Err(e.to_string()),
+    };
+    if claims.get("nonce").and_then(Value::as_str) != Some(nonce) {
         return Err("nonce mismatch".into());
     }
-    Ok(data.claims)
+    Ok(claims)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    /// The metadata and JWKS caches are one-slot process-wide caches keyed by
+    /// URL. Tests use unique URLs, but a single slot means two cache tests
+    /// running at once would evict each other's entry; serialize them.
+    static CACHE_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    /// Serve one fixed JSON body on a local port, counting requests. The port
+    /// is unique per test (OS-assigned) so the process-wide caches cannot
+    /// collide between tests.
+    async fn serve_json(body: &'static str) -> (String, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let counter = hits.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else { break };
+                counter.fetch_add(1, Ordering::SeqCst);
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let _ = sock.read(&mut buf).await;
+                    let resp = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", body.len(), body);
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+        (format!("http://{addr}"), hits)
+    }
+
+    /// Mutable `(status, body)` JSON responder on a unique port, so a test can
+    /// change the provider's answer between two calls.
+    async fn serve_switching(status: u16, body: &str) -> (String, Arc<AtomicUsize>, Arc<std::sync::Mutex<(u16, String)>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let state = Arc::new(std::sync::Mutex::new((status, body.to_string())));
+        let (counter, current) = (hits.clone(), state.clone());
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else { break };
+                counter.fetch_add(1, Ordering::SeqCst);
+                let (code, payload) = {
+                    let g = current.lock().unwrap_or_else(|e| e.into_inner());
+                    (g.0, g.1.clone())
+                };
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let _ = sock.read(&mut buf).await;
+                    let resp = format!(
+                        "HTTP/1.1 {code} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                        payload.len(),
+                        payload
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+        (format!("http://{addr}"), hits, state)
+    }
+
+    fn discovery_body(base: &str) -> String {
+        json!({
+            "issuer": "http://example.org",
+            "authorization_endpoint": format!("{base}/authorize"),
+            "token_endpoint": format!("{base}/token"),
+            "jwks_uri": format!("{base}/jwks"),
+        })
+        .to_string()
+    }
+
+    /// Discovery is fetched once, not on every sign-in: the second call is
+    /// answered from memory even though the provider would now be unreachable.
+    #[tokio::test]
+    async fn discovery_is_cached_per_url() {
+        let _guard = CACHE_TESTS.lock().await;
+        let (base, hits) = serve_json(r#"{"issuer":"http://example.org","authorization_endpoint":"http://example.org/authorize","token_endpoint":"http://example.org/token","jwks_uri":"http://example.org/jwks"}"#).await;
+        let url = format!("{base}/.well-known/openid-configuration");
+        let first = metadata(&url).await;
+        let second = metadata(&url).await;
+        assert_eq!(first["issuer"], "http://example.org");
+        assert_eq!(second["issuer"], "http://example.org");
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "discovery must be fetched once, not on every call");
+    }
+
+    /// A failed discovery is not cached: the next call retries the provider.
+    #[tokio::test]
+    async fn a_failed_discovery_is_not_cached() {
+        let _guard = CACHE_TESTS.lock().await;
+        // Nothing listens on port 1: the fetch returns {}, twice (never cached).
+        let url = "http://127.0.0.1:1/.well-known/openid-configuration";
+        assert_eq!(metadata(&url).await, json!({}));
+        assert_eq!(metadata(&url).await, json!({}));
+    }
+
+    /// A 5xx discovery answer is not metadata and is not cached: the next call
+    /// asks the provider again, and a 200 document is then fetched and cached.
+    #[tokio::test]
+    async fn a_non_2xx_discovery_is_not_cached() {
+        let _guard = CACHE_TESTS.lock().await;
+        let (base, hits, state) = serve_switching(500, r#"{"error":"maintenance"}"#).await;
+        let url = format!("{base}/.well-known/openid-configuration");
+        assert_eq!(metadata(&url).await, json!({}), "a 500 JSON error body must not be treated as metadata");
+        *state.lock().unwrap() = (200, discovery_body(&base));
+        let ok = metadata(&url).await;
+        assert_eq!(ok["issuer"], "http://example.org");
+        assert_eq!(hits.load(Ordering::SeqCst), 2, "the failed discovery must be fetched again");
+        assert_eq!(metadata(&url).await["issuer"], "http://example.org");
+        assert_eq!(hits.load(Ordering::SeqCst), 2, "the successful discovery is cached");
+    }
+
+    /// A 200 body that is not a complete discovery document (an error payload, a
+    /// proxy page) is not cached either.
+    #[tokio::test]
+    async fn an_incomplete_200_discovery_is_not_cached() {
+        let _guard = CACHE_TESTS.lock().await;
+        let (base, hits, state) = serve_switching(200, r#"{"error":"temporarily unavailable"}"#).await;
+        let url = format!("{base}/.well-known/openid-configuration");
+        assert_eq!(metadata(&url).await, json!({}));
+        assert_eq!(metadata(&url).await, json!({}));
+        assert_eq!(hits.load(Ordering::SeqCst), 2, "an incomplete 200 document must not be cached");
+        *state.lock().unwrap() = (200, discovery_body(&base));
+        assert_eq!(metadata(&url).await["issuer"], "http://example.org");
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
+    }
+
+    /// The JWKS is cached, and `force_refresh` bypasses the cache: that is the
+    /// key-rotation path an unknown `kid` takes.
+    #[tokio::test]
+    async fn jwks_is_cached_and_can_be_forced_to_refresh() {
+        let _guard = CACHE_TESTS.lock().await;
+        let body = r#"{"keys":[{"kty":"RSA","kid":"k1","use":"sig","alg":"RS256","n":"AQAB","e":"AQAB"}]}"#;
+        let (base, hits) = serve_json(body).await;
+        let uri = format!("{base}/jwks");
+        let (first, first_cached) = jwks_for(&uri, false).await.unwrap();
+        let (second, second_cached) = jwks_for(&uri, false).await.unwrap();
+        assert!(!first_cached);
+        assert!(second_cached);
+        assert_eq!(first.keys.len(), 1);
+        assert_eq!(second.keys[0].common.key_id.as_deref(), Some("k1"));
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "a fresh JWKS must not be fetched twice");
+        let (forced, forced_cached) = jwks_for(&uri, true).await.unwrap();
+        assert!(!forced_cached);
+        assert_eq!(forced.keys.len(), 1);
+        assert_eq!(hits.load(Ordering::SeqCst), 2, "force_refresh must ask the provider again");
+    }
+
+    /// A test ES256 signing key and its JWKS member. Keys are generated at
+    /// runtime (nothing private is checked into the tree).
+    struct TestKey {
+        signing_der: Vec<u8>,
+        jwk: Value,
+        kid: Option<String>,
+    }
+
+    fn new_es256_key(kid: Option<&str>) -> TestKey {
+        use base64::Engine;
+        use p256::ecdsa::SigningKey;
+        use p256::pkcs8::EncodePrivateKey;
+        let mut seed = [0u8; 32];
+        getrandom::getrandom(&mut seed).unwrap();
+        let signing = SigningKey::from_slice(&seed).unwrap();
+        let point = signing.verifying_key().to_encoded_point(false);
+        let raw = point.as_bytes();
+        assert_eq!(raw.len(), 65);
+        let b64 = |b: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b);
+        let der = signing.to_pkcs8_der().unwrap();
+        let mut jwk = json!({
+            "kty": "EC", "crv": "P-256", "use": "sig", "alg": "ES256",
+            "x": b64(&raw[1..33]), "y": b64(&raw[33..65]),
+        });
+        if let Some(k) = kid {
+            jwk["kid"] = json!(k);
+        }
+        TestKey { signing_der: der.as_bytes().to_vec(), jwk, kid: kid.map(str::to_string) }
+    }
+
+    fn jwks_body(keys: &[&TestKey]) -> String {
+        json!({"keys": keys.iter().map(|k| k.jwk.clone()).collect::<Vec<_>>()}).to_string()
+    }
+
+    fn id_token_with_exp(key: &TestKey, nonce: &str, exp: i64) -> String {
+        let now = crate::clock::now_s() as i64;
+        let claims = json!({
+            "iss": "http://example.org", "sub": "alice", "aud": "client",
+            "exp": exp, "iat": now, "nonce": nonce,
+        });
+        let mut header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::ES256);
+        header.kid = key.kid.clone();
+        jsonwebtoken::encode(&header, &claims, &jsonwebtoken::EncodingKey::from_ec_der(&key.signing_der)).unwrap()
+    }
+
+    fn id_token(key: &TestKey, nonce: &str) -> String {
+        id_token_with_exp(key, nonce, (crate::clock::now_s() as i64) + 300)
+    }
+
+    fn test_oidc() -> Oidc {
+        Oidc {
+            metadata_url: "http://example.org/.well-known/openid-configuration".into(),
+            client_id: "client".into(),
+            client_secret: "secret".into(),
+            admin_group: "admins".into(),
+            redirect_uri: "http://example.org/api/oauth2-redirect".into(),
+        }
+    }
+
+    /// A key rotated under the SAME `kid`: the cached set still finds the old
+    /// key, so only the signature failure reveals it. The verifier must refresh
+    /// the JWKS once and retry, then fail closed without looping.
+    #[tokio::test]
+    async fn a_cached_key_signature_failure_refreshes_the_jwks_once() {
+        let _guard = CACHE_TESTS.lock().await;
+        let old = new_es256_key(Some("k1"));
+        let new = new_es256_key(Some("k1"));
+        let (base, hits, state) = serve_switching(200, &jwks_body(&[&old])).await;
+        let md = json!({"issuer": "http://example.org", "jwks_uri": format!("{base}/jwks")});
+        let c = test_oidc();
+        let first = verify_id_token(&md, &c, &id_token(&old, "n1"), "n1").await.expect("old key verifies");
+        assert_eq!(first["sub"], "alice");
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+        *state.lock().unwrap() = (200, jwks_body(&[&new]));
+        let second = verify_id_token(&md, &c, &id_token(&new, "n2"), "n2").await.expect("rotated key under the same kid verifies");
+        assert_eq!(second["nonce"], "n2");
+        assert_eq!(hits.load(Ordering::SeqCst), 2, "exactly one forced refresh after the signature failure");
+
+        verify_id_token(&md, &c, &id_token(&new, "n3"), "n3").await.unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 2, "the refreshed set is cached for the next token");
+
+        let rogue = new_es256_key(Some("k1"));
+        assert!(verify_id_token(&md, &c, &id_token(&rogue, "n4"), "n4").await.is_err());
+        assert_eq!(hits.load(Ordering::SeqCst), 3, "one refresh attempt, then refusal: no refresh loop");
+    }
+
+    /// A kid-less token selects `keys.first()`; after a rotation the cached
+    /// first key fails the signature and the same one-shot refresh applies.
+    #[tokio::test]
+    async fn a_kidless_token_refreshes_a_rotated_first_key() {
+        let _guard = CACHE_TESTS.lock().await;
+        let old = new_es256_key(None);
+        let new = new_es256_key(None);
+        let (base, hits, state) = serve_switching(200, &jwks_body(&[&old])).await;
+        let md = json!({"issuer": "http://example.org", "jwks_uri": format!("{base}/jwks")});
+        let c = test_oidc();
+        verify_id_token(&md, &c, &id_token(&old, "n1"), "n1").await.expect("old kid-less key verifies");
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+        *state.lock().unwrap() = (200, jwks_body(&[&new]));
+        let claims = verify_id_token(&md, &c, &id_token(&new, "n2"), "n2").await.expect("kid-less rotated key verifies");
+        assert_eq!(claims["nonce"], "n2");
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+    }
+
+    /// Only a signature failure refreshes the keys: an expired token signed by
+    /// a cached key is refused without asking the provider again.
+    #[tokio::test]
+    async fn an_expired_token_does_not_refresh_the_jwks() {
+        let _guard = CACHE_TESTS.lock().await;
+        let key = new_es256_key(Some("k1"));
+        let (base, hits, _state) = serve_switching(200, &jwks_body(&[&key])).await;
+        let md = json!({"issuer": "http://example.org", "jwks_uri": format!("{base}/jwks")});
+        let c = test_oidc();
+        verify_id_token(&md, &c, &id_token(&key, "n1"), "n1").await.unwrap();
+        let expired = id_token_with_exp(&key, "n1", (crate::clock::now_s() as i64) - 3600);
+        assert!(verify_id_token(&md, &c, &expired, "n1").await.is_err());
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "a non-signature failure must not refresh the JWKS");
+    }
 }

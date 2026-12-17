@@ -69,6 +69,18 @@
   contrôle ou sort du site, avant toute ouverture de session. CSRF, révocation de session, rôle relu en
   base, journal d'audit, verrouillage après six échecs, validation
   `state`/`nonce`/`redirect_uri` et attributs de cookie sont inchangés.
+- **Classement — bascule de période instantanée** : le classement ne relit plus
+  tous les `LiteLLM_SpendLogs` à chaque changement de période. Un rollup
+  (`ranking_rollup`, buckets horaires UTC) et une table de frontière exacte
+  (`ranking_events`) sont maintenus par trigger dans la base LiteLLM, avec
+  auto-installation, rattrapage initial reprenable par tranches d'une heure
+  (sans bloquer les écritures LiteLLM) et vérification périodique ; les objets
+  sont créés dans le schéma de `LiteLLM_SpendLogs` et les lignes de rollup
+  réduites à zéro sont supprimées. Le calcul direct reste le repli et la
+  référence de parité. Les bascules
+  Jour/Semaine/Mois/Année/Tout passent de ~0,06–10 s à ~10–20 ms (p95 ≤20 ms),
+  à sémantique identique (métriques, groupes, filtre modèle, tendance/delta,
+  coût/cache, anonymat, quotas admin, fuseau local).
 - **Dépendances — RSA 0.10** : `rsa` passe de 0.9 à 0.10 (RustCrypto) :
   exponentiation modulaire à temps constant (`crypto-bigint`), rejet implicite
   PKCS#1 v1.5, zéroisation des paramètres secrets et composants privés retirés

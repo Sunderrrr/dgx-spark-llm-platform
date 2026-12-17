@@ -1,8 +1,11 @@
 //! Pure figures of the leaderboard (page /ranking), ported from dgx-portal/ranking.py.
 //!
 //! The leaderboard reads LiteLLM's SpendLogs (Postgres, `spend.rs`) and the
-//! portal's accounts (SQLite). Rules carried over, the arithmetic ones locked
-//! by the tests below:
+//! portal's accounts (SQLite). A trigger-maintained rollup (`ranking/rollup.rs`)
+//! answers the common case in milliseconds; the direct SpendLogs computation
+//! (`ranking/fallback.rs`) stays as the reference path and fallback. Both feed
+//! the same aggregation below, so the rules carried over, the arithmetic ones
+//! locked by the tests below, hold for both:
 //!   - the ranked figure depends on the metric (`_metric_value`);
 //!   - an average (`per_request`) has no share of the total;
 //!   - a row with no previous value has no delta (never a division by zero);
@@ -13,13 +16,21 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use chrono::{Datelike, NaiveDate};
+use chrono::NaiveDate;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use crate::db::Database;
 use crate::AppState;
 use crate::spend;
+
+mod fallback;
+mod prices;
+mod rollup;
+mod sql;
+use prices::PriceBook;
+use sql::{iso, local_today, owner_of, spend_cache_sql, DetailRow, Fetched};
+pub use rollup::spawn_rollup_setup;
 
 /// Periods and their labels (ranking.PERIOD_LABELS / PREV_LABELS).
 pub const PERIODS: [&str; 5] = ["day", "week", "month", "year", "all"];
@@ -112,62 +123,6 @@ pub async fn prices(db: &Database) -> Value {
     })
 }
 
-mod prices;
-use prices::PriceBook;
-
-/// One integer token count read from a SpendLogs JSON path, guarding the cast.
-///
-/// A single row whose usage block holds a non-numeric scalar (a string, a
-/// boolean, a malformed value) would make PostgreSQL abort the whole
-/// aggregation on `::bigint`, and the leaderboard would silently blank for
-/// everyone. `substring(… FROM '^…$')` validates and extracts in one pass, so
-/// each JSON path is traversed once per field. Only a plain non-negative
-/// number is read — JSON numbers may render as `12.0`, hence the optional
-/// decimal part, and more than 18 integer digits could overflow `bigint` —
-/// anything else is NULL and counts 0.
-fn spend_token_sql(path: &str) -> String {
-    format!("COALESCE(substring(({path}) FROM '^([0-9]{{1,18}}(\\.[0-9]+)?)$')::numeric::bigint, 0)")
-}
-
-/// Cache tokens of one SpendLogs row, as LiteLLM's custom-pricing helper reads
-/// them for OpenAI-compatible providers (all our routes: `openai/` and
-/// `hosted_vllm/`): prompt_tokens already includes cache reads and cache
-/// creations. The top-level `cache_*_input_tokens` fields are the fallback for
-/// usage blocks that carry them directly; `GREATEST` keeps a non-zero value
-/// from either shape (a row can carry both with the same count).
-fn spend_cache_sql() -> (String, String) {
-    let read = format!(
-        "GREATEST({}, {})",
-        spend_token_sql("metadata->'usage_object'->'prompt_tokens_details'->>'cached_tokens'"),
-        spend_token_sql("metadata->'usage_object'->>'cache_read_input_tokens'"),
-    );
-    let creation = format!(
-        "GREATEST({}, {}, {})",
-        spend_token_sql("metadata->'usage_object'->'prompt_tokens_details'->>'cache_write_tokens'"),
-        spend_token_sql("metadata->'usage_object'->'prompt_tokens_details'->>'cache_creation_tokens'"),
-        spend_token_sql("metadata->'usage_object'->>'cache_creation_input_tokens'"),
-    );
-    (read, creation)
-}
-
-/// `ranking_inner`'s row: (bucket, key, model_group, actual model, prompt,
-/// completion, cache reads, cache creations, regular input, requests).
-type RankingRow = (
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<i64>,
-    Option<i64>,
-    i64,
-    i64,
-    i64,
-    i64,
-);
-/// `user_detail`'s row: (day, model_group, actual model, prompt, completion,
-/// cache reads, cache creations, regular input, requests).
-type DetailRow = (String, Option<String>, Option<String>, Option<i64>, Option<i64>, i64, i64, i64, i64);
-
 /// Python's round(x, n): the correctly rounded decimal of the exact binary
 /// value, ties to even. Rust's `{:.n}` formatting does exactly that (checked
 /// on 0.25, 2.675, 1.005 and the live averages), a multiply-and-round does not.
@@ -229,78 +184,6 @@ impl Agg {
     }
 }
 
-/// The period's window, computed by Postgres in local wall-clock time exactly
-/// as ranking._window does with Python's aware datetimes.
-struct Window {
-    cur_utc: String,
-    prev_utc: String,
-    buckets: Vec<String>,
-    bucket_sql: &'static str,
-}
-
-async fn window(pool: &PgPool, period: &str, tz: &str) -> Result<Window, sqlx::Error> {
-    let (cur, prev) = match period {
-        "week" => ("l - interval '7 days'", "l - interval '14 days'"),
-        "month" => ("l - interval '30 days'", "l - interval '60 days'"),
-        "year" => (
-            "date_trunc('month', l) - interval '11 months'",
-            "date_trunc('month', l) - interval '23 months'",
-        ),
-        "all" => (
-            "date_trunc('month', COALESCE((SELECT MIN(\"startTime\") FROM \"LiteLLM_SpendLogs\")::date, l::date)::timestamp)",
-            "date_trunc('month', COALESCE((SELECT MIN(\"startTime\") FROM \"LiteLLM_SpendLogs\")::date, l::date)::timestamp)",
-        ),
-        _ => ("date_trunc('day', l)", "date_trunc('day', l) - interval '1 day'"),
-    };
-    let sql = format!(
-        "WITH n AS (SELECT (now() AT TIME ZONE $1) AS l), w AS (SELECT l, {cur} AS cur, {prev} AS prev FROM n) \
-         SELECT ((cur AT TIME ZONE $1) AT TIME ZONE 'UTC')::text, ((prev AT TIME ZONE $1) AT TIME ZONE 'UTC')::text, \
-         l::date::text, cur::date::text FROM w"
-    );
-    let (cur_utc, prev_utc, today, cur_date): (String, String, String, String) =
-        sqlx::query_as(&sql).bind(tz).fetch_one(pool).await?;
-    let parse = |d: &str| NaiveDate::parse_from_str(d, "%Y-%m-%d").unwrap_or_default();
-    let today = parse(&today);
-    let days = |n: i64| -> Vec<String> {
-        (0..n).rev().map(|i| (today - chrono::Duration::days(i)).format("%Y-%m-%d").to_string()).collect()
-    };
-    let (buckets, bucket_sql) = match period {
-        "week" => (days(7), "day"),
-        "month" => (days(30), "day"),
-        "year" | "all" => {
-            let start = parse(&cur_date);
-            let mut out = Vec::new();
-            let (mut y, mut m) = (start.year(), start.month());
-            while (y, m) <= (today.year(), today.month()) {
-                out.push(format!("{y:04}-{m:02}-01"));
-                m += 1;
-                if m > 12 {
-                    m = 1;
-                    y += 1;
-                }
-            }
-            (out, "month")
-        }
-        _ => ((0..24).map(|h| h.to_string()).collect(), "hour"),
-    };
-    let bucket_sql = match bucket_sql {
-        "hour" => "EXTRACT(HOUR FROM ((\"startTime\" AT TIME ZONE 'UTC') AT TIME ZONE $1))::int",
-        "month" => "date_trunc('month', ((\"startTime\" AT TIME ZONE 'UTC') AT TIME ZONE $1))::date",
-        _ => "((\"startTime\" AT TIME ZONE 'UTC') AT TIME ZONE $1)::date",
-    };
-    Ok(Window { cur_utc, prev_utc, buckets, bucket_sql })
-}
-
-/// Who a key belongs to, or None for the proxy's own keys (skipped).
-fn owner_of(api_key: &Option<String>, umap: &HashMap<String, String>) -> Option<String> {
-    match api_key {
-        Some(k) if spend::NON_USER_KEYS.contains(&k.as_str()) => None,
-        Some(k) => Some(umap.get(k).cloned().unwrap_or_else(|| "unknown".to_string())),
-        // Python: None is not in _NON_USER_KEYS, umap.get(None) → 'unknown'.
-        None => Some("unknown".to_string()),
-    }
-}
-
 /// ranking.ranking_full: the ranking of a period, its total, average, models.
 pub async fn ranking_full(
     db: &Database,
@@ -320,7 +203,11 @@ pub async fn ranking_full(
         "prices": price,
     });
     let Some(pool) = pool else { return empty };
-    match ranking_inner(db, pool, period, me, metric, model, by, &price).await {
+    if rollup::enabled() {
+        rollup::ensure_started(pool);
+    }
+    let fast = rollup::enabled() && rollup::is_ready();
+    match ranking_inner(db, pool, period, me, metric, model, by, &price, fast).await {
         Ok(v) => v,
         // Any failure answers the empty ranking, as the Flask version does.
         Err(_) => empty,
@@ -337,48 +224,37 @@ async fn ranking_inner(
     model: Option<&str>,
     by: &str,
     price: &Value,
+    fast: bool,
 ) -> Result<Value, sqlx::Error> {
     let tz = spend::local_tz();
-    let w = window(pool, period, &tz).await?;
+    let w = sql::window(pool, period, &tz).await?;
     let umap = spend::key_user_map(pool).await;
     let known = db.known_accounts().await;
-    let model_sql = if model.is_some() { " AND model_group = $3" } else { "" };
     let book = PriceBook::load(db, price).await;
 
-    // Current period, per bucket, key AND model. The actual model is carried
-    // beside the public `model_group` so the reference cost can follow the model
-    // that was really called (an `auto-model` request bills the served model).
-    // The materialized raw CTE extracts the cache counts once per SpendLogs row
-    // (without MATERIALIZED the planner inlines it and evaluates each JSON
-    // path/regex twice: once for the cache sums and once for `pr`), then
-    // Postgres aggregates in ranking.py's order, so ties come out as they do in
-    // Flask. `pr` is the regular input clamped per row before summing: a
-    // malformed row whose cache counts exceed its prompt must not reduce
-    // another row's billable input. `p` stays the full prompt total displayed.
-    let (cache_read_sql, cache_creation_sql) = spend_cache_sql();
-    let sql = format!(
-        "WITH raw AS MATERIALIZED (\
-         SELECT api_key, model_group, model, prompt_tokens, completion_tokens, status, \
-         {cached} AS cached, {creation} AS creation, {b} AS b \
-         FROM \"LiteLLM_SpendLogs\" WHERE \"startTime\" >= $2::timestamp{model_sql}) \
-         SELECT b::text, api_key, model_group, model, p::bigint, c::bigint, cr::bigint, cc::bigint, pr::bigint, n FROM (\
-         SELECT b, api_key, model_group, model, SUM(prompt_tokens) AS p, SUM(completion_tokens) AS c, \
-         SUM(cached)::bigint AS cr, SUM(creation)::bigint AS cc, \
-         SUM(GREATEST(COALESCE(prompt_tokens,0) - cached - creation, 0))::bigint AS pr, \
-         COUNT(*) FILTER (WHERE status = 'success') AS n \
-         FROM raw GROUP BY b, api_key, model_group, model) s",
-        b = w.bucket_sql,
-        cached = cache_read_sql,
-        creation = cache_creation_sql,
-    );
-    let mut q = sqlx::query_as::<_, RankingRow>(&sql)
-        .bind(&tz)
-        .bind(&w.cur_utc);
-    if let Some(m) = model {
-        q = q.bind(m);
+    // Fast path: the trigger-maintained Postgres rollup. It requires a display
+    // zone whose UTC offset is a whole number of hours so one UTC hour maps
+    // wholly into one local hour/day/month; a fractional-hour zone falls back to
+    // the direct computation rather than mis-bucketing the trend. Any rollup
+    // failure also falls back, never blanking the leaderboard.
+    let mut fetched: Option<Fetched> = None;
+    if fast && w.tz_whole_hour {
+        match rollup::fetch(pool, &w, period, &tz, model).await {
+            Ok(f) => fetched = Some(f),
+            Err(e) => {
+                tracing::warn!("ranking rollup query failed, using direct path: {e}");
+                rollup::mark_not_ready();
+                rollup::ensure_started(pool);
+            }
+        }
     }
+    let Fetched { current, previous, models } = match fetched {
+        Some(f) => f,
+        None => fallback::fetch(pool, &w, period, &tz, model).await?,
+    };
+
     let mut agg: Ordered<Agg> = Ordered::default();
-    for (b, api_key, mdl, actual, p, c, cached, created, regular, n) in q.fetch_all(pool).await? {
+    for (b, api_key, mdl, actual, p, c, cached, created, regular, n) in current {
         let Some(u) = owner_of(&api_key, &umap) else { continue };
         let (p, c) = (p.unwrap_or(0), c.unwrap_or(0));
         let a = agg.entry(&u);
@@ -399,38 +275,16 @@ async fn ranking_inner(
 
     // Previous period, same metric and model; « depuis le début » has none.
     let mut prev: Ordered<[i64; 3]> = Ordered::default();
-    if period != "all" {
-        let sql = format!(
-            "SELECT api_key, SUM(COALESCE(prompt_tokens,0))::bigint, SUM(COALESCE(completion_tokens,0))::bigint, \
-             COUNT(*) FILTER (WHERE status = 'success') FROM \"LiteLLM_SpendLogs\" \
-             WHERE \"startTime\" >= $1::timestamp AND \"startTime\" < $2::timestamp{} GROUP BY api_key",
-            if model.is_some() { " AND model_group = $3" } else { "" }
-        );
-        let mut q = sqlx::query_as::<_, (Option<String>, Option<i64>, Option<i64>, i64)>(&sql)
-            .bind(&w.prev_utc)
-            .bind(&w.cur_utc);
-        if let Some(m) = model {
-            q = q.bind(m);
-        }
-        for (api_key, p, c, n) in q.fetch_all(pool).await? {
-            let Some(u) = owner_of(&api_key, &umap) else { continue };
-            let e = prev.entry(&u);
-            e[0] += p.unwrap_or(0);
-            e[1] += c.unwrap_or(0);
-            e[2] += n;
-        }
+    for (api_key, p, c, n) in previous {
+        let Some(u) = owner_of(&api_key, &umap) else { continue };
+        let e = prev.entry(&u);
+        e[0] += p.unwrap_or(0);
+        e[1] += c.unwrap_or(0);
+        e[2] += n;
     }
 
     // Models seen over the period, for the filter (never filtered itself).
-    let seen: Vec<(Option<String>, i64, Option<i64>)> = sqlx::query_as(
-        "SELECT model_group, COUNT(*) FILTER (WHERE status = 'success'), \
-         SUM(COALESCE(prompt_tokens,0) + COALESCE(completion_tokens,0))::bigint FROM \"LiteLLM_SpendLogs\" \
-         WHERE \"startTime\" >= $1::timestamp AND model_group IS NOT NULL AND model_group != '' GROUP BY model_group",
-    )
-    .bind(&w.cur_utc)
-    .fetch_all(pool)
-    .await?;
-    let mut models: Vec<(String, i64, i64)> = seen
+    let mut models: Vec<(String, i64, i64)> = models
         .into_iter()
         .filter(|(_, n, _)| *n > 0)
         .map(|(m, n, t)| (m.unwrap_or_default(), n, t.unwrap_or(0)))
@@ -609,20 +463,14 @@ pub async fn ranking_for_viewer(state: &AppState, period: &str, metric: &str, by
 }
 
 static QUOTA_CACHE: std::sync::Mutex<Option<(std::time::Instant, HashMap<String, Value>)>> = std::sync::Mutex::new(None);
+static QUOTA_REFRESHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Python's `round(x, 1)`: the decimal nearest to the double, ties to even.
 fn round1(x: f64) -> f64 {
     format!("{x:.1}").parse().unwrap_or(x)
 }
 
-/// `ranking.quotas()`: {account: percent of its LiteLLM budget used, None when
-/// unlimited}. One /user/list call, cached 30 s like the Flask version.
-async fn quota_shares(state: &AppState) -> HashMap<String, Value> {
-    if let Some((at, data)) = QUOTA_CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        if at.elapsed() < std::time::Duration::from_secs(30) {
-            return data.clone();
-        }
-    }
+async fn fetch_quota_shares(state: &AppState) -> HashMap<String, Value> {
     let mut out = HashMap::new();
     for u in crate::handlers::admin_routes::user_consumption(state).await {
         let Some(name) = u.get("username").and_then(Value::as_str) else { continue };
@@ -634,6 +482,33 @@ async fn quota_shares(state: &AppState) -> HashMap<String, Value> {
         };
         out.insert(name.to_string(), pct);
     }
+    out
+}
+
+/// `ranking.quotas()`: {account: percent of its LiteLLM budget used, None when
+/// unlimited}. One /user/list call, cached 30 s like the Flask version. An
+/// expired cache is served immediately while a background task refreshes it:
+/// the cold /user/list call measured ~110 ms on the live gateway, which would
+/// otherwise make the first admin period switch after 30 s idle miss the 30 ms
+/// budget. The first request of a process still waits for the initial call.
+async fn quota_shares(state: &AppState) -> HashMap<String, Value> {
+    use std::sync::atomic::Ordering;
+    let cached = QUOTA_CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(at, data)| (*at, data.clone()));
+    if let Some((at, data)) = cached {
+        if at.elapsed() < std::time::Duration::from_secs(30) {
+            return data;
+        }
+        if !QUOTA_REFRESHING.swap(true, Ordering::SeqCst) {
+            let state = state.clone();
+            tokio::spawn(async move {
+                let fresh = fetch_quota_shares(&state).await;
+                *QUOTA_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), fresh));
+                QUOTA_REFRESHING.store(false, Ordering::SeqCst);
+            });
+        }
+        return data;
+    }
+    let out = fetch_quota_shares(state).await;
     *QUOTA_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), out.clone()));
     out
 }
@@ -659,32 +534,6 @@ fn activity_days(period: &str) -> Option<i64> {
         "year" => Some(365),
         _ => None,
     }
-}
-
-/// Today's local date and the UTC instant of local midnight `back` days ago,
-/// from Postgres (the portal image carries no time zone database). Without
-/// the database, UTC's today — only the empty grid's dates depend on it.
-async fn local_today(pool: Option<&PgPool>, tz: &str, back: i64) -> (NaiveDate, Option<String>) {
-    if let Some(pool) = pool {
-        let row: Result<(String, String), _> = sqlx::query_as(
-            "SELECT (now() AT TIME ZONE $1)::date::text, \
-             ((((now() AT TIME ZONE $1)::date - $2::int)::timestamp AT TIME ZONE $1) AT TIME ZONE 'UTC')::text",
-        )
-        .bind(tz)
-        .bind(back as i32)
-        .fetch_one(pool)
-        .await;
-        if let Ok((today, since)) = row {
-            if let Ok(d) = NaiveDate::parse_from_str(&today, "%Y-%m-%d") {
-                return (d, Some(since));
-            }
-        }
-    }
-    (chrono::Utc::now().date_naive(), None)
-}
-
-fn iso(d: NaiveDate) -> String {
-    d.format("%Y-%m-%d").to_string()
 }
 
 /// ranking.activity: successful requests and tokens per real hour (week) or

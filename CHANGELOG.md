@@ -6,8 +6,11 @@
   tous les `LiteLLM_SpendLogs` à chaque changement de période. Un rollup
   (`ranking_rollup`, buckets horaires UTC) et une table de frontière exacte
   (`ranking_events`) sont maintenus par trigger dans la base LiteLLM, avec
-  auto-installation, rattrapage initial idempotent et vérification périodique ;
-  le calcul direct reste le repli et la référence de parité. Les bascules
+  auto-installation, rattrapage initial reprenable par tranches d'une heure
+  (sans bloquer les écritures LiteLLM) et vérification périodique ; les objets
+  sont créés dans le schéma de `LiteLLM_SpendLogs` et les lignes de rollup
+  réduites à zéro sont supprimées. Le calcul direct reste le repli et la
+  référence de parité. Les bascules
   Jour/Semaine/Mois/Année/Tout passent de ~0,06–10 s à ~10–20 ms (p95 ≤20 ms),
   à sémantique identique (métriques, groupes, filtre modèle, tendance/delta,
   coût/cache, anonymat, quotas admin, fuseau local).

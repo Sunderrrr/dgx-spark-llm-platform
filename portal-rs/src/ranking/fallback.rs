@@ -5,7 +5,7 @@
 
 use sqlx::PgPool;
 
-use super::sql::{spend_cache_sql, Fetched, ModelRow, PrevRow, RankingRow, Window};
+use super::sql::{qualified, spend_cache_sql, Fetched, ModelRow, PrevRow, RankingRow, Window};
 
 /// Fetch the three shapes the leaderboard aggregation needs: current-period
 /// rows per bucket/key/model, previous-period rows per key, and the models seen
@@ -19,6 +19,7 @@ pub(super) async fn fetch(
 ) -> Result<Fetched, sqlx::Error> {
     let model_sql = if model.is_some() { " AND model_group = $3" } else { "" };
     let (cache_read_sql, cache_creation_sql) = spend_cache_sql();
+    let logs = qualified(&w.schema, "LiteLLM_SpendLogs");
     // Current period, per bucket, key AND model. The actual model is carried
     // beside the public `model_group` so the reference cost can follow the model
     // that was really called (an `auto-model` request bills the served model).
@@ -36,7 +37,7 @@ pub(super) async fn fetch(
         "WITH raw AS MATERIALIZED (\
          SELECT api_key, model_group, model, prompt_tokens, completion_tokens, status, \
          {cached} AS cached, {creation} AS creation, {b} AS b \
-         FROM \"LiteLLM_SpendLogs\" WHERE \"startTime\" >= $2::timestamp{model_sql}) \
+         FROM {logs} WHERE \"startTime\" >= $2::timestamp{model_sql}) \
          SELECT b::text, api_key, model_group, model, p::bigint, c::bigint, cr::bigint, cc::bigint, pr::bigint, n FROM (\
          SELECT b, api_key, model_group, model, SUM(prompt_tokens) AS p, SUM(completion_tokens) AS c, \
          SUM(cached)::bigint AS cr, SUM(creation)::bigint AS cc, \
@@ -46,6 +47,7 @@ pub(super) async fn fetch(
         b = w.bucket_sql,
         cached = cache_read_sql,
         creation = cache_creation_sql,
+        logs = logs,
     );
     let mut q = sqlx::query_as::<_, RankingRow>(&sql).bind(tz).bind(&w.cur_utc);
     if let Some(m) = model {
@@ -58,9 +60,10 @@ pub(super) async fn fetch(
     if period != "all" {
         let sql = format!(
             "SELECT api_key, SUM(COALESCE(prompt_tokens,0))::bigint, SUM(COALESCE(completion_tokens,0))::bigint, \
-             COUNT(*) FILTER (WHERE status = 'success') FROM \"LiteLLM_SpendLogs\" \
+             COUNT(*) FILTER (WHERE status = 'success') FROM {logs} \
              WHERE \"startTime\" >= $1::timestamp AND \"startTime\" < $2::timestamp{} GROUP BY api_key",
-            if model.is_some() { " AND model_group = $3" } else { "" }
+            if model.is_some() { " AND model_group = $3" } else { "" },
+            logs = &logs,
         );
         let mut q = sqlx::query_as::<_, PrevRow>(&sql).bind(&w.prev_utc).bind(&w.cur_utc);
         if let Some(m) = model {
@@ -70,12 +73,12 @@ pub(super) async fn fetch(
     }
 
     // Models seen over the period, for the filter (never filtered itself).
-    let models: Vec<ModelRow> = sqlx::query_as(
+    let models: Vec<ModelRow> = sqlx::query_as(&format!(
         "SELECT model_group, COUNT(*) FILTER (WHERE status = 'success'), \
-         SUM(COALESCE(prompt_tokens,0) + COALESCE(completion_tokens,0))::bigint FROM \"LiteLLM_SpendLogs\" \
+         SUM(COALESCE(prompt_tokens,0) + COALESCE(completion_tokens,0))::bigint FROM {logs} \
          WHERE \"startTime\" >= $1::timestamp AND model_group IS NOT NULL AND model_group != '' \
-         GROUP BY model_group ORDER BY model_group",
-    )
+         GROUP BY model_group ORDER BY model_group"
+    ))
     .bind(&w.cur_utc)
     .fetch_all(pool)
     .await?;

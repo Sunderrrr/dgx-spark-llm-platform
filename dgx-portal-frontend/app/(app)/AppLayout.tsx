@@ -233,11 +233,21 @@ export default function AppLayout({
   const pendingFirstTick = useRef(true);
   useEffect(() => {
     let cancelled = false;
-    const tick = () =>
+    let requestSeq = 0;
+    const tick = () => {
+      // Several triggers (30 s poll, focus, visibility, admin action) can be
+      // in flight at once: a response from before the verdict must never
+      // overwrite the newer count and bring the badge back.
+      const requestId = ++requestSeq;
       fetch("/api/pending-count", { credentials: "include", cache: "no-store" })
         .then((r) => (r.ok ? r.json() : { model: 0, budget: 0 }))
-        .then((d) => { if (!cancelled) setPendingCount({ model: d?.model ?? 0, budget: d?.budget ?? 0 }); })
+        .then((d) => {
+          if (!cancelled && requestId === requestSeq) {
+            setPendingCount({ model: d?.model ?? 0, budget: d?.budget ?? 0 });
+          }
+        })
         .catch(() => {});
+    };
     const refresh = () => {
       if (document.visibilityState === "visible") tick();
     };

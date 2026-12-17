@@ -226,19 +226,45 @@ export default function AppLayout({
     /* eslint-enable react-hooks/set-state-in-effect */
   }, [who]);
 
-  // « demandes en attente » badge in the sidebar: light counter, updated
-  // every 30 s.
+  // « demandes en attente » badge in the sidebar: light counter, updated every
+  // 30 s AND immediately when an admin action finishes (the console dispatches
+  // `cronos:pending-refresh`), on focus/visibility, and on navigation —
+  // otherwise a handled request kept showing its badge for up to 30 s.
+  const pendingFirstTick = useRef(true);
   useEffect(() => {
     let cancelled = false;
-    const tick = () =>
-      fetch("/api/pending-count", { credentials: "include" })
+    let requestSeq = 0;
+    const tick = () => {
+      // Several triggers (30 s poll, focus, visibility, admin action) can be
+      // in flight at once: a response from before the verdict must never
+      // overwrite the newer count and bring the badge back.
+      const requestId = ++requestSeq;
+      fetch("/api/pending-count", { credentials: "include", cache: "no-store" })
         .then((r) => (r.ok ? r.json() : { model: 0, budget: 0 }))
-        .then((d) => { if (!cancelled) setPendingCount({ model: d?.model ?? 0, budget: d?.budget ?? 0 }); })
+        .then((d) => {
+          if (!cancelled && requestId === requestSeq) {
+            setPendingCount({ model: d?.model ?? 0, budget: d?.budget ?? 0 });
+          }
+        })
         .catch(() => {});
-    if (!fresh.pending) tick();
+    };
+    const refresh = () => {
+      if (document.visibilityState === "visible") tick();
+    };
+    if (!fresh.pending || !pendingFirstTick.current) tick();
+    pendingFirstTick.current = false;
     const id = setInterval(tick, 30000);
-    return () => { cancelled = true; clearInterval(id); };
-  }, [fresh.pending]);
+    window.addEventListener("cronos:pending-refresh", tick);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+      window.removeEventListener("cronos:pending-refresh", tick);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [fresh.pending, pathname]);
 
   // The CSRF token is read in a REF, not captured: GET /api/notifications does
   // not need it, but POST /seen does. Putting it in the useCallback

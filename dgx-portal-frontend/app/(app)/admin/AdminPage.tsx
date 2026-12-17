@@ -211,6 +211,10 @@ export default function AdminPage({
       setBusy(false);
     }
     refresh();
+    // The sidebar's pending-requests badge lives in AppLayout: refresh it now
+    // instead of waiting up to 30 s for its poll (a handled request kept
+    // showing « 1 » after the verdict).
+    window.dispatchEvent(new Event("cronos:pending-refresh"));
     return result;
   }
 

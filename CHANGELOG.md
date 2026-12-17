@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- **Administration — accès aux demandes en attente** : le bandeau « Ouvrir les
+  demandes » de la vue d'ensemble changeait l'URL (`?tab=requests`) sans changer
+  d'onglet ; il bascule désormais réellement sur **Demandes**. Un lien direct
+  `/admin?tab=requests` met aussi l'onglet en phase avec l'URL. Le parcours e2e
+  admin couvre ce clic lorsqu'une demande est en attente.
 - **Réactivité des pages et de l'API** : profilage sur une instance isolée (même
   code, même base copiée, mêmes services) avant/après. Les réponses restent
   inchangées, à l'exception du détail signalé pour `/api/settings` :

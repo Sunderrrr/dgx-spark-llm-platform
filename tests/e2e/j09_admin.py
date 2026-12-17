@@ -10,6 +10,7 @@ Covers: the six tabs; the ?tab=models deep link; the catalog filter really
 narrowing the list; the /users page with the account list. READ ONLY: no
 launch, no deletion, no restart — the journey never drives the served model.
 """
+import re
 import sys
 
 import common as c
@@ -63,6 +64,22 @@ def main() -> int:
                 p.fail("admin console rendered", "the console's tabs",
                        f"no tab — excerpt: {text[:200]!r}")
             p.ok("/admin rendered", "administration console shown")
+
+            # ── 2b. The pending-request signpost opens the Demandes queue ───
+            # It used to router.push(?tab=requests) while the tab stayed on
+            # overview: the URL changed and nothing visible happened.
+            open_requests = page.get_by_role(
+                "button", name=re.compile(r"^(Ouvrir les demandes|Open requests)$"))
+            if open_requests.count():
+                open_requests.first.click()
+                page.wait_for_timeout(1200)
+                if c.visible_text(page, "Budget actuel", "Current budget") is None:
+                    p.fail("pending requests banner",
+                           "the Demandes tab (its budget table) after clicking « Open requests »",
+                           f"content absent — URL {page.url}, text: {page.locator('body').inner_text()[-200:]!r}")
+                p.ok("pending requests banner", "« Open requests » lands on the Demandes queue")
+                page.locator('button[data-tab-value="overview"]').first.click()
+                page.wait_for_timeout(600)
 
             # ── 3. Every tab renders ────────────────────────────────────────
             # Tabs carry data-tab-value: without that filter, the « Users »

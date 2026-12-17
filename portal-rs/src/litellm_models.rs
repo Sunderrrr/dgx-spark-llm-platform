@@ -218,13 +218,11 @@ struct EngineCaps {
     levels: Vec<String>,
 }
 
-async fn engine_caps(args: &str, engine: &str) -> EngineCaps {
-    let base = std::env::var("VLLM_API_URL").unwrap_or_else(|_| "http://172.19.0.1:8000/v1".into());
-    let root = base.trim_end_matches('/').trim_end_matches("/v1");
-    let Ok(client) = reqwest::Client::builder().timeout(std::time::Duration::from_secs(3)).build()
-    else { return EngineCaps::default() };
-    let Ok(resp) = client.get(format!("{root}/props")).send().await else { return EngineCaps::default() };
-    let Ok(v) = resp.json::<serde_json::Value>().await else { return EngineCaps::default() };
+/// `chat_template_caps` from the engine's `/props`; all capabilities come from
+/// the launch args and the template it actually loaded, never guessed.
+fn engine_caps_from(args: &str, engine: &str, props: Option<&Value>) -> EngineCaps {
+    let vision = model_sees(args, engine);
+    let Some(v) = props else { return EngineCaps { vision, ..Default::default() } };
     let caps = v.get("chat_template_caps");
     let levels: Vec<String> = caps
         .and_then(|c| c.get("reasoning_effort_levels"))
@@ -234,15 +232,24 @@ async fn engine_caps(args: &str, engine: &str) -> EngineCaps {
     let effort_ok = caps.and_then(|c| c.get("supports_reasoning_effort")).and_then(|b| b.as_bool()) == Some(true);
     let preserve = caps.and_then(|c| c.get("supports_preserve_reasoning")).and_then(|b| b.as_bool()) == Some(true);
     EngineCaps {
-        // The image capability the launch args give the engine (the same rule
-        // the playground's image control reads); LiteLLM advertises it so API
-        // clients do not hide their image attachment.
-        vision: model_sees(args, engine),
+        vision,
         // A template that preserves reasoning or accepts an effort produces
         // `reasoning_content`; one that does neither never will.
         reasoning: effort_ok || preserve || !levels.is_empty(),
         levels,
     }
+}
+
+async fn fetch_props() -> Option<Value> {
+    let base = std::env::var("VLLM_API_URL").unwrap_or_else(|_| "http://172.19.0.1:8000/v1".into());
+    let root = base.trim_end_matches('/').trim_end_matches("/v1");
+    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(3)).build().ok()?;
+    let resp = client.get(format!("{root}/props")).send().await.ok()?;
+    resp.json::<serde_json::Value>().await.ok()
+}
+
+async fn engine_caps(args: &str, engine: &str) -> EngineCaps {
+    engine_caps_from(args, engine, fetch_props().await.as_ref())
 }
 
 
@@ -351,16 +358,9 @@ pub async fn refresh_served_routes(state: &crate::AppState) {
     if is_decision_model(name) {
         return;
     }
-    let row: Option<(Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT vllm_args, engine FROM model_configs WHERE name=? OR hf_model_id=? LIMIT 1",
-    )
-    .bind(name)
-    .bind(name)
-    .fetch_optional(state.db.pool())
-    .await
-    .ok()
-    .flatten();
-    let Some((args, engine)) = row else { return };
+    // Two-step exact-name lookup: shared `hf_model_id` rows are ambiguous and
+    // must never donate another entry's engine/args to the served model.
+    let Some((engine, args)) = state.db.model_config(name).await.ok().flatten() else { return };
     let args = args.unwrap_or_default();
     let engine = engine.filter(|e| !e.is_empty()).unwrap_or_else(|| "vllm".into());
     let vision = model_sees(&args, &engine);
@@ -412,5 +412,21 @@ mod tests {
         assert!(!auto_points_to(Some(&healthy), "other", "llamacpp", true));
         assert!(!auto_points_to(Some(&stale), "qwen4", "llamacpp", true));
         assert!(!auto_points_to(None, "qwen4", "llamacpp", true));
+    }
+
+    #[test]
+    fn vision_survives_props_failures() {
+        // `/props` unreachable: vision still comes from the launch args.
+        let offline = engine_caps_from("--mmproj p.gguf", "llamacpp", None);
+        assert!(offline.vision);
+        assert!(!offline.reasoning);
+        assert!(!engine_caps_from("", "llamacpp", None).vision);
+        let props = json!({"chat_template_caps": {
+            "supports_reasoning_effort": true,
+            "reasoning_effort_levels": ["low"],
+        }});
+        let online = engine_caps_from("--mmproj p.gguf", "llamacpp", Some(&props));
+        assert!(online.vision && online.reasoning);
+        assert_eq!(online.levels, vec!["low".to_string()]);
     }
 }

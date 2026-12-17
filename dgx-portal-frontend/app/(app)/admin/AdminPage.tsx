@@ -274,7 +274,13 @@ export default function AdminPage({
             </TabList>
 
             {tab === "overview" && (
-              <OverviewTab platform={platform} data={data} actionDisabled={actionDisabled} setConfirmAction={setConfirmAction} />
+              <OverviewTab
+                platform={platform}
+                data={data}
+                actionDisabled={actionDisabled}
+                setConfirmAction={setConfirmAction}
+                onOpenRequests={() => selectTab("requests")}
+              />
             )}
             {tab === "models" && <ModelsTab {...tabProps} />}
             {tab === "users" && <UsersTab {...tabProps} />}

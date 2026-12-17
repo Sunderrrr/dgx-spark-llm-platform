@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- **Dépendances — RSA 0.10** : `rsa` passe de 0.9 à 0.10 (RustCrypto) :
+  exponentiation modulaire à temps constant (`crypto-bigint`), rejet implicite
+  PKCS#1 v1.5, zéroisation des paramètres secrets et composants privés retirés
+  des sorties `Debug`. La vérification WebAuthn RS256 utilise désormais
+  `rsa::PublicKey` construit depuis des `BoxedUint` et le `Sha256` réexporté par
+  `rsa` (digest 0.11), sans changer `sha2` 0.10 pour les autres usages ; tests
+  RS256 ajoutés (clé COSE et certificat d'attestation).
 - **Vision — LiteLLM annonce à nouveau `supports_vision`** : le modèle servi et
   `auto-model` acceptaient déjà les images (le playground les envoyait), mais
   `/model/info` et `/model_group/info` annonçaient `supports_vision: false` pour

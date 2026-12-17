@@ -254,6 +254,7 @@ export default function PlaygroundPage({
   // Renaming a conversation from the history.
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
+  const renameSeqRef = useRef<Record<string, number>>({});
   const [streaming, setStreaming] = useState(false);
 
   // Tabs: several conversations open. The live state above is
@@ -507,6 +508,7 @@ export default function PlaygroundPage({
   usePlaygroundUrlInit({
     conversations, runningModels, listLoaded,
     setConversations, setListLoaded, setModel, selectConversation,
+    onLoadError: () => showToast({ body: t("Cette conversation n'a pas pu être chargée."), type: "error" }),
   });
 
   // persist()/runStream() only ever run from event handlers (send/regenerate/edit),
@@ -906,17 +908,30 @@ export default function PlaygroundPage({
   }
   function commitRename(id: string) {
     const title = (renameValue.trim().slice(0, 120) || t("Conversation"));
+    const previousTitle = conversations.find((c) => c.id === id)?.title ?? t("Conversation");
+    const seq = (renameSeqRef.current[id] ?? 0) + 1;
+    renameSeqRef.current[id] = seq;
     setConversations((prev) => prev.map((c) => (c.id === id ? { ...c, title } : c)));
     const conv = conversations.find((c) => c.id === id);
     setRenamingId(null);
     if (!csrf || !conv) return;
-    void persistRenamedConversation(csrf, conv, title).then((saved) => {
-      if (!saved) {
-        showToast({ body: t("Cette conversation n'a pas pu être chargée."), type: "error" });
-        return;
-      }
-      setConversations((prev) => prev.map((c) => (c.id === id ? saved : c)));
-    });
+    const revert = () => {
+      // Ignore a stale completion, and only restore when this rename's
+      // optimistic title is still the current one.
+      if (renameSeqRef.current[id] !== seq) return;
+      setConversations((prev) => prev.map((c) => (c.id === id && c.title === title ? { ...c, title: previousTitle } : c)));
+      showToast({ body: t("Cette conversation n'a pas pu être chargée."), type: "error" });
+    };
+    void persistRenamedConversation(csrf, conv, title)
+      .then((saved) => {
+        if (renameSeqRef.current[id] !== seq) return;
+        if (!saved) {
+          revert();
+          return;
+        }
+        setConversations((prev) => prev.map((c) => (c.id === id ? saved : c)));
+      })
+      .catch(revert);
   }
 
   const showToast = useToast();

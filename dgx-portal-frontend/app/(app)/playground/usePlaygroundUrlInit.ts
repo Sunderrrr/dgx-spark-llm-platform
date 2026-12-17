@@ -13,6 +13,7 @@ type InitOptions = {
   setListLoaded: Dispatch<SetStateAction<boolean>>;
   setModel: Dispatch<SetStateAction<string>>;
   selectConversation: (conv: Conversation) => void;
+  onLoadError?: () => void;
 };
 
 /**
@@ -32,6 +33,7 @@ export function usePlaygroundUrlInit({
   setListLoaded,
   setModel,
   selectConversation,
+  onLoadError,
 }: InitOptions) {
   const initRef = useRef(false);
   const listFetchRef = useRef(false);
@@ -46,10 +48,29 @@ export function usePlaygroundUrlInit({
     const conv = convId ? conversations.find((c) => c.id === convId) : undefined;
     if (convId && !conv && !listFetchRef.current) {
       listFetchRef.current = true;
+      const fail = () => {
+        // Advance the one-shot init so a later `?model=` is not stuck behind
+        // a failed conversation lookup, and tell the page.
+        initRef.current = true;
+        if (modelName && runningModels.includes(modelName)) setModel(modelName);
+        onLoadError?.();
+      };
       void fetchConversations().then((convs) => {
-        setConversations(convs);
+        // `fetchConversations` resolves [] on failure: a target absent from
+        // the fetched list is either a real miss or a failed lookup.
+        if (!convs.some((c) => c.id === convId)) {
+          fail();
+          return;
+        }
+        // Never overwrite a newer list that landed while this fallback fetch
+        // was in flight: merge by id and keep the current rows first.
+        setConversations((prev) => {
+          const seen = new Set(prev.map((c) => c.id));
+          const missing = convs.filter((c) => !seen.has(c.id));
+          return missing.length ? [...prev, ...missing] : prev;
+        });
         setListLoaded(true);
-      }).catch(() => {});
+      }).catch(fail);
       return;
     }
     initRef.current = true;
@@ -57,5 +78,5 @@ export function usePlaygroundUrlInit({
     // `selectConversation` fetches the content when the seed carried only the
     // title (omittedMessages): a deep link must not open an empty thread.
     if (conv) selectConversation(conv);
-  }, [conversations, runningModels, listLoaded, setConversations, setListLoaded, setModel, selectConversation]);
+  }, [conversations, runningModels, listLoaded, setConversations, setListLoaded, setModel, selectConversation, onLoadError]);
 }

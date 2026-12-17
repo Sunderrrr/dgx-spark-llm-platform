@@ -22,7 +22,7 @@ import { type WebStep, fetchPlaygroundData, sendJSON, streamChat } from "@/lib/a
 // which also runs on the user's key: see lib/notices.ts.
 import { noticeText } from "@/lib/notices";
 import {
-  convAsJson, convAsMarkdown, convTitleFallback, downloadText, type ExportConversation,
+  convTitleFallback, type ExportConversation,
 } from "@/lib/export";
 // Pure model-output parsers, extracted for unit tests (tests/playground-parsers.test.ts).
 import { parseAsk, closedContent, splitInlineThink } from "@/lib/playground-parsers";
@@ -48,7 +48,6 @@ import {
   fileVersions,
   isDocTask,
   parseArtifacts,
-  slugify,
   abortedTurn,
   trimAfterAsk,
   langFromName,
@@ -64,6 +63,8 @@ import {
 import { PlaygroundActions } from "./_components/PlaygroundActions";
 import { PlaygroundComposer } from "./_components/PlaygroundComposer";
 import { useSkillPackages } from "./useSkillPackages";
+import { usePlaygroundUrlInit } from "./usePlaygroundUrlInit";
+import { exportConversationFile, persistRenamedConversation } from "./playgroundActions";
 import { ContextDialog } from "./_components/ContextDialog";
 import { DocumentPanel, type DocumentPanelProps } from "./_components/DocumentPanel";
 import { FilesDialog } from "./_components/FilesDialog";
@@ -503,40 +504,10 @@ export default function PlaygroundPage({
       .catch(() => {});
   }, [fresh.data]);
 
-  // Targeted open from the home page: ?conv=<id> opens a specific
-  // conversation, ?model=<name> preselects the current model. Applied once,
-  // once the conversations AND the current models are loaded (the two
-  // fetches are in separate effects, the order is not guaranteed).
-  const initFromUrlRef = useRef(false);
-  const urlListFetchRef = useRef(false);
-  /* eslint-disable react-hooks/set-state-in-effect, react-hooks/exhaustive-deps -- one-shot init from the URL */
-  useEffect(() => {
-    if (initFromUrlRef.current) return;
-    const params = new URLSearchParams(window.location.search);
-    const convId = params.get("conv");
-    const modelName = params.get("model");
-    if (!convId && !modelName) return;
-    if (runningModels.length === 0) return; // waiting for the models
-    if (convId && !listLoaded) return; // waiting for the full conversations
-    const conv = convId ? conversations.find((c) => c.id === convId) : undefined;
-    // A stale or metadata-only seed may miss the target (e.g. just-migrated
-    // conversation): fetch the real list once before giving up, and let the
-    // replacement of `conversations` re-run this effect.
-    if (convId && !conv && !urlListFetchRef.current) {
-      urlListFetchRef.current = true;
-      void fetchConversations().then((convs) => {
-        setConversations(convs);
-        setListLoaded(true);
-      }).catch(() => {});
-      return;
-    }
-    initFromUrlRef.current = true;
-    if (modelName && runningModels.includes(modelName)) setModel(modelName);
-    // `selectConversation` fetches the content when the seed carried only the
-    // title (omittedMessages): a deep link must not open an empty thread.
-    if (conv) selectConversation(conv);
-  }, [conversations, runningModels, listLoaded]);
-  /* eslint-enable react-hooks/set-state-in-effect, react-hooks/exhaustive-deps */
+  usePlaygroundUrlInit({
+    conversations, runningModels, listLoaded,
+    setConversations, setListLoaded, setModel, selectConversation,
+  });
 
   // persist()/runStream() only ever run from event handlers (send/regenerate/edit),
   // never during render, so Date.now()/performance.now() here are safe despite the
@@ -921,21 +892,10 @@ export default function PlaygroundPage({
   const [renameArtifactValue, setRenameArtifactValue] = useState("");
 
   // Export (Markdown/JSON) of the loaded conversation.
-  async function exportConversation(conv: ExportConversation, fmt: "md" | "json") {
-    let full = conv;
-    // Sidebar rows from a fresh seed carry metadata only: exporting them
-    // without hydrating would write an empty conversation.
-    if (conv.omittedMessages && conv.id) {
-      const complete = await fetchConversation(conv.id);
-      if (!complete) {
-        showToast({ body: t("Cette conversation n'a pas pu être chargée."), type: "error" });
-        return;
-      }
-      full = { title: conv.title, model: complete.model || conv.model, messages: complete.messages };
-    }
-    const name = slugify(convTitleFallback(full.messages, t("Conversation")));
-    if (fmt === "json") downloadText(`${name}.json`, convAsJson(full), "application/json");
-    else downloadText(`${name}.md`, convAsMarkdown(full, t), "text/markdown");
+  function exportConversation(conv: ExportConversation, fmt: "md" | "json") {
+    void exportConversationFile(conv, fmt, t).then((ok) => {
+      if (!ok) showToast({ body: t("Cette conversation n'a pas pu être chargée."), type: "error" });
+    });
   }
 
   // Read-only share link: we create the snapshot then copy the URL.
@@ -950,20 +910,13 @@ export default function PlaygroundPage({
     const conv = conversations.find((c) => c.id === id);
     setRenamingId(null);
     if (!csrf || !conv) return;
-    // Renaming an unopened row from a metadata-only seed must not POST
-    // messages=[] and wipe the stored conversation: hydrate first.
-    if (conv.omittedMessages) {
-      void fetchConversation(id).then((complete) => {
-        if (!complete) {
-          showToast({ body: t("Cette conversation n'a pas pu être chargée."), type: "error" });
-          return;
-        }
-        setConversations((prev) => prev.map((c) => (c.id === id ? { ...complete, title } : c)));
-        void persistConversation(csrf, { ...complete, title });
-      });
-      return;
-    }
-    void persistConversation(csrf, { ...conv, title });
+    void persistRenamedConversation(csrf, conv, title).then((saved) => {
+      if (!saved) {
+        showToast({ body: t("Cette conversation n'a pas pu être chargée."), type: "error" });
+        return;
+      }
+      setConversations((prev) => prev.map((c) => (c.id === id ? saved : c)));
+    });
   }
 
   const showToast = useToast();

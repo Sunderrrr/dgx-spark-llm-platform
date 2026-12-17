@@ -507,6 +507,7 @@ export default function PlaygroundPage({
   usePlaygroundUrlInit({
     conversations, runningModels, listLoaded,
     setConversations, setListLoaded, setModel, selectConversation,
+    onLoadError: () => showToast({ body: t("Cette conversation n'a pas pu être chargée."), type: "error" }),
   });
 
   // persist()/runStream() only ever run from event handlers (send/regenerate/edit),
@@ -906,17 +907,21 @@ export default function PlaygroundPage({
   }
   function commitRename(id: string) {
     const title = (renameValue.trim().slice(0, 120) || t("Conversation"));
+    const previousTitle = conversations.find((c) => c.id === id)?.title ?? t("Conversation");
     setConversations((prev) => prev.map((c) => (c.id === id ? { ...c, title } : c)));
     const conv = conversations.find((c) => c.id === id);
     setRenamingId(null);
     if (!csrf || !conv) return;
-    void persistRenamedConversation(csrf, conv, title).then((saved) => {
-      if (!saved) {
+    void persistRenamedConversation(csrf, conv, title)
+      .then((saved) => {
+        if (!saved) throw new Error("rename failed");
+        setConversations((prev) => prev.map((c) => (c.id === id ? saved : c)));
+      })
+      .catch(() => {
+        // The optimistic title did not reach the server: put the old one back.
+        setConversations((prev) => prev.map((c) => (c.id === id ? { ...c, title: previousTitle } : c)));
         showToast({ body: t("Cette conversation n'a pas pu être chargée."), type: "error" });
-        return;
-      }
-      setConversations((prev) => prev.map((c) => (c.id === id ? saved : c)));
-    });
+      });
   }
 
   const showToast = useToast();

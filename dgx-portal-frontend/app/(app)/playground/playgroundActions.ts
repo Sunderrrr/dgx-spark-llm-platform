@@ -16,7 +16,12 @@ export async function exportConversationFile(
 ): Promise<boolean> {
   let full = conv;
   if (conv.omittedMessages && conv.id) {
-    const complete = await fetchConversation(conv.id);
+    let complete: Conversation | null = null;
+    try {
+      complete = await fetchConversation(conv.id);
+    } catch {
+      return false;
+    }
     if (!complete) return false;
     full = { title: conv.title, model: complete.model || conv.model, messages: complete.messages };
   }
@@ -38,11 +43,20 @@ export async function persistRenamedConversation(
 ): Promise<Conversation | null> {
   let full = conv;
   if (conv.omittedMessages) {
-    const complete = await fetchConversation(conv.id);
+    let complete: Conversation | null = null;
+    try {
+      complete = await fetchConversation(conv.id);
+    } catch {
+      return null;
+    }
     if (!complete) return null;
     full = complete;
   }
   const saved = { ...full, title };
-  await persistConversation(csrf, saved);
+  try {
+    await persistConversation(csrf, saved);
+  } catch {
+    return null;
+  }
   return saved;
 }

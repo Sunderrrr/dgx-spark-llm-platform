@@ -111,7 +111,7 @@ pub fn auth_data(b: &[u8]) -> Result<AuthData, String> {
 /// A credential's public key, as py_webauthn accepts it.
 pub enum PubKey {
     Ec(EcKey),
-    Rsa(rsa::RsaPublicKey),
+    Rsa(rsa::PublicKey),
     Ed(ed25519_dalek::VerifyingKey),
 }
 
@@ -140,6 +140,17 @@ fn bytes(v: Option<&Cbor>) -> Option<&[u8]> {
     }
 }
 
+/// RSA public key from the big-endian modulus and exponent bytes carried by a
+/// COSE key or an attestation certificate. rsa 0.10 takes crypto-bigint
+/// integers; these components are public, so the variable-time parser is fine.
+fn rsa_public_key(n: &[u8], e: &[u8]) -> Option<rsa::PublicKey> {
+    rsa::PublicKey::new(
+        rsa::BoxedUint::from_be_slice_vartime(n),
+        rsa::BoxedUint::from_be_slice_vartime(e),
+    )
+    .ok()
+}
+
 /// `decode_credential_public_key`: EC2/P-256 (ES256), RSA (RS256), OKP/Ed25519 (EdDSA).
 pub fn cose_key(raw: &[u8]) -> Result<CoseKey, String> {
     let v: Cbor = ciborium::de::from_reader(raw).map_err(|_| "COSE key malformed")?;
@@ -162,7 +173,7 @@ pub fn cose_key(raw: &[u8]) -> Result<CoseKey, String> {
         (3, RS256) => {
             let n = bytes(field(&map, -1)).ok_or("bad RSA n")?;
             let e = bytes(field(&map, -2)).ok_or("bad RSA e")?;
-            let key = rsa::RsaPublicKey::new(rsa::BigUint::from_bytes_be(n), rsa::BigUint::from_bytes_be(e)).map_err(|_| "invalid RSA key")?;
+            let key = rsa_public_key(n, e).ok_or("invalid RSA key")?;
             Ok(CoseKey { key: PubKey::Rsa(key), alg, ec_point: None })
         }
         (1, EDDSA) => {
@@ -183,7 +194,9 @@ pub fn verify_sig(key: &PubKey, sig: &[u8], data: &[u8]) -> bool {
         PubKey::Ec(k) => EcSig::from_der(sig).is_ok_and(|s| k.verify(data, &s).is_ok()),
         PubKey::Rsa(k) => {
             use rsa::signature::Verifier as _;
-            let vk = rsa::pkcs1v15::VerifyingKey::<Sha256>::new(k.clone());
+            // RS256 verification needs the digest 0.11 `Sha256` that rsa 0.10
+            // re-exports; the rest of the crate keeps sha2 0.10 for its hashing.
+            let vk = rsa::pkcs1v15::VerifyingKey::<rsa::sha2::Sha256>::new(k.clone());
             rsa::pkcs1v15::Signature::try_from(sig).is_ok_and(|s| vk.verify(data, &s).is_ok())
         }
         PubKey::Ed(k) => EdSig::from_slice(sig).is_ok_and(|s| k.verify(data, &s).is_ok()),
@@ -200,7 +213,7 @@ fn cert_key(der: &[u8]) -> Result<PubKey, String> {
             Ok(PubKey::Ec(key))
         }
         x509_parser::public_key::PublicKey::RSA(r) => {
-            let key = rsa::RsaPublicKey::new(rsa::BigUint::from_bytes_be(r.modulus), rsa::BigUint::from_bytes_be(r.exponent)).map_err(|_| "attestation RSA key invalid")?;
+            let key = rsa_public_key(r.modulus, r.exponent).ok_or("attestation RSA key invalid")?;
             Ok(PubKey::Rsa(key))
         }
         _ => Err("attestation key type unsupported".into()),
@@ -410,5 +423,34 @@ mod tests {
         let sig: EcSig = sk.sign(b"data");
         assert!(verify_sig(&key.key, &sig.to_der().to_bytes(), b"data"));
         assert!(!verify_sig(&key.key, &sig.to_der().to_bytes(), b"other"));
+    }
+
+    #[test]
+    fn rs256_round_trip() {
+        // Throwaway 2048-bit RSA test vector (public modulus, signature and
+        // self-signed certificate only; no private key is kept). The signature
+        // covers "webauthn-rs256-test-vector".
+        let n = hex::decode("bfdf3170629024d460dee8e841f7277fb153b52a488cac3ef55c7a6299d6b01594ce211d542fbbfd688b5bcd45017d01ca610128eb1661fb1420f47611313069d13c7f7ade5fcd0bc37d20f67f5c95612b1daf53e4280f5eecb4e28e0e10a9ba4cc2900a172d8942cefe08e80c05364fad384d55a251d8227dbea98b3f29857bbd2aa728d2b3b055c67f4dbb2d35d7676ba2aa0decffa7d02d57440444dea6e6c84ab0aff499e7edc37f819a12b23a270381de50afba44d5605209053e1c0e47b61882545c10985f2fbef4a3467fe4ce44eab2d7978ea89a688223d3d49a3c4cd7382a20800f559451449c44c45264e3ef09982f1576fbe3263a124a44c80f59").unwrap();
+        let e = hex::decode("010001").unwrap();
+        let sig = hex::decode("b9921e862144a3b8504f84613ecd36d3a629dd9f4e501ec81af7ba43991c3bfd18a6f39d4fe664f323006f4af3ae536159b7c61a41bd79ba80c6ca12d0a64b1677bdebb79090024e6bf8158dcd250f8a690079beec52a4b0e63f03460e07faa5ef9646d44476ea388e8dc9e9f45e54fe07b06b508145d269820b81baad6c5aa7ebaa1cebc65a4d888b640becf5b8f72681c88679183cda419dda2b0e3219eb827fd4125c04baedfee36121a8b6632f74ccc534e0063c7f7c23c5aa0aa013f8b4bedcfe630bffe441c2454b424240d3c619af70ea2031b8c64df688a4413e8bfa88dd333d19443ad209165e4e868a0a9f5a8da4f9655f883171ec1a5811e14741").unwrap();
+        let cert_der = hex::decode("308202b53082019da003020102020101300d06092a864886f70d01010b0500301e311c301a06035504030c13776562617574686e2d72733235362d74657374301e170d3236303130313030303030305a170d3236303130323030303030305a301e311c301a06035504030c13776562617574686e2d72733235362d7465737430820122300d06092a864886f70d01010105000382010f003082010a0282010100bfdf3170629024d460dee8e841f7277fb153b52a488cac3ef55c7a6299d6b01594ce211d542fbbfd688b5bcd45017d01ca610128eb1661fb1420f47611313069d13c7f7ade5fcd0bc37d20f67f5c95612b1daf53e4280f5eecb4e28e0e10a9ba4cc2900a172d8942cefe08e80c05364fad384d55a251d8227dbea98b3f29857bbd2aa728d2b3b055c67f4dbb2d35d7676ba2aa0decffa7d02d57440444dea6e6c84ab0aff499e7edc37f819a12b23a270381de50afba44d5605209053e1c0e47b61882545c10985f2fbef4a3467fe4ce44eab2d7978ea89a688223d3d49a3c4cd7382a20800f559451449c44c45264e3ef09982f1576fbe3263a124a44c80f590203010001300d06092a864886f70d01010b0500038201010075b033bc515487768199f224750f4f9739b76bcaa9094a0823fa5cbfc0303478a46fc19cf3a346008475f082e35fa88bd7d3309c105467255fa81280f961d0c275ab0cd110b4d6640f240703f1add7968d207f0b13d4d6c4d2714b939e9f1fa84d348d9be8b1a2a0aebf6acb2667fceaf8734394eb8e7ab9a739a1add5e1ef6d4fe25928f2664945af072b74c70f551413c4ea201ec13e4113bf7fdbbb66c37b5fd4503c8a7359552020869f8d06a5a39199a30eadfd940142f90bc36fbc803f34aebae1e1dcc4fb75f6786985d1e0f7082a7f065adb6b33b58c5c14d223be1de3b4de25e0a70ac7cae42f170dc60673627396d42ea2756989cbc585c01348ea").unwrap();
+        let map = vec![
+            (Cbor::Integer(1.into()), Cbor::Integer(3.into())),
+            (Cbor::Integer(3.into()), Cbor::Integer(RS256.into())),
+            (Cbor::Integer((-1).into()), Cbor::Bytes(n)),
+            (Cbor::Integer((-2).into()), Cbor::Bytes(e)),
+        ];
+        let mut key_bytes = Vec::new();
+        ciborium::ser::into_writer(&Cbor::Map(map), &mut key_bytes).unwrap();
+        let data = b"webauthn-rs256-test-vector";
+        for key in [cose_key(&key_bytes).unwrap().key, cert_key(&cert_der).unwrap()] {
+            assert!(verify_sig(&key, &sig, data));
+            assert!(!verify_sig(&key, &sig, b"other"));
+            let mut bad = sig.clone();
+            bad[0] ^= 1;
+            assert!(!verify_sig(&key, &bad, data));
+            assert!(!verify_sig(&key, &sig[..sig.len() - 1], data));
+        }
+        assert!(cose_key(&[0xa0]).is_err());
     }
 }

@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+- **Classement — graphes visibles au réveil** : la page s'ouvre désormais sur la
+  **semaine** au lieu du jour. Juste après minuit, la vue « Jour » n'avait
+  aucune ligne tant que la première requête n'était pas arrivée : les graphes
+  de comparaison (tendance par compte, carte d'activité, évolution) disparaissaient
+  et l'écran affichait « Aucune consommation sur cette période. », comme un
+  classement cassé. Le jour reste accessible en un clic ; quand il est encore
+  vide, son message dit explicitement « aucune consommation aujourd'hui » et
+  renvoie vers la semaine, le mois ou tout. Un onglet laissé ouvert se rafraîchit
+  lorsqu'il revient au premier plan, pour ne pas conserver un classement vide
+  après l'arrivée de la consommation.
 - **Compétences — packs volumineux** : un import (Git ou `.zip`) et un compte
   peuvent désormais porter jusqu'à **100 compétences** au lieu de 50, de quoi
   importer en une passe un bundle Claude Code complet comme **Claude-BugHunter**

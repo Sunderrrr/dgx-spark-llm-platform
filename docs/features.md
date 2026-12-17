@@ -368,6 +368,14 @@ unattributed API keys get none, because they are not accounts. An admin can
 export the current view as CSV and open any account's per-model, per-day detail;
 each user can choose to appear anonymously.
 
+The page opens on the **week**, so the comparison trends (a sparkline per row,
+the day-by-day heatmap, and the change against the previous period) are already
+there just after local midnight; the **day** stays one click away. When the day
+has no request yet, its empty state says so explicitly and points to the other
+periods instead of reading like a broken leaderboard. A tab brought back to the
+foreground refreshes the current view, so an empty leaderboard does not outlive
+the consumption that has arrived since it was loaded.
+
 The page also shows **what the consumption would have cost** on a commercial
 API. Prices are per million tokens in a reference currency, configured in
 **Admin → Config → « Classement »** (default input, output, cache-read and

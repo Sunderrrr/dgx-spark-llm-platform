@@ -72,6 +72,9 @@ export const dictSupport: Record<string, string> = {
   // — Leaderboard —
   "Période": "Period",
   "Aucune consommation sur cette période.": "No consumption over this period.",
+  "Aucune consommation aujourd'hui.": "No consumption today yet.",
+  "Les graphes de comparaison réapparaissent dès la première requête. En attendant, regarde la semaine, le mois ou tout.":
+    "The comparison graphs return with the first request. Meanwhile, check the week, the month or all time.",
   "Tokens réellement consommés sur la période, par compte.":
     "Real tokens used over the period, per account.",
   "Rang": "Rank",

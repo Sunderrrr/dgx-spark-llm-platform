@@ -63,6 +63,7 @@ export default function RankingPage({ seed }: { seed?: Seed<{ ranking: RankingDa
     data: initial.ranking ?? null,
     failed: false,
   });
+  const [refreshTick, setRefreshTick] = useState(0);
   // The default view came with the page: its first run skips the fetch.
   const servedView = useRef(fresh.ranking);
   const query = new URLSearchParams({ period, metric, by, ...(model !== ALL_MODELS ? { model } : {}) }).toString();
@@ -79,7 +80,30 @@ export default function RankingPage({ seed }: { seed?: Seed<{ ranking: RankingDa
       .then((d) => { if (alive) setState({ data: d, failed: false }); })
       .catch(() => { if (alive) setState({ data: null, failed: true }); });
     return () => { alive = false; };
-  }, [query]);
+  }, [query, refreshTick]);
+
+  // A tab left open across the first request of the day (or across any change)
+  // refreshes the view it reports: an empty leaderboard must not outlive the
+  // consumption that has arrived since. The ref keeps focus and visibility
+  // from firing twice for one return, and is initialised on mount so the
+  // initial focus does not duplicate the server seed.
+  const lastRefresh = useRef(0);
+  useEffect(() => {
+    lastRefresh.current = Date.now();
+    const refresh = () => {
+      if (document.visibilityState !== "visible") return;
+      const now = Date.now();
+      if (now - lastRefresh.current < 2000) return;
+      lastRefresh.current = now;
+      setRefreshTick((n) => n + 1);
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, []);
 
   const { data, failed } = state;
   const rows = data?.rows ?? [];
@@ -207,7 +231,13 @@ export default function RankingPage({ seed }: { seed?: Seed<{ ranking: RankingDa
                 description={t("La consommation n'a pas pu être lue. Réessaie dans un instant.")} />
             )}
             {!failed && data && !hasRows && (
-              <EmptyState icon={<Icon icon={ChartBarIcon} size="lg" />} title={t("Aucune consommation sur cette période.")} />
+              <EmptyState
+                icon={<Icon icon={ChartBarIcon} size="lg" />}
+                title={period === "day" ? t("Aucune consommation aujourd'hui.") : t("Aucune consommation sur cette période.")}
+                description={period === "day"
+                  ? t("Les graphes de comparaison réapparaissent dès la première requête. En attendant, regarde la semaine, le mois ou tout.")
+                  : undefined}
+              />
             )}
             {!failed && data && hasRows && (
               <RankingTable data={data} rows={[...ranked, ...unattributed]} onOpen={setDetail} />

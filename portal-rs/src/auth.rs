@@ -135,6 +135,32 @@ pub fn login_redirect(path: &str) -> Response {
     (StatusCode::FOUND, [(axum::http::header::LOCATION, target), (axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8".to_string())], body).into_response()
 }
 
+/// A redirect target made safe for a `Location` header and an HTML link:
+/// visible ASCII only. Bytes outside the URL-safe set (non-ASCII UTF-8, spaces,
+/// quotes, angle brackets, backslash…) are percent-encoded; well-formed `%XX`
+/// escapes are kept as written. `safe_next` has already refused control
+/// characters and non-local targets. `login_redirect` fills a `next=` query
+/// value (space as `+`); here the target URL itself is built (space as `%20`).
+pub fn redirect_target(target: &str) -> String {
+    let bytes = target.as_bytes();
+    let mut out = String::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        let hex = |c: u8| c.is_ascii_hexdigit();
+        let allowed = b.is_ascii_alphanumeric()
+            || b"-._~:/?#[]@!$&'()*+,;=".contains(&b)
+            || (b == b'%' && i + 2 < bytes.len() && hex(bytes[i + 1]) && hex(bytes[i + 2]));
+        if allowed {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+        i += 1;
+    }
+    out
+}
+
 /// Absolute session lifetime in seconds (SESSION_MAX_AGE, default 12 h).
 fn max_age() -> f64 {
     std::env::var("SESSION_MAX_AGE")
@@ -184,20 +210,21 @@ pub fn account_state(facts: &AccountFacts) -> Option<Option<bool>> {
 /// field or the `X-CSRFToken` header must equal the session's, compared in
 /// constant time. No session, no token: refused (400) as in Flask.
 pub async fn csrf_ok(headers: &HeaderMap, form_token: Option<&str>, db: &Database) -> Result<bool, AuthError> {
-    let sent = form_token
-        .filter(|t| !t.is_empty())
-        .map(str::to_string)
-        .or_else(|| headers.get("x-csrftoken").and_then(|v| v.to_str().ok()).map(str::to_string))
-        .unwrap_or_default();
     let Some(token) = get_session_token(headers) else { return Ok(false) };
     let data = db.get_session(&token).await.map_err(|_| AuthError::Unavailable)?;
-    let expected = data
-        .as_ref()
-        .and_then(|d| d.get("csrf"))
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    Ok(!expected.is_empty() && constant_time_eq(expected.as_bytes(), sent.as_bytes()))
+    Ok(csrf_matches(data.as_ref(), form_token, headers))
+}
+
+/// The CSRF verdict for a session row already loaded by the caller: the token
+/// from the `csrf_token` form field or the `X-CSRFToken` header must equal the
+/// session's, in constant time. A session without a token never matches.
+pub fn csrf_matches(data: Option<&Value>, form_token: Option<&str>, headers: &HeaderMap) -> bool {
+    let sent = form_token
+        .filter(|t| !t.is_empty())
+        .or_else(|| headers.get("x-csrftoken").and_then(|v| v.to_str().ok()))
+        .unwrap_or_default();
+    let expected = data.and_then(|d| d.get("csrf")).and_then(Value::as_str).unwrap_or_default();
+    !expected.is_empty() && constant_time_eq(expected.as_bytes(), sent.as_bytes())
 }
 
 /// hmac.compare_digest on bytes: no early exit on the first difference.
@@ -223,7 +250,13 @@ pub async fn require_session(headers: &HeaderMap, db: &Database) -> Result<Sessi
         .await
         .map_err(|_| AuthError::Unavailable)?
         .ok_or(AuthError::Unauthorized)?;
+    require_session_loaded(db, &token, data).await
+}
 
+/// The rest of `require_session` from a session row the caller already loaded
+/// (the login POST reuses the row it verified the CSRF token against), so the
+/// `web_sessions` read is not paid twice.
+pub(crate) async fn require_session_loaded(db: &Database, token: &str, data: Value) -> Result<SessionData, AuthError> {
     let username = data
         .get("username")
         .and_then(Value::as_str)
@@ -235,14 +268,14 @@ pub async fn require_session(headers: &HeaderMap, db: &Database) -> Result<Sessi
         drop_session(db, &token).await;
         return Err(AuthError::Unauthorized);
     }
-    if let Some(sid) = data.get("sid").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-        let row = db.get_session_registry(sid).await.map_err(|_| AuthError::Unavailable)?;
-        if !registry_holds(row, t) {
-            drop_session(db, &token).await;
-            return Err(AuthError::Unauthorized);
-        }
+    let sid = data.get("sid").and_then(Value::as_str).filter(|s| !s.is_empty());
+    // Registry row and account facts in ONE statement: every guarded request
+    // pays this query, so the round-trips are what costs.
+    let (registry, facts) = db.get_session_guard(sid.unwrap_or(""), &username).await.map_err(|_| AuthError::Unavailable)?;
+    if sid.is_some() && !registry_holds(registry, t) {
+        drop_session(db, &token).await;
+        return Err(AuthError::Unauthorized);
     }
-    let facts = db.get_account_facts(&username).await.map_err(|_| AuthError::Unavailable)?;
     let Some(role) = account_state(&facts) else {
         // One audit line per invalidated session, as `_revalidate_session` writes.
         let reason = if facts.blocked { "blocked" } else { "disabled" };
@@ -280,6 +313,17 @@ mod tests {
         let r = login_redirect("/image/file/a%20b/%C3%A9");
         assert_eq!(r.headers()[axum::http::header::LOCATION], "/login?next=/image/file/a+b/%C3%A9");
         assert_eq!(r.status(), StatusCode::FOUND);
+    }
+
+    #[test]
+    fn redirect_targets_are_visible_ascii_and_keep_url_syntax() {
+        assert_eq!(redirect_target("/image/file/a%20b/%C3%A9"), "/image/file/a%20b/%C3%A9");
+        assert_eq!(redirect_target("/image/file/a b/é"), "/image/file/a%20b/%C3%A9");
+        assert!(redirect_target("/image/file/é").is_ascii());
+        assert_eq!(redirect_target("/playground?x=1&y=2#frag"), "/playground?x=1&y=2#frag");
+        assert_eq!(redirect_target("/a\"b<c>d'e"), "/a%22b%3Cc%3Ed'e");
+        assert_eq!(redirect_target("/100%/x"), "/100%25/x");
+        assert_eq!(redirect_target("/a%2"), "/a%252");
     }
     use crate::db::LocalAccount;
 
@@ -331,6 +375,21 @@ mod tests {
         assert!(!constant_time_eq(b"abc", b"abd"));
         assert!(!constant_time_eq(b"abc", b"ab"));
         assert!(!constant_time_eq(b"", b"x"));
+    }
+
+    #[test]
+    fn a_csrf_token_is_accepted_from_the_form_or_the_header_only_when_it_matches() {
+        let data = json!({"csrf": "tok-1"});
+        let mut h = HeaderMap::new();
+        assert!(!csrf_matches(None, Some("tok-1"), &h), "no session, no match");
+        assert!(!csrf_matches(Some(&data), Some("wrong"), &h));
+        assert!(!csrf_matches(Some(&json!({})), Some("tok-1"), &h), "a session without a token never matches");
+        assert!(csrf_matches(Some(&data), Some("tok-1"), &h));
+        h.insert("x-csrftoken", axum::http::HeaderValue::from_static("tok-1"));
+        assert!(csrf_matches(Some(&data), None, &h));
+        assert!(csrf_matches(Some(&data), Some(""), &h), "an empty form field falls back to the header");
+        h.insert("x-csrftoken", axum::http::HeaderValue::from_static("other"));
+        assert!(!csrf_matches(Some(&data), None, &h));
     }
 
     #[test]

@@ -13,7 +13,11 @@ export type McpServer = {
   has_auth: number;
   created_at: string;
 };
-export type Skill = { id: number; name: string; description: string; instructions: string; created_at: string };
+// Metadata only: `/api/settings` no longer ships every skill's instructions
+// (1.78 MB for 87 skills). The browser fetches one skill's instructions and
+// files on demand through `/api/skills/:id` when it is opened for reading or
+// editing.
+export type Skill = { id: number; name: string; description: string; created_at: string };
 export type AvatarChoice = { id: string; label: string };
 export type Account = {
   username: string;

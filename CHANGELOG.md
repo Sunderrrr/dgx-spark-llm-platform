@@ -2,6 +2,73 @@
 
 ## [Unreleased]
 
+- **Réactivité des pages et de l'API** : profilage sur une instance isolée (même
+  code, même base copiée, mêmes services) avant/après. Les réponses restent
+  inchangées, à l'exception du détail signalé pour `/api/settings` :
+  - `GET /api/modelhealth` (sondé chaque seconde par l'accueil) : le client
+    HTTP est partagé — il en construisait deux par appel, ~30 ms chacun — et
+    `/metrics` et `/slots` partent en parallèle. À froid : 91,7 ms → 4,2 ms en
+    médiane locale (112–150 ms en production avant).
+  - `GET /api/home` à froid : 246,9 ms → 116,7 ms en médiane. Les sondes du
+    runner et des sidecars, la santé du moteur, l'enveloppe LiteLLM, les
+    réglages et les lignes de l'accueil sont lus en parallèle au lieu d'être
+    attendus l'un après l'autre ; le client LiteLLM de l'enveloppe est partagé.
+  - `GET /api/settings` : 1 785 002 → 76 860 octets (40,5 → 24,7 ms en médiane).
+    La liste `skills` ne transporte plus les `instructions` : la page ne les
+    lisait pas, et 87 compétences importées pesaient 1,66 Mo à elles seules. Le
+    navigateur charge une compétence (instructions + fichiers) à la demande par
+    `GET /api/skills/:id`. Les lectures indépendantes partent ensemble et
+    l'histogramme d'activité de 182 jours (scan PostgreSQL, ~30 ms) est gardé
+    60 s par vue.
+  - `GET /api/skills` : le compteur de fichiers exécutait une requête par
+    compétence (87 requêtes pour le pack complet) ; une sous-requête corrélée
+    les calcule en une passe : 14,8 ms → 5,6 ms, réponse identique.
+  - Administration : `user_consumption` (source de `/api/admin`,
+    `/admin/consumption` et `/api/admin/users`) réutilise le client HTTP partagé
+    et interroge LiteLLM et PostgreSQL en parallèle ; `runner_logs` et
+    `admin_sidecar_logs` aussi. `/api/admin` 151 → 68 ms, `/admin/consumption`
+    93 → 54 ms, `/api/admin/users` 104 → 63 ms, `/admin/runner/logs` 33 → 2,7 ms ;
+    les pages `/users` et `/admin` gagnent ~100–150 ms de TTFB.
+  - Playground : les titres des conversations étaient déjà rendus par le
+    serveur, mais la page retéléchargeait la liste complète (~111 Ko) et les
+    compétences (~78 Ko) à chaque arrivée. Elle s'appuie désormais sur le seed
+    (les messages d'une conversation ouverte sont chargés à la demande, y
+    compris pour un lien `?conv=`) et ne charge `/api/skills` qu'à l'ouverture
+    du menu « / ».
+  - Prefetch de Next.js : mesuré, désactiver le prefetch automatique des liens
+    de navigation ralentit les clics de 100 à 300 ms (par exemple `/request`
+    110 → 434 ms, `/ranking` 568 → 869 ms) pour ~20 requêtes de métadonnées en
+    moins par page ; il est donc conservé tel quel.
+- **Connexion — latence réduite sans toucher aux contrôles** : le coût restant
+  est celui de l'annuaire et du fournisseur d'identité, pas celui du portail.
+  Côté local, le `scrypt` stocké (`N=32768, r=8, p=1`, ~60 ms) reste la borne
+  volontaire ; l'écriture des compteurs d'échec, de la source, du registre et de
+  la session tient désormais en **une transaction**, le contrôle CSRF et le
+  « déjà connecté » partagent **une lecture** de session, et la vérification de
+  session de chaque requête lit registre et état du compte en **un seul
+  SELECT** (au lieu de six). Mesuré : ~61 ms p50 côté portail pour une connexion
+  locale (impossible à descendre sous ~50 ms sans affaiblir le hachage).
+  Côté LDAP, le hachage factice des noms sans compte local tourne toujours, au
+  même coût, mais **en parallèle** de la liaison d'annuaire (pool bloquant) :
+  la réponse coûte `max(KDF, bind)` au lieu de leur somme ; la liaison
+  Authentik (~1,7–2,9 s) reste dominante. Côté SSO, les métadonnées OIDC et le
+  JWKS sont mis en cache **5 min** (une requête réseau chacun, ~120–220 ms et
+  ~150–200 ms), un `kid` inconnu ou une signature refusée avec une clé en
+  cache force un rafraîchissement immédiat (rotation de clé, y compris à `kid`
+  identique ou absent) et une découverte non-2xx ou incomplète n'est jamais
+  mise en cache ; l'identité
+  résolue garde son cache d'une heure, rafraîchi en échec fermé. Mesuré sur
+  harnais : callback SSO ~615 ms → ~215 ms après premier passage (premier
+  passage ~685 ms → ~511 ms), `/login/sso` ~127 ms → ~2 ms une fois les
+  métadonnées en cache. La page de connexion n'appelle plus `/api/csrf`
+  qu'une fois (le fournisseur de jeton partagé), ne relance plus
+  silencieusement un POST refusé en 400, et suit le 302 en `redirect:"manual"`
+  sans GET `/` suivi ni `/api/whoami` intermédiaire ; le `next` validé est
+  conservé (y compris après la 2FA), réencodé en ASCII pour le `Location`
+  (chemin accentué → `%C3%A9`) et remplacé par `/` s'il contient un caractère de
+  contrôle ou sort du site, avant toute ouverture de session. CSRF, révocation de session, rôle relu en
+  base, journal d'audit, verrouillage après six échecs, validation
+  `state`/`nonce`/`redirect_uri` et attributs de cookie sont inchangés.
 - **Classement — bascule de période instantanée** : le classement ne relit plus
   tous les `LiteLLM_SpendLogs` à chaque changement de période. Un rollup
   (`ranking_rollup`, buckets horaires UTC) et une table de frontière exacte

@@ -58,3 +58,11 @@ pub async fn key_user_map(pool: &PgPool) -> HashMap<String, String> {
     *KEY_MAP.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), mapping.clone()));
     mapping
 }
+
+
+/// Test-only: drop the cached key map so a test that creates a key sees it
+/// immediately instead of waiting for the 30 s cache to expire.
+#[cfg(test)]
+pub(crate) fn reset_key_cache() {
+    *KEY_MAP.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}

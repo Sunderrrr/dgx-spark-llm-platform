@@ -376,6 +376,17 @@ periods instead of reading like a broken leaderboard. A tab brought back to the
 foreground refreshes the current view, so an empty leaderboard does not outlive
 the consumption that has arrived since it was loaded.
 
+The leaderboard reads a **Postgres rollup** kept in sync by triggers on
+`LiteLLM_SpendLogs` (`ranking_rollup` hourly buckets, `ranking_events` for the
+exact partial hours of rolling week/month windows, and `ranking_rollup_meta`),
+so switching periods is instant (tens of milliseconds instead of seconds). The
+portal creates and backfills it automatically at startup; until the backfill is
+ready, and whenever setup fails, it falls back to the direct spend-log query.
+`RANKING_ROLLUP=off` forces the direct path, `RANKING_ROLLUP=rebuild` requests a
+one-time rebuild, and `RANKING_ROLLUP_CHECK_SECS` (default 300) sets the
+periodic consistency check. The direct path stays the parity reference for
+tests.
+
 The page also shows **what the consumption would have cost** on a commercial
 API. Prices are per million tokens in a reference currency, configured in
 **Admin → Config → « Classement »** (default input, output, cache-read and

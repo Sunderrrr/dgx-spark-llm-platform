@@ -53,6 +53,12 @@ async fn main() -> anyhow::Result<()> {
         spend: portal_rs::spend::pool_from_env(),
     };
 
+    // Leaderboard rollup: install/verify the Postgres aggregate tables and
+    // triggers, then backfill in the background; requests use the direct path
+    // until it is ready. No-op without a spend pool, with RANKING_ROLLUP=off,
+    // or under DGX_NO_REAPER=1.
+    portal_rs::ranking::spawn_rollup_setup(state.spend.clone());
+
     // The voice catalog is seeded ONCE here, not on every admin poll: the page
     // read used to run two statements and a possible INSERT per request (Kody,
     // PR 17). A failure is logged, never silent: an empty catalog would show

@@ -33,6 +33,16 @@ chat model currently loaded, re-pointed automatically on every launch. Wire it
 once and never touch your config again — the real model names stay registered and
 keep working in parallel if you'd rather pin to a specific one.
 
+The alias carries the running model's capabilities through LiteLLM: `/model/info`
+and `/model_group/info` report `supports_vision: true` whenever the enabled model
+was launched with image input (`--mmproj` for llama.cpp, `--vision true` for
+exllamav3, `--limit-mm-per-prompt` for vLLM), and `auto-model` inherits that
+flag. Images are therefore accepted as OpenAI `image_url` content parts by
+`POST /v1/chat/completions` for `auto-model` or the served model name, exactly as
+in the playground — they are not a playground-only feature. The routes of a
+model that is already serving are refreshed at portal startup, so a capability
+fix reaches `auto-model` without relaunching the model.
+
 ## Integration snippets
 
 The **Settings → API keys** panel generates ready-to-paste snippets for Claude

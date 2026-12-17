@@ -54,7 +54,7 @@ export async function persistRenamedConversation(
   }
   const saved = { ...full, title };
   try {
-    await persistConversation(csrf, saved);
+    if (!(await persistConversation(csrf, saved))) return null;
   } catch {
     return null;
   }

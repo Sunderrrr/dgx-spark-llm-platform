@@ -48,7 +48,20 @@ export function usePlaygroundUrlInit({
     const conv = convId ? conversations.find((c) => c.id === convId) : undefined;
     if (convId && !conv && !listFetchRef.current) {
       listFetchRef.current = true;
+      const fail = () => {
+        // Advance the one-shot init so a later `?model=` is not stuck behind
+        // a failed conversation lookup, and tell the page.
+        initRef.current = true;
+        if (modelName && runningModels.includes(modelName)) setModel(modelName);
+        onLoadError?.();
+      };
       void fetchConversations().then((convs) => {
+        // `fetchConversations` resolves [] on failure: a target absent from
+        // the fetched list is either a real miss or a failed lookup.
+        if (!convs.some((c) => c.id === convId)) {
+          fail();
+          return;
+        }
         // Never overwrite a newer list that landed while this fallback fetch
         // was in flight: merge by id and keep the current rows first.
         setConversations((prev) => {
@@ -57,13 +70,7 @@ export function usePlaygroundUrlInit({
           return missing.length ? [...prev, ...missing] : prev;
         });
         setListLoaded(true);
-      }).catch(() => {
-        // Advance the one-shot init so a later `?model=` is not stuck behind
-        // a failed conversation lookup, and tell the page.
-        initRef.current = true;
-        if (modelName && runningModels.includes(modelName)) setModel(modelName);
-        onLoadError?.();
-      });
+      }).catch(fail);
       return;
     }
     initRef.current = true;

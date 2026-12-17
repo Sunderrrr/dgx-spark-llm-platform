@@ -15,10 +15,8 @@ type SkillSummary = { id: number; name: string; description: string; enabled: bo
 export function useSkillPackages(active: boolean): Skill[] {
   const [pkgSkills, setPkgSkills] = useState<Skill[]>([]);
   const loaded = useRef(false);
-  const loading = useRef(false);
   useEffect(() => {
-    if (!active || loaded.current || loading.current) return;
-    loading.current = true;
+    if (!active || loaded.current) return;
     let cancelled = false;
     getJSON<{ skills: SkillSummary[] }>("/api/skills")
       .then((r) => {
@@ -38,7 +36,6 @@ export function useSkillPackages(active: boolean): Skill[] {
         );
       })
       .catch(() => { /* no skill packages: the menu keeps the presets */ })
-      .finally(() => { loading.current = false; });
     return () => { cancelled = true; };
   }, [active]);
   return pkgSkills;

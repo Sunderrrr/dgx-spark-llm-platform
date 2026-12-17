@@ -259,6 +259,8 @@ export default function PlaygroundPage({
   // the active tab; each `tabs` entry keeps a snapshot of it.
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string>("");
+  const activeTabIdRef = useRef<string>("");
+  useEffect(() => { activeTabIdRef.current = activeTabId; }, [activeTabId]);
   const tabsRef = useRef<Tab[]>([]);
   useEffect(() => { tabsRef.current = tabs; }, [tabs]);
   const tabsInitRef = useRef(false);
@@ -266,6 +268,7 @@ export default function PlaygroundPage({
     if (tabsInitRef.current) return;
     tabsInitRef.current = true;
     const id = newTabId();
+    activeTabIdRef.current = id;
     setActiveTabId(id);
     setTabs([{
       id, title: "", currentId: null, model,
@@ -505,6 +508,7 @@ export default function PlaygroundPage({
   // once the conversations AND the current models are loaded (the two
   // fetches are in separate effects, the order is not guaranteed).
   const initFromUrlRef = useRef(false);
+  const urlListFetchRef = useRef(false);
   /* eslint-disable react-hooks/set-state-in-effect, react-hooks/exhaustive-deps -- one-shot init from the URL */
   useEffect(() => {
     if (initFromUrlRef.current) return;
@@ -514,9 +518,20 @@ export default function PlaygroundPage({
     if (!convId && !modelName) return;
     if (runningModels.length === 0) return; // waiting for the models
     if (convId && !listLoaded) return; // waiting for the full conversations
+    const conv = convId ? conversations.find((c) => c.id === convId) : undefined;
+    // A stale or metadata-only seed may miss the target (e.g. just-migrated
+    // conversation): fetch the real list once before giving up, and let the
+    // replacement of `conversations` re-run this effect.
+    if (convId && !conv && !urlListFetchRef.current) {
+      urlListFetchRef.current = true;
+      void fetchConversations().then((convs) => {
+        setConversations(convs);
+        setListLoaded(true);
+      }).catch(() => {});
+      return;
+    }
     initFromUrlRef.current = true;
     if (modelName && runningModels.includes(modelName)) setModel(modelName);
-    const conv = convId ? conversations.find((c) => c.id === convId) : undefined;
     // `selectConversation` fetches the content when the seed carried only the
     // title (omittedMessages): a deep link must not open an empty thread.
     if (conv) selectConversation(conv);
@@ -690,7 +705,10 @@ export default function PlaygroundPage({
     setCurrentId(conv.id);
     setEditingIdx(null);
     // The active tab carries this conversation (title in the tab bar).
-    setTabs((prev) => prev.map((t) => (t.id === activeTabId ? { ...t, title: conv.title, currentId: conv.id } : t)));
+    // Read from a ref: a deep link opened from a fresh seed resolves while the
+    // first-render closure still sees the empty `activeTabId`.
+    const tabId = activeTabIdRef.current;
+    setTabs((prev) => prev.map((t) => (t.id === tabId ? { ...t, title: conv.title, currentId: conv.id } : t)));
     if (conv.model && runningModels.includes(conv.model)) setModel(conv.model);
     setCtxUsed(0);
     setConvTokens(0);
@@ -903,10 +921,21 @@ export default function PlaygroundPage({
   const [renameArtifactValue, setRenameArtifactValue] = useState("");
 
   // Export (Markdown/JSON) of the loaded conversation.
-  function exportConversation(conv: ExportConversation, fmt: "md" | "json") {
-    const name = slugify(convTitleFallback(conv.messages, t("Conversation")));
-    if (fmt === "json") downloadText(`${name}.json`, convAsJson(conv), "application/json");
-    else downloadText(`${name}.md`, convAsMarkdown(conv, t), "text/markdown");
+  async function exportConversation(conv: ExportConversation, fmt: "md" | "json") {
+    let full = conv;
+    // Sidebar rows from a fresh seed carry metadata only: exporting them
+    // without hydrating would write an empty conversation.
+    if (conv.omittedMessages && conv.id) {
+      const complete = await fetchConversation(conv.id);
+      if (!complete) {
+        showToast({ body: t("Cette conversation n'a pas pu être chargée."), type: "error" });
+        return;
+      }
+      full = { title: conv.title, model: complete.model || conv.model, messages: complete.messages };
+    }
+    const name = slugify(convTitleFallback(full.messages, t("Conversation")));
+    if (fmt === "json") downloadText(`${name}.json`, convAsJson(full), "application/json");
+    else downloadText(`${name}.md`, convAsMarkdown(full, t), "text/markdown");
   }
 
   // Read-only share link: we create the snapshot then copy the URL.
@@ -919,8 +948,22 @@ export default function PlaygroundPage({
     const title = (renameValue.trim().slice(0, 120) || t("Conversation"));
     setConversations((prev) => prev.map((c) => (c.id === id ? { ...c, title } : c)));
     const conv = conversations.find((c) => c.id === id);
-    if (csrf && conv) void persistConversation(csrf, { ...conv, title });
     setRenamingId(null);
+    if (!csrf || !conv) return;
+    // Renaming an unopened row from a metadata-only seed must not POST
+    // messages=[] and wipe the stored conversation: hydrate first.
+    if (conv.omittedMessages) {
+      void fetchConversation(id).then((complete) => {
+        if (!complete) {
+          showToast({ body: t("Cette conversation n'a pas pu être chargée."), type: "error" });
+          return;
+        }
+        setConversations((prev) => prev.map((c) => (c.id === id ? { ...complete, title } : c)));
+        void persistConversation(csrf, { ...complete, title });
+      });
+      return;
+    }
+    void persistConversation(csrf, { ...conv, title });
   }
 
   const showToast = useToast();

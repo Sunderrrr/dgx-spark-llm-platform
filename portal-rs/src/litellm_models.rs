@@ -160,13 +160,21 @@ fn model_info(max_input: i64, max_output: i64, caps: &EngineCaps) -> Value {
 /// the named route while `auto-model` was right.
 fn caps_match(entry: Option<&Value>, caps: &EngineCaps) -> bool {
     let Some(info) = entry.and_then(|m| m.get("model_info")) else { return false };
+    if info.get("supports_vision").and_then(Value::as_bool) != Some(caps.vision) {
+        return false;
+    }
+    // `/props` unreadable (engine starting, or control plane frozen during a
+    // long prefill): reasoning/levels are UNKNOWN, not "absent". Judge only the
+    // vision capability that comes from the launch args, so a failed probe never
+    // deletes/degrades a healthy route.
+    if !caps.props_known {
+        return true;
+    }
     let same_levels = match info.get("reasoning_effort_levels").and_then(Value::as_array) {
         Some(a) => a.iter().filter_map(Value::as_str).eq(caps.levels.iter().map(String::as_str)),
         None => caps.levels.is_empty(),
     };
-    info.get("supports_vision").and_then(Value::as_bool) == Some(caps.vision)
-        && info.get("supports_reasoning").and_then(Value::as_bool) == Some(caps.reasoning)
-        && same_levels
+    info.get("supports_reasoning").and_then(Value::as_bool) == Some(caps.reasoning) && same_levels
 }
 
 /// Does `auto-model` already point at this engine model with the expected
@@ -192,10 +200,10 @@ fn auto_model_name() -> String {
 pub async fn ensure_served(name: &str, args: &str, engine: &str) -> bool {
     let caps = engine_caps(args, engine).await;
     let (_, existing) = entry(name).await;
-    if (existing.is_none() || !caps_match(existing.as_ref(), &caps)) && !register(name, args, engine).await {
+    if (existing.is_none() || !caps_match(existing.as_ref(), &caps)) && !register_with_caps(name, args, engine, &caps).await {
         return false;
     }
-    point_auto_model(name, args, engine).await
+    point_auto_model_with_caps(name, args, engine, &caps).await
 }
 
 /// The `--chat-template-kwargs` a model was launched with, if any. LiteLLM must
@@ -223,6 +231,9 @@ struct EngineCaps {
     vision: bool,
     reasoning: bool,
     levels: Vec<String>,
+    /// `/props` answered with `chat_template_caps`: reasoning/levels are known.
+    /// False when the probe failed or the engine is too old to publish caps.
+    props_known: bool,
 }
 
 /// `chat_template_caps` from the engine's `/props`; all capabilities come from
@@ -230,28 +241,28 @@ struct EngineCaps {
 fn engine_caps_from(args: &str, engine: &str, props: Option<&Value>) -> EngineCaps {
     let vision = model_sees(args, engine);
     let Some(v) = props else { return EngineCaps { vision, ..Default::default() } };
-    let caps = v.get("chat_template_caps");
+    let Some(caps) = v.get("chat_template_caps") else { return EngineCaps { vision, ..Default::default() } };
     let levels: Vec<String> = caps
-        .and_then(|c| c.get("reasoning_effort_levels"))
+        .get("reasoning_effort_levels")
         .and_then(|l| l.as_array())
         .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
         .unwrap_or_default();
-    let effort_ok = caps.and_then(|c| c.get("supports_reasoning_effort")).and_then(|b| b.as_bool()) == Some(true);
-    let preserve = caps.and_then(|c| c.get("supports_preserve_reasoning")).and_then(|b| b.as_bool()) == Some(true);
+    let effort_ok = caps.get("supports_reasoning_effort").and_then(|b| b.as_bool()) == Some(true);
+    let preserve = caps.get("supports_preserve_reasoning").and_then(|b| b.as_bool()) == Some(true);
     EngineCaps {
         vision,
         // A template that preserves reasoning or accepts an effort produces
         // `reasoning_content`; one that does neither never will.
         reasoning: effort_ok || preserve || !levels.is_empty(),
         levels,
+        props_known: true,
     }
 }
 
 async fn fetch_props() -> Option<Value> {
     let base = std::env::var("VLLM_API_URL").unwrap_or_else(|_| "http://172.19.0.1:8000/v1".into());
     let root = base.trim_end_matches('/').trim_end_matches("/v1");
-    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(3)).build().ok()?;
-    let resp = client.get(format!("{root}/props")).send().await.ok()?;
+    let resp = crate::sidecars::http().get(format!("{root}/props")).timeout(std::time::Duration::from_secs(3)).send().await.ok()?;
     resp.json::<serde_json::Value>().await.ok()
 }
 
@@ -261,13 +272,20 @@ async fn engine_caps(args: &str, engine: &str) -> EngineCaps {
 
 
 pub async fn register(name: &str, args: &str, engine: &str) -> bool {
+    let caps = engine_caps(args, engine).await;
+    register_with_caps(name, args, engine, &caps).await
+}
+
+/// `upsert` with a capability snapshot already read: the refresh paths call
+/// `/props` once and share the answer between the stale check, the named route
+/// and `auto-model` (no second/third probe, no client rebuild).
+async fn register_with_caps(name: &str, args: &str, engine: &str, caps: &EngineCaps) -> bool {
     let (max_input, max_output) = crate::health::ctx_split(args, engine);
     // Whatever the engine runs with, the API sends — and nothing more: a model
     // launched without --chat-template-kwargs keeps its template's default, so the
     // CLIENT chooses its reasoning level.
     let kwargs = template_kwargs(args);
-    let caps = engine_caps(args, engine).await;
-    upsert(name, &upstream(name, engine), max_input, max_output, &engine_api_key(engine), kwargs, &caps).await
+    upsert(name, &upstream(name, engine), max_input, max_output, &engine_api_key(engine), kwargs, caps).await
 }
 
 /// Where LiteLLM reaches the decision engine: its own port, never :8000.
@@ -338,6 +356,11 @@ pub fn is_decision_model(name: &str) -> bool {
 }
 
 pub async fn point_auto_model(name: &str, args: &str, engine: &str) -> bool {
+    let caps = engine_caps(args, engine).await;
+    point_auto_model_with_caps(name, args, engine, &caps).await
+}
+
+async fn point_auto_model_with_caps(name: &str, args: &str, engine: &str, caps: &EngineCaps) -> bool {
     // `auto-model` is the CHAT alias: it must never designate the decision
     // model. A decision engine has no chat endpoint (measured: the gateway
     // answers 501 and points at /v1/systemone), so pointing the alias at it
@@ -349,8 +372,7 @@ pub async fn point_auto_model(name: &str, args: &str, engine: &str) -> bool {
     let (max_input, max_output) = crate::health::ctx_split(args, engine);
     let auto = auto_model_name();
     let kwargs = template_kwargs(args);
-    let caps = engine_caps(args, engine).await;
-    upsert(&auto, &upstream(name, engine), max_input, max_output, &engine_api_key(engine), kwargs, &caps).await
+    upsert(&auto, &upstream(name, engine), max_input, max_output, &engine_api_key(engine), kwargs, caps).await
 }
 
 /// Refresh the LiteLLM routes of the model that is already serving when the
@@ -372,13 +394,13 @@ pub async fn refresh_served_routes(state: &crate::AppState) {
     let engine = engine.filter(|e| !e.is_empty()).unwrap_or_else(|| "vllm".into());
     let (_, served) = entry(name).await;
     let caps = engine_caps(&args, &engine).await;
-    if !caps_match(served.as_ref(), &caps) && !register(name, &args, &engine).await {
+    if !caps_match(served.as_ref(), &caps) && !register_with_caps(name, &args, &engine, &caps).await {
         eprintln!("LiteLLM: could not refresh the route of « {name} »");
         return;
     }
     let auto = auto_model_name();
     let (_, current_auto) = entry(&auto).await;
-    if !auto_points_to(current_auto.as_ref(), name, &engine, &caps) && !point_auto_model(name, &args, &engine).await {
+    if !auto_points_to(current_auto.as_ref(), name, &engine, &caps) && !point_auto_model_with_caps(name, &args, &engine, &caps).await {
         eprintln!("LiteLLM: could not refresh the route of « {auto} »");
     }
 }
@@ -404,6 +426,7 @@ mod tests {
         assert_eq!(model_info(196608, 65536, &caps)["supports_vision"], json!(true));
         caps.reasoning = true;
         caps.levels = vec!["low".into(), "high".into(), "max".into()];
+        caps.props_known = true;
         let info = model_info(196608, 65536, &caps);
         let healthy = json!({
             "litellm_params": {"model": "openai/qwen4"},
@@ -428,6 +451,13 @@ mod tests {
         assert!(!caps_match(Some(&stale_vision), &caps));
         assert!(!caps_match(Some(&stale_levels), &caps));
         assert!(!caps_match(None, &caps));
+        // A failed /props probe leaves reasoning/levels unknown: only vision is
+        // enforced, so a healthy route is never rewritten with degraded caps.
+        let unknown = engine_caps_from("--mmproj p.gguf", "llamacpp", None);
+        assert!(!unknown.props_known && unknown.vision);
+        assert!(caps_match(Some(&healthy), &unknown));
+        assert!(!caps_match(Some(&stale_vision), &unknown));
+        assert!(auto_points_to(Some(&healthy), "qwen4", "llamacpp", &unknown));
         assert!(auto_points_to(Some(&healthy), "qwen4", "llamacpp", &caps));
         assert!(!auto_points_to(Some(&healthy), "other", "llamacpp", &caps));
         assert!(!auto_points_to(Some(&stale_reasoning), "qwen4", "llamacpp", &caps));
@@ -440,13 +470,14 @@ mod tests {
         let offline = engine_caps_from("--mmproj p.gguf", "llamacpp", None);
         assert!(offline.vision);
         assert!(!offline.reasoning);
+        assert!(!offline.props_known);
         assert!(!engine_caps_from("", "llamacpp", None).vision);
         let props = json!({"chat_template_caps": {
             "supports_reasoning_effort": true,
             "reasoning_effort_levels": ["low"],
         }});
         let online = engine_caps_from("--mmproj p.gguf", "llamacpp", Some(&props));
-        assert!(online.vision && online.reasoning);
+        assert!(online.vision && online.reasoning && online.props_known);
         assert_eq!(online.levels, vec!["low".to_string()]);
     }
 }

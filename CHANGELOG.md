@@ -2,20 +2,27 @@
 
 ## [Unreleased]
 
-- **NemoChonk Nano 95B A7B (Mistral 5) — Uncensored Q4_K_M, vision, 4 × 256k** :
-  nouveau modèle au catalogue `nemochonk-nano-95b-a7b-unc-q4km`
-  (`local:nemochonk-nano-95b-a7b-unc-q4km`), servi à la place de qwen4 (qui
-  reste au catalogue, relançable). GGUF `AtomicChat/NemoChonk-Nano-95B-A7B-Uncensored-GGUF`
-  Q4_K_M en deux shards (59,05 Go) + projecteur BF16 (3,38 Go), SHA-256 vérifiés ;
-  llama.cpp mis à jour de `59b7165` à `cecd421` (build 508, support `nemochonk`
-  et DFlash2), template officiel `mistralai-NemoChonk.jinja` installé. Réglage :
-  `--ctx-size 1048576 --parallel 4 --n-predict 65536` → **4 sessions privées de
-  262 144** (192k entrée / 64k sortie annoncés), `--mmproj`, `--jinja`,
-  `--flash-attn on`. Mesures : chargement ~45 s, 94 Go utilisés / 27 GiB
-  disponibles, texte 0,67 s et **31,7 tok/s** au repos, vision 1,46 s (couleurs
-  lues correctement), 4 requêtes parallèles 1,35–1,43 s (4 slots occupés,
-  15,6–23,9 tok/s chacun) ; préremplissage ~550–600 tok/s sous longs contextes
-  concurrents (un prompt de 253 497 tokens ingéré avant annulation client).
+- **NemoChonk Nano 95B A7B (Mistral 5) — Uncensored Q4_K_M, vision, 4 × 512k
+  (384k in / 128k out)** : nouveau modèle au catalogue
+  `nemochonk-nano-95b-a7b-unc-q4km` (`local:nemochonk-nano-95b-a7b-unc-q4km`),
+  servi à la place de qwen4 (qui reste au catalogue, relançable). GGUF
+  `AtomicChat/NemoChonk-Nano-95B-A7B-Uncensored-GGUF` Q4_K_M en deux shards
+  (59,05 Go) + projecteur BF16 (3,38 Go), SHA-256 vérifiés ; llama.cpp mis à jour
+  de `59b7165` à `cecd421` (build 508, support `nemochonk` et DFlash2), template
+  officiel `mistralai-NemoChonk.jinja` installé. Réglage final :
+  `--ctx-size 2097152 --parallel 4 --n-predict 131072` → **4 sessions privées de
+  524 288** (384k entrée / 128k sortie annoncés), `--mmproj`, `--jinja`,
+  `--flash-attn on` (lancé d'abord en 4 × 256k / 192k-64k le matin, passé en
+  4 × 512k / 128k le soir à la demande de l'opérateur). Le contexte coûte
+  **10 Kio par token et par session** (8 couches d'attention MQA + 8 indexeurs),
+  soit ~20 GiB pour 4 × 512k ; mesuré après relance : chargement ~56 s,
+  21,5 GiB disponibles moteur prêt, 16,0 GiB avec sessions actives et ~4,6 GiB
+  de RSS hôte/cache de prompts, et **~10,5–11,5 GiB dans le pire cas** quand le
+  cache de prompts atteint son plafond de 8 GiB — la marge de 10 Go demandée
+  tient, avec ~1–2 Go de marge seulement. Quatre requêtes parallèles :
+  1,38–1,54 s chacune, 17,3–21,4 tok/s par slot, 4 slots occupés ; texte 1,09 s
+  et vision 2,16 s (couleurs lues correctement) pendant une génération longue ;
+  préremplissage ~550–720 tok/s (un prompt de 384k tokens représente ~9–12 min).
   **DFlash non activé** : aucun drafter DFlash/DFlash2 NemoChonk n'existe (et
   les poids AtomicChat n'ont pas de tête MTP) ; le chemin DFlash2 de llama.cpp
   est présent, les flags `--spec-*` restent à exposer dans le runner quand un

@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+- **NemoChonk Nano 95B A7B (Mistral 5) — Uncensored Q4_K_M, vision, 4 × 256k** :
+  nouveau modèle au catalogue `nemochonk-nano-95b-a7b-unc-q4km`
+  (`local:nemochonk-nano-95b-a7b-unc-q4km`), servi à la place de qwen4 (qui
+  reste au catalogue, relançable). GGUF `AtomicChat/NemoChonk-Nano-95B-A7B-Uncensored-GGUF`
+  Q4_K_M en deux shards (59,05 Go) + projecteur BF16 (3,38 Go), SHA-256 vérifiés ;
+  llama.cpp mis à jour de `59b7165` à `cecd421` (build 508, support `nemochonk`
+  et DFlash2), template officiel `mistralai-NemoChonk.jinja` installé. Réglage :
+  `--ctx-size 1048576 --parallel 4 --n-predict 65536` → **4 sessions privées de
+  262 144** (192k entrée / 64k sortie annoncés), `--mmproj`, `--jinja`,
+  `--flash-attn on`. Mesures : chargement ~45 s, 94 Go utilisés / 27 GiB
+  disponibles, texte 0,67 s et **31,7 tok/s** au repos, vision 1,46 s (couleurs
+  lues correctement), 4 requêtes parallèles 1,35–1,43 s (4 slots occupés,
+  15,6–23,9 tok/s chacun) ; préremplissage ~550–600 tok/s sous longs contextes
+  concurrents (un prompt de 253 497 tokens ingéré avant annulation client).
+  **DFlash non activé** : aucun drafter DFlash/DFlash2 NemoChonk n'existe (et
+  les poids AtomicChat n'ont pas de tête MTP) ; le chemin DFlash2 de llama.cpp
+  est présent, les flags `--spec-*` restent à exposer dans le runner quand un
+  drafter sortira. Voir [`docs/operations.md`](docs/operations.md).
 - **LiteLLM — capacités des routes après un lancement** : une route enregistrée
   pendant le chargement du moteur (avant que `/props` ne réponde) gardait
   `supports_reasoning: false` et une liste d'efforts vide une fois le modèle en

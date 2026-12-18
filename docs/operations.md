@@ -64,12 +64,15 @@ bare repo id uses `-hf` (which can pick the wrong shard).
   The **superseded builds were deleted on 2026-10-29** (37 GB back):
   `atomic-llama`, `llama-cpp-upstream`, `llama-cpp-k2horizon`, `llama-prism`,
   `venvs/vllm025`, `venvs/vllm-028`, `venvs/vllm-next`, `venvs/vllm-nightly`.
-  **Since 2026-11-23 the default `LLAMA_BIN` is
-  `/root/llama-cpp-master/build/bin/llama-server`** (upstream `87f816e`), the only
-  build that knows `inkling2_loop` — required by Inkling-2-Mini. vLLM **0.34.0**
-  is installed in `/root/venvs/vllm-034` and opted into with `--vllm-034`; 0.32
-  stays the default. The older `llama-cpp-v100` remains reachable via
-  `--llama-v100`.
+  **Since 2026-12-18 the default `LLAMA_BIN` is
+  `/root/llama-cpp-new/build/bin/llama-server`** — upstream `cecd421`
+  (build 508), the tree that knows both `inkling2_loop` and the new
+  `nemochonk` architecture (plus the DFlash2 speculative path). The previous
+  default build (upstream `59b7165`) is kept at
+  `llama-cpp-new/build-old-59b7165-bin/`; `/root/llama-cpp-master` (`87f816e`)
+  stays reachable with `--llama-master`, and `llama-cpp-v100` with
+  `--llama-v100`. vLLM **0.34.0** is installed in `/root/venvs/vllm-034` and
+  opted into with `--vllm-034`; 0.32 stays the default.
 
   Their pseudo-flags (`--llama-k2`, `--llama-next`, `--llama-prism`,
   `--llama-atomic`, `--vllm-025/027/028/nightly`) were removed **from the runner
@@ -93,6 +96,46 @@ bare repo id uses `-hf` (which can pick the wrong shard).
   native context, **thinking model** → pass
   `--chat-template-kwargs '{"enable_thinking":false}'`. In general, always
   disable thinking in the chat template unless the user wants visible reasoning.
+- **NemoChonk Nano 95B A7B (Mistral 5) — Uncensored Q4_K_M, vision, 4 × 256k
+  (2026-12-18).** Catalog name `nemochonk-nano-95b-a7b-unc-q4km`
+  (`local:nemochonk-nano-95b-a7b-unc-q4km`), engine `llamacpp`; weights from
+  `AtomicChat/NemoChonk-Nano-95B-A7B-Uncensored-GGUF`, Q4_K_M in two shards
+  (32,013,086,016 + 27,039,804,640 bytes) plus the BF16 projector
+  (`mmproj-NemoChonk-Nano-95B-A7B-Preview-BF16.gguf`, 3,375,478,720 bytes) in
+  `MODELS_DIR/nemochonk-nano-95b-a7b-unc-q4km/`; SHA-256 checked against the
+  repo's `.sha256` files (shards, projector, LICENSE). Run with
+  `--ctx-size 1048576 --parallel 4 --n-predict 65536 --n-gpu-layers 999
+  --flash-attn on --rope-scaling none --jinja --chat-template-file
+  mistralai-NemoChonk.jinja --mmproj mmproj-NemoChonk-Nano-95B-A7B-Preview-BF16.gguf`.
+  The official template lives in `MODELS_DIR/templates/mistralai-NemoChonk.jinja`
+  (copied from the llama.cpp tree); without it the reasoning and final answer
+  arrive mixed. `/props` reports 4 slots of 262 144 (`n_slots = 4, n_ctx_slot =
+  262144, kv_unified = false`), 196 608 input / 65 536 output advertised
+  (`ctx_split`), vision + video modalities, and reasoning levels
+  `low | high | max` (the template rejects `minimal`, `medium`, `xhigh` with a
+  500; the portal retries a playground request without `reasoning_effort`).
+  Measured on this box: load ~45 s; 94 GB RAM used with 27 GiB available;
+  idle short answer 0.67 s (31.7 tok/s decode); idle vision answer 1.46 s
+  (31.4 tok/s), correctly « Red and blue. » on a red/blue test image; 4
+  parallel short requests 1.35–1.43 s each, 15.6–23.9 tok/s per slot, all 4
+  slots busy. **Long prompts are prefill-bound:** ~550–600 tok/s prefill under
+  concurrent long requests; a 253 497-token prompt was ingested (client
+  cancelled before generation). While 2–3 huge prefills run, a short answer
+  drops to 0.2 tok/s (GPU at 96 % prefill) — capacity, not a fault. The mmproj
+  graph hits unsupported CUDA `IM2COL` ops and logs a performance warning;
+  vision still works. Default `--image-max-tokens` is capped at 2116 (the model
+  supports 3025; the flag is not allow-listed).
+  **No MTP head and no DFlash drafter for NemoChonk:** the AtomicChat weights
+  carry no `nextn_predict_layers` (README: « these weights do not include an
+  MTP head »), and no `*-DFlash*` draft for NemoChonk was published on HF as of
+  2026-12-18 (DFlash2 covers Qwen3.8-27B, Qwen4-35B-A3B, Muse-Glimmer-30B… but
+  not NemoChonk). llama.cpp has the DFlash2 path (`--spec-type draft-dflash2
+  --spec-draft-model <gguf> --spec-draft-n-max N`, PR #27342), but the runner's
+  llama.cpp allow-list does not expose the speculative flags yet: enabling a
+  future drafter means adding `--spec-type / --spec-draft-model /
+  --spec-draft-n-max` to `LLAMA_VALUE_FLAGS`, resolving the draft GGUF next to
+  the weights like `--mmproj`, putting the drafter beside the shards, and
+  rebuilding + restarting the runner (which kills the served model).
 - **Qwen3.8-Flash-Next IS multimodal, but served without vision.** Without
   `--mmproj`, `llama-server` announces `{"vision": false}` and answers HTTP 500
   `image input is not supported`. The projector exists (`mmproj-…-F16.gguf`,
@@ -127,13 +170,16 @@ bare repo id uses `-hf` (which can pick the wrong shard).
   speedup, 15 dead tensors. The measured facts, not a guess: the file loads and
   answers, but the 65th block is unused. `nextn` exists in the binary only for
   `bailingmoe3`.
-- **DFlash is a vLLM feature and does not follow a GGUF move.** `z-lab/Qwen3.8-27B-DFlash2`
-  is safetensors only (3.8 GB, no GGUF) and was driven by
-  `--speculative-config {"method":"dflash"}` on the vLLM engine; llama.cpp's
-  speculative path wants a GGUF draft (`--spec-draft-*`). The 27B's DFlash is
-  therefore **not** re-wired when the weights become a GGUF — the alias keeps its
-  name, the draft is lost, and MTP was the only native replacement (ignored, see
-  above).
+- **DFlash2 is no longer vLLM-only, but a DFlash draft is target-specific.**
+  llama.cpp merged the DFlash/DFlash2 speculative path (PR #27342) and GGUF
+  drafts exist for several targets (e.g. `z-lab/Qwen3.8-27B-DFlash2-GGUF`,
+  `incoai/Qwen4-35B-A3B-DFlash2`). The draft must match the target model and
+  share its tokenizer: a Qwen draft cannot draft a Mistral/NemoChonk model.
+  The 27B's move to GGUF (2026-11) predates the wiring and still has no draft in
+  its launch args; NemoChonk has no DFlash drafter at all (see its bullet). When
+  a matching GGUF draft is published, the runner first needs the speculative
+  flags allow-listed, then the catalog adds `--spec-type draft-dflash2
+  --spec-draft-model <draft.gguf> --spec-draft-n-max N`.
 - **Ternary-Bonsai-2-27B (Q2 + vision)** is the first model that requires a
   third-party binary: **402 of its 851 tensors carry a ggml type our builds do
   not know** (id 142), so loading it fails and a "just to see" attempt costs the

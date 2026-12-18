@@ -96,32 +96,46 @@ bare repo id uses `-hf` (which can pick the wrong shard).
   native context, **thinking model** → pass
   `--chat-template-kwargs '{"enable_thinking":false}'`. In general, always
   disable thinking in the chat template unless the user wants visible reasoning.
-- **NemoChonk Nano 95B A7B (Mistral 5) — Uncensored Q4_K_M, vision, 4 × 256k
-  (2026-12-18).** Catalog name `nemochonk-nano-95b-a7b-unc-q4km`
-  (`local:nemochonk-nano-95b-a7b-unc-q4km`), engine `llamacpp`; weights from
+- **NemoChonk Nano 95B A7B (Mistral 5) — Uncensored Q4_K_M, vision, 4 × 512k
+  (384k in / 128k out) (2026-12-18).** Catalog name
+  `nemochonk-nano-95b-a7b-unc-q4km` (`local:nemochonk-nano-95b-a7b-unc-q4km`),
+  engine `llamacpp`; weights from
   `AtomicChat/NemoChonk-Nano-95B-A7B-Uncensored-GGUF`, Q4_K_M in two shards
   (32,013,086,016 + 27,039,804,640 bytes) plus the BF16 projector
   (`mmproj-NemoChonk-Nano-95B-A7B-Preview-BF16.gguf`, 3,375,478,720 bytes) in
   `MODELS_DIR/nemochonk-nano-95b-a7b-unc-q4km/`; SHA-256 checked against the
   repo's `.sha256` files (shards, projector, LICENSE). Run with
-  `--ctx-size 1048576 --parallel 4 --n-predict 65536 --n-gpu-layers 999
+  `--ctx-size 2097152 --parallel 4 --n-predict 131072 --n-gpu-layers 999
   --flash-attn on --rope-scaling none --jinja --chat-template-file
   mistralai-NemoChonk.jinja --mmproj mmproj-NemoChonk-Nano-95B-A7B-Preview-BF16.gguf`.
   The official template lives in `MODELS_DIR/templates/mistralai-NemoChonk.jinja`
   (copied from the llama.cpp tree); without it the reasoning and final answer
-  arrive mixed. `/props` reports 4 slots of 262 144 (`n_slots = 4, n_ctx_slot =
-  262144, kv_unified = false`), 196 608 input / 65 536 output advertised
+  arrive mixed. `/props` reports 4 slots of 524 288 (`n_slots = 4, n_ctx_slot =
+  524288, kv_unified = false`), **393 216 input / 131 072 output** advertised
   (`ctx_split`), vision + video modalities, and reasoning levels
   `low | high | max` (the template rejects `minimal`, `medium`, `xhigh` with a
   500; the portal retries a playground request without `reasoning_effort`).
-  Measured on this box: load ~45 s; 94 GB RAM used with 27 GiB available;
-  idle short answer 0.67 s (31.7 tok/s decode); idle vision answer 1.46 s
-  (31.4 tok/s), correctly « Red and blue. » on a red/blue test image; 4
-  parallel short requests 1.35–1.43 s each, 15.6–23.9 tok/s per slot, all 4
-  slots busy. **Long prompts are prefill-bound:** ~550–600 tok/s prefill under
-  concurrent long requests; a 253 497-token prompt was ingested (client
-  cancelled before generation). While 2–3 huge prefills run, a short answer
-  drops to 0.2 tok/s (GPU at 96 % prefill) — capacity, not a fault. The mmproj
+  The configuration started at 4 × 256k (192k in / 64k out) earlier the same
+  day and was raised to **4 × 512k with a 128k output reserve** on operator
+  request — the remaining 384k is input. **Context memory costs 10 KiB per token
+  per session** (8 MQA attention layers: 8 KiB; 8 indexer layers: 2 KiB), so
+  4 × 512k reserves ~20 GiB of KV/indexer cache on top of the 55 GiB of weights
+  and 3.15 GiB projector, and the memory is reserved for the full window at
+  launch. Measured after the 512k relaunch: load ~56 s; **21.5 GiB available**
+  right after the engine reports running, **16.0 GiB** with live sessions and
+  ~4.6 GiB of host/prompt-cache RSS; because llama-server's RAM prompt cache
+  may grow up to its 8 GiB default budget, plan for **~10.5–11.5 GiB available**
+  in the worst case — the requested 10 GB margin holds, with only ~1–2 GB of
+  slack. Four parallel short requests: 1.38–1.54 s each, 17.3–21.4 tok/s per
+  slot, all 4 slots busy; text 1.09 s (22.7 tok/s) and vision 2.16 s (« Red and
+  blue. ») measured while a long request was generating; a live 120k-token
+  request generated at ~27.8 tok/s. **Long prompts are prefill-bound:**
+  ~550–720 tok/s prefill; the advertised 384k-token input takes roughly 9–12
+  minutes of prefill alone (the earlier 256k sessions had already ingested
+  253k-token prompts before client cancellation). While 2–3 huge prefills run, a short
+  answer can drop below 1 tok/s (GPU prefill-bound) — capacity, not a fault.
+  **Going higher with 4 sessions would break the 10 GB margin** (576k would add
+  ~2.5 GiB); for more headroom use 448k/384k or fewer sessions. The mmproj
   graph hits unsupported CUDA `IM2COL` ops and logs a performance warning;
   vision still works. Default `--image-max-tokens` is capped at 2116 (the model
   supports 3025; the flag is not allow-listed).

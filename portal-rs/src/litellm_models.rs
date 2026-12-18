@@ -152,25 +152,32 @@ fn model_info(max_input: i64, max_output: i64, caps: &EngineCaps) -> Value {
     })
 }
 
-/// Does an existing LiteLLM entry advertise the vision capability the launch
-/// args demand? A missing `supports_vision` is stale, never "probably true".
-fn vision_matches(entry: Option<&Value>, vision: bool) -> bool {
-    entry
-        .and_then(|m| m.get("model_info"))
-        .and_then(|i| i.get("supports_vision"))
-        .and_then(Value::as_bool)
-        == Some(vision)
+/// Does an existing LiteLLM entry advertise the capabilities the running
+/// engine reports? Missing or stale fields are stale, never "probably true".
+/// Vision alone is not enough: a route registered while the engine was still
+/// loading (launch registers before `/props` exists) kept `supports_reasoning:
+/// false` and empty levels after the model was ready, greying out Reasoning on
+/// the named route while `auto-model` was right.
+fn caps_match(entry: Option<&Value>, caps: &EngineCaps) -> bool {
+    let Some(info) = entry.and_then(|m| m.get("model_info")) else { return false };
+    let same_levels = match info.get("reasoning_effort_levels").and_then(Value::as_array) {
+        Some(a) => a.iter().filter_map(Value::as_str).eq(caps.levels.iter().map(String::as_str)),
+        None => caps.levels.is_empty(),
+    };
+    info.get("supports_vision").and_then(Value::as_bool) == Some(caps.vision)
+        && info.get("supports_reasoning").and_then(Value::as_bool) == Some(caps.reasoning)
+        && same_levels
 }
 
 /// Does `auto-model` already point at this engine model with the expected
-/// vision capability? Used by the startup refresh to leave healthy routes alone.
-fn auto_points_to(entry: Option<&Value>, name: &str, engine: &str, vision: bool) -> bool {
+/// capabilities? Used by the startup refresh to leave healthy routes alone.
+fn auto_points_to(entry: Option<&Value>, name: &str, engine: &str, caps: &EngineCaps) -> bool {
     let want = format!("openai/{}", upstream(name, engine));
     let target = entry
         .and_then(|m| m.get("litellm_params"))
         .and_then(|p| p.get("model"))
         .and_then(Value::as_str);
-    target == Some(want.as_str()) && vision_matches(entry, vision)
+    target == Some(want.as_str()) && caps_match(entry, caps)
 }
 
 fn auto_model_name() -> String {
@@ -183,9 +190,9 @@ fn auto_model_name() -> String {
 /// chat and through the API" holds even when the registration at launch time
 /// was lost.
 pub async fn ensure_served(name: &str, args: &str, engine: &str) -> bool {
-    let vision = model_sees(args, engine);
+    let caps = engine_caps(args, engine).await;
     let (_, existing) = entry(name).await;
-    if (existing.is_none() || !vision_matches(existing.as_ref(), vision)) && !register(name, args, engine).await {
+    if (existing.is_none() || !caps_match(existing.as_ref(), &caps)) && !register(name, args, engine).await {
         return false;
     }
     point_auto_model(name, args, engine).await
@@ -211,7 +218,7 @@ fn template_kwargs(args: &str) -> Option<serde_json::Value> {
 /// superset breaks clients: on 2026-11-25 the registration announced seven
 /// levels while this model's template accepts three, so any app sending `high`
 /// got `reasoning_effort "high" is not supported by the chat template`.
-#[derive(Default)]
+#[derive(Default, Debug, PartialEq, Eq)]
 struct EngineCaps {
     vision: bool,
     reasoning: bool,
@@ -363,15 +370,15 @@ pub async fn refresh_served_routes(state: &crate::AppState) {
     let Some((engine, args)) = state.db.model_config(name).await.ok().flatten() else { return };
     let args = args.unwrap_or_default();
     let engine = engine.filter(|e| !e.is_empty()).unwrap_or_else(|| "vllm".into());
-    let vision = model_sees(&args, &engine);
     let (_, served) = entry(name).await;
-    if !vision_matches(served.as_ref(), vision) && !register(name, &args, &engine).await {
+    let caps = engine_caps(&args, &engine).await;
+    if !caps_match(served.as_ref(), &caps) && !register(name, &args, &engine).await {
         eprintln!("LiteLLM: could not refresh the route of « {name} »");
         return;
     }
     let auto = auto_model_name();
     let (_, current_auto) = entry(&auto).await;
-    if !auto_points_to(current_auto.as_ref(), name, &engine, vision) && !point_auto_model(name, &args, &engine).await {
+    if !auto_points_to(current_auto.as_ref(), name, &engine, &caps) && !point_auto_model(name, &args, &engine).await {
         eprintln!("LiteLLM: could not refresh the route of « {auto} »");
     }
 }
@@ -395,23 +402,36 @@ mod tests {
         assert_eq!(model_info(196608, 65536, &caps)["supports_vision"], json!(false));
         caps.vision = true;
         assert_eq!(model_info(196608, 65536, &caps)["supports_vision"], json!(true));
+        caps.reasoning = true;
+        caps.levels = vec!["low".into(), "high".into(), "max".into()];
+        let info = model_info(196608, 65536, &caps);
         let healthy = json!({
             "litellm_params": {"model": "openai/qwen4"},
-            "model_info": {"supports_vision": true},
+            "model_info": info,
         });
-        let stale = json!({
+        // A route registered before the engine answered /props: vision right,
+        // reasoning advertised as absent. It must be refreshed once ready.
+        let stale_reasoning = json!({
             "litellm_params": {"model": "openai/qwen4"},
-            "model_info": {},
+            "model_info": {"supports_vision": true, "supports_reasoning": false, "reasoning_effort_levels": []},
         });
-        assert!(vision_matches(Some(&healthy), true));
-        assert!(!vision_matches(Some(&healthy), false));
-        assert!(!vision_matches(Some(&stale), true));
-        assert!(!vision_matches(Some(&stale), false));
-        assert!(!vision_matches(None, true));
-        assert!(auto_points_to(Some(&healthy), "qwen4", "llamacpp", true));
-        assert!(!auto_points_to(Some(&healthy), "other", "llamacpp", true));
-        assert!(!auto_points_to(Some(&stale), "qwen4", "llamacpp", true));
-        assert!(!auto_points_to(None, "qwen4", "llamacpp", true));
+        let stale_vision = json!({
+            "litellm_params": {"model": "openai/qwen4"},
+            "model_info": {"supports_vision": false, "supports_reasoning": true, "reasoning_effort_levels": ["low", "high", "max"]},
+        });
+        let stale_levels = json!({
+            "litellm_params": {"model": "openai/qwen4"},
+            "model_info": {"supports_vision": true, "supports_reasoning": true, "reasoning_effort_levels": ["low", "high", "xhigh"]},
+        });
+        assert!(caps_match(Some(&healthy), &caps));
+        assert!(!caps_match(Some(&stale_reasoning), &caps));
+        assert!(!caps_match(Some(&stale_vision), &caps));
+        assert!(!caps_match(Some(&stale_levels), &caps));
+        assert!(!caps_match(None, &caps));
+        assert!(auto_points_to(Some(&healthy), "qwen4", "llamacpp", &caps));
+        assert!(!auto_points_to(Some(&healthy), "other", "llamacpp", &caps));
+        assert!(!auto_points_to(Some(&stale_reasoning), "qwen4", "llamacpp", &caps));
+        assert!(!auto_points_to(None, "qwen4", "llamacpp", &caps));
     }
 
     #[test]

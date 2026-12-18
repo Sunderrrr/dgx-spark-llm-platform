@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- **LiteLLM — capacités des routes après un lancement** : une route enregistrée
+  pendant le chargement du moteur (avant que `/props` ne réponde) gardait
+  `supports_reasoning: false` et une liste d'efforts vide une fois le modèle en
+  service — la route nommée grisait le bouton Raisonnement alors
+  qu'`auto-model`, réenregistré plus tard, était correct. La comparaison couvre
+  désormais vision, raisonnement et niveaux d'effort ; la route nommée et
+  l'alias sont rafraîchis dès que le moteur annonce ses capacités (et au
+  démarrage du portail).
 - **Badge « Admin » et notifications après traitement d'une demande** :
   - une demande traitée ne laisse plus le compteur en attente affiché jusqu'à
     30 s : le compteur latéral est rafraîchi immédiatement après l'action,

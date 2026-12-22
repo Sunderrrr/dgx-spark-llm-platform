@@ -14,6 +14,7 @@ pub static BOOL_FLAGS: &[&str] = &[
     "--skip-mm-profiling",
     "--vllm-032",
     "--vllm-034",
+    "--vllm-035",
 ];
 
 pub static VALUE_FLAGS: &[&str] = &[
@@ -138,8 +139,6 @@ pub static OCR_BOOL_FLAGS: &[&str] = &[
     "--no-enable-prefix-caching",
     "--skip-mm-profiling",
     "--trust-remote-code",
-    "--vllm-032",
-    "--vllm-034",
 ];
 
 pub static OCR_VALUE_FLAGS: &[&str] = &[
@@ -208,5 +207,9 @@ pub static BIN_FLAG_PATHS: &[(&str, &str, &str)] = &[
     ("--llama-master", "LLAMA_BIN_MASTER", "llama-cpp-master/build/bin/llama-server"),
     ("--vllm-032", "VLLM_BIN_032", "venvs/vllm-032/bin/vllm"),
     ("--vllm-034", "VLLM_BIN_034", "venvs/vllm-034/bin/vllm"),
+    // 2026-12-22: vLLM 0.35.0 staged in /root/venvs/vllm-035 (torch 2.14.0).
+    // The running runner only knows this flag after a restart — which kills
+    // the served model, so activation waits for an explicit maintenance window.
+    ("--vllm-035", "VLLM_BIN_035", "venvs/vllm-035/bin/vllm"),
 ];
 

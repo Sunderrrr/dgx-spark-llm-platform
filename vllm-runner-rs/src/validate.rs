@@ -32,6 +32,18 @@ pub fn validate_args(extra: &str, engine: &str, hf_id: &str) -> Result<Vec<Strin
     let mut i = 0;
     while i < tokens.len() {
         let tok = tokens[i];
+        // Binary-selection pseudo-flags (`BIN_FLAG_PATHS`) are resolved by
+        // `start_process` for host binaries only: `vllm-docker` always serves
+        // its pinned image and OCR forwards arguments to ocr-recreate.sh, so
+        // accepting one of those flags there would promise a version that is
+        // never selected.
+        if matches!(engine, "vllm-docker" | "ocr")
+            && flags::BIN_FLAG_PATHS.iter().any(|(flag, _, _)| *flag == tok)
+        {
+            return Err(format!(
+                "flag {tok} selects a host binary and is not supported for engine {engine}"
+            ));
+        }
         // One branch for every flag that consumes nothing: clippy flags two
         // identical blocks, and they were identical by construction.
         if bools.contains(&tok)
@@ -48,4 +60,19 @@ pub fn validate_args(extra: &str, engine: &str, hf_id: &str) -> Result<Vec<Strin
         }
     }
     Ok(tokens.into_iter().map(str::to_string).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn binary_selection_flags_are_refused_where_they_cannot_take_effect() {
+        for engine in ["vllm-docker", "ocr"] {
+            let err = validate_args("--vllm-035", engine, "org/model").expect_err("must be refused");
+            assert!(err.contains("host binary"), "unexpected refusal for {engine}: {err}");
+        }
+        assert!(validate_args("--vllm-035", "vllm", "org/model").is_ok());
+        assert!(validate_args("--vllm-032", "vllm", "org/model").is_ok());
+    }
 }

@@ -507,4 +507,5 @@ dialog::backdrop {
 @media (width < 64rem) {
   .file-card-title { flex-basis: 100%; width: 100%; }
   .file-card-actions { width: 100%; justify-content: flex-end; }
+  .mcp-intro { flex-basis: 100%; width: 100%; }
 }

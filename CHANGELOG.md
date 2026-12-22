@@ -21,8 +21,10 @@
     retour à 5.9.3, la majeure reste bloquée en amont.
   - **vLLM 0.35.0 préparé** : venv `/root/venvs/vllm-035` (torch 2.14.0, import
     et `vllm --version` = 0.35.0 vérifiés), drapeau `--vllm-035` ajouté au
-    runner et `VLLM_BIN_035` dans `/etc/vllm-runner/paths.env`. **Non activé** :
-    le runner en service ne connaît le drapeau qu'après redémarrage — ce qui
+    runner et `VLLM_BIN_035` dans `/etc/vllm-runner/paths.env`. Le drapeau est
+    explicitement refusé pour `vllm-docker` et `ocr`, qui ne résolvent pas les
+    drapeaux de binaire (retiré aussi de l'allow-list OCR). **Non activé** : le
+    runner en service ne connaît le drapeau qu'après redémarrage — ce qui
     tuerait le modèle servi ; l'activation demande une fenêtre de maintenance
     explicite.
   - **Toujours différés** : ExLlamaV3 1.7.5 + TabbyAPI (1483 commits d'écart,

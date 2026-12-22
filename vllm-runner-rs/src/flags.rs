@@ -139,9 +139,6 @@ pub static OCR_BOOL_FLAGS: &[&str] = &[
     "--no-enable-prefix-caching",
     "--skip-mm-profiling",
     "--trust-remote-code",
-    "--vllm-032",
-    "--vllm-034",
-    "--vllm-035",
 ];
 
 pub static OCR_VALUE_FLAGS: &[&str] = &[

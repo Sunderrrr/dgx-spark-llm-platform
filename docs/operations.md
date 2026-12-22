@@ -69,17 +69,22 @@ bare repo id uses `-hf` (which can pick the wrong shard).
   (1.2.0-dev, build 661), refreshed weekly from upstream master; the tree knows
   `inkling2_loop`, `nemochonk` (plus the DFlash2 speculative path) and the
   current CUDA/ggml fixes. The previous default build (upstream `cecd421`,
-  build 508) is kept at `llama-cpp-new/build-cecd421-bin/`; **NemoChonk's
-  running process still executes that `cecd421` binary** (the next launch uses
-  the new build). The older `59b7165` stays at
+  build 508) is kept at `llama-cpp-new/build-cecd421-bin/`; **NemoChonk was
+  relaunched on 2026-12-22 at 21:15 CET and now runs `e251ff1f`** (4 × 512k,
+  60 s load, pid 2749736). The older `59b7165` stays at
   `llama-cpp-new/build-old-59b7165-bin/`; `/root/llama-cpp-master` (`87f816e`)
   stays reachable with `--llama-master`, and `llama-cpp-v100` with
   `--llama-v100`. vLLM **0.34.0** is installed in `/root/venvs/vllm-034`
-  (`--vllm-034`) and **0.35.0** is staged in `/root/venvs/vllm-035`
-  (`--vllm-035`, torch 2.14.0): its binary imports and reports 0.35.0, but the
-  running runner only accepts the flag after a restart — which kills the served
-  model, so activation waits for an explicit maintenance window. 0.32 stays the
-  default.
+  (`--vllm-034`) and **0.35.0** in `/root/venvs/vllm-035` (`--vllm-035`,
+  torch 2.14.0); the runner was rebuilt from master and restarted on
+  2026-12-22 (explicit go-ahead), so both flags are now accepted. **GB10
+  caveat for vLLM 0.35**: with driver 580.178.04 / CUDA 13.0 its default
+  FlashAttention-2 kernel dies during warmup with `CUDA error: the provided PTX
+  was compiled with an unsupported toolchain`; adding
+  `--attention-backend TRITON_ATTN` works (validated with `Qwen/Qwen3-0.6B`:
+  engine started, `/v1/models` and a chat completion answered — test model
+  deleted afterwards). 0.32 stays the default; binary-selection pseudo-flags are
+  refused for `vllm-docker` and `ocr`, which never resolve `BIN_FLAG_PATHS`.
 
   Their pseudo-flags (`--llama-k2`, `--llama-next`, `--llama-prism`,
   `--llama-atomic`, `--vllm-025/027/028/nightly`) were removed **from the runner

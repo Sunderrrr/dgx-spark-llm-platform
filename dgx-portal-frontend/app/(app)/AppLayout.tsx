@@ -305,6 +305,11 @@ export default function AppLayout({
     <SettingsDialogContext.Provider value={{ open: openSettings }}>
     <AppShell
       contentPadding={0}
+      // The automatic mobile layout (top bar + drawer) used to stop at `md`:
+      // at 768 px the 260 px side rail left only ~508 px for the page, and the
+      // dashboard/ranking tables were cramped. Keep the side rail for real
+      // desktops; phones and tablets get the full width.
+      mobileNav={{ breakpoint: "lg" }}
       sideNav={
         <SideNav
           resizable={{ defaultWidth: 260, minWidth: 220, maxWidth: 360 }}

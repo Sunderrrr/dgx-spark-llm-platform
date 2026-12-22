@@ -369,7 +369,7 @@ export function KeysContent() {
               </HStack>
             ) : (
               <VStack gap={1}>
-                <HStack hAlign="between">
+                <HStack hAlign="between" wrap="wrap" gap={1}>
                   <Text type="supporting" color="secondary">
                     {t("Budget du compte — partagé par toutes tes clés /")} {data.budget_duration}
                   </Text>
@@ -383,7 +383,7 @@ export function KeysContent() {
                   value={Math.min(pct, 100)}
                   variant={pct >= 90 ? "error" : pct >= 70 ? "warning" : "success"}
                 />
-                <HStack gap={3} vAlign="center">
+                <HStack gap={3} vAlign="center" wrap="wrap">
                   <Text type="supporting" color="secondary">
                     {Math.max(Math.round(data.account.max_budget - data.account.spend), 0).toLocaleString(numLocale)} {t("tokens restants")}
                   </Text>

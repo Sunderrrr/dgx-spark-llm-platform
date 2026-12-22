@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- **Sécurité npm — `domutils` (Astryx CLI)** : l’upgrade Astryx 0.7.33 a fait
+  apparaître trois alertes Dependabot sur `domutils` 3.2.2/4.0.2
+  (GHSA-pvqx-4ghw-x6gp, GHSA-qx47-vpjg-465w, GHSA-42h4-gpjh-8xhf — toutes
+  corrigées en 4.1.0), tirées par `htmlparser2`/`css-select` dans la chaîne de
+  développement `@astryxdesign/cli → linkedom`. Ajout d’un override
+  `domutils: ^4.1.2` (4.1.2 résolu, arbre dédupliqué) ; CLI Astryx, `tsc`,
+  `eslint`, 86 tests et build de production verts. Développement uniquement.
 - **Deuxième passe de dépendances — 2026-12-22 (soir)** : reprise des reports
   de la passe du matin.
   - **Images et bases** : `postgres:15-alpine` re-piné (image du 2026-12-16,

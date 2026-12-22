@@ -54,7 +54,9 @@ CRATES = ('portal-rs', 'vllm-runner-rs')
 IGNORES = {
     'RUSTSEC-2026-0387': "crypto-bigint >=0.7.6 needs p256 >=0.14 / elliptic-curve >=0.14 "
                         "(jsonwebtoken stack); re-check when those bump",
-    'RUSTSEC-2023-0071': "rsa: no fixed release published upstream (Marvin attack, needs decryption)",
+    'RUSTSEC-2023-0071': "rsa 0.9.10 (Marvin attack, needs private-key decryption): pulled by "
+                         "jsonwebtoken's rust_crypto backend and the unused optional sqlx-mysql; "
+                         "jsonwebtoken 12/aws_lc_rs or sqlx >=0.9 needed",
     # Checked 2026-11-14 against the registry, not assumed: the advisory wants
     # libsqlite3-sys >= 0.39, and sqlx-sqlite 0.9.0 (the latest release) declares
     # `libsqlite3-sys = ">=0.30.1, <0.38.0"`. No released sqlx can reach the

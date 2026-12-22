@@ -64,11 +64,14 @@ bare repo id uses `-hf` (which can pick the wrong shard).
   The **superseded builds were deleted on 2026-10-29** (37 GB back):
   `atomic-llama`, `llama-cpp-upstream`, `llama-cpp-k2horizon`, `llama-prism`,
   `venvs/vllm025`, `venvs/vllm-028`, `venvs/vllm-next`, `venvs/vllm-nightly`.
-  **Since 2026-12-18 the default `LLAMA_BIN` is
-  `/root/llama-cpp-new/build/bin/llama-server`** — upstream `cecd421`
-  (build 508), the tree that knows both `inkling2_loop` and the new
-  `nemochonk` architecture (plus the DFlash2 speculative path). The previous
-  default build (upstream `59b7165`) is kept at
+  **Since 2026-12-22 the default `LLAMA_BIN` is
+  `/root/llama-cpp-new/build/bin/llama-server`** — upstream `e251ff1f`
+  (1.2.0-dev, build 661), refreshed weekly from upstream master; the tree knows
+  `inkling2_loop`, `nemochonk` (plus the DFlash2 speculative path) and the
+  current CUDA/ggml fixes. The previous default build (upstream `cecd421`,
+  build 508) is kept at `llama-cpp-new/build-cecd421-bin/`; **NemoChonk's
+  running process still executes that `cecd421` binary** (the next launch uses
+  the new build). The older `59b7165` stays at
   `llama-cpp-new/build-old-59b7165-bin/`; `/root/llama-cpp-master` (`87f816e`)
   stays reachable with `--llama-master`, and `llama-cpp-v100` with
   `--llama-v100`. vLLM **0.34.0** is installed in `/root/venvs/vllm-034` and
@@ -453,6 +456,54 @@ search — it only extracts URLs it is given). Rules that are not obvious:
 - The tool phase runs **inside** the SSE generator and emits progress events.
   Running it before the response starts left the client with no bytes for tens of
   seconds and the frontend proxy gave up.
+
+## Weekly dependency pass
+
+Dependabot alerts stay active, but its automatic PRs are on hold (one branch,
+`master`) — see [`.github/dependabot.yml`](../.github/dependabot.yml). A weekly
+pass, scheduled for Monday morning, reviews and updates the inventory by hand
+in one readable batch per ecosystem:
+
+- **npm** (`dgx-portal-frontend`): `npm outdated`, `npm audit`; minors and
+  patches only, with `npm ci`, `tsc`, `eslint`, tests and a production build.
+  `@astryxdesign/*` minor/patch bumps stay manual (`npx astryx upgrade`, visual
+  check); TypeScript 7 and ESLint 10 mains remain blocked upstream by policy.
+- **Rust** (`portal-rs`, `vllm-runner-rs`): `cargo update --dry-run`, then
+  `cargo update`, `cargo test --locked`, `cargo clippy --locked --all-targets`.
+  The Dependabot alerts (and `cargo audit` in the dependency-audit CI job) decide
+  what must not wait for the next batch. The open medium `rsa` 0.9.10 alert
+  (RUSTSEC-2023-0071, Marvin attack) is a lockfile transitive through
+  `jsonwebtoken`'s `rust_crypto` backend and the unused optional `sqlx-mysql`;
+  the advisory needs private-key decryption, and `check-deps.py` keeps it as a
+  documented ignore until `jsonwebtoken` moves to `aws_lc_rs`/12 or `sqlx` to a
+  release whose MySQL feature no longer pins `rsa` 0.9.
+- **Static-analysis tools**: the pins in `scripts/check-tools.sh` (ruff,
+  shellcheck-py, pip-audit, bandit); a new shellcheck can introduce warnings —
+  they are fixed in the same batch because CI treats warnings as errors.
+- **GitHub Actions**: SHA pins and versions in `.github/workflows/`, checked
+  against upstream tags; only a SHA bump when a newer release exists.
+- **LiteLLM image**: pull `ghcr.io/berriai/litellm:main-stable`, check the
+  embedded version, compare the Prisma migrations (`litellm_proxy_extras/migrations`)
+  and probe on a throwaway database before replacing the digest in
+  `docker-compose.yml`; then recreate only the `litellm` service (never the
+  chat model) and re-check `runtime/inflight.db` (1 row during, 0 after),
+  budgets and SpendLogs.
+- **Engines and sidecars** (checked weekly, applied only in a maintenance
+  window): llama.cpp upstream commits (the default build can be rebuilt while a
+  model is running — the running process keeps its binary; the next launch uses
+  the new one), vLLM/ExLlamaV3/TabbyAPI versions (a new engine or flag needs a
+  runner restart, which kills the served model — never done without an explicit
+  go-ahead), Dockerfiles/base images and the digest-pinned compose images
+  (`postgres`, `searxng`, `crawl4ai`). Engine updates are installed and
+  documented; activation is deferred to the next launch window.
+- **Dependabot alerts**: `gh api repos/.../dependabot/alerts?state=open`; a
+  medium/high alert is fixed in the same pass or explicitly justified.
+
+Every batch goes through a branch and a PR (pre-push gate, CI, Kody review,
+squash merge), then `./scripts/validate.sh`; no secrets, real names or site
+values in commits or PR bodies. Deliberately deferred items (major bumps,
+engine activations awaiting a relaunch, sidecar rebuilds) are reported with
+their available versions and why they were not applied yet.
 
 ## Maintenance mode
 

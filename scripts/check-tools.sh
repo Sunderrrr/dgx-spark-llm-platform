@@ -15,7 +15,7 @@ set -euo pipefail
 : "${HOME:=$(getent passwd "$(id -u)" | cut -d: -f6)}"
 
 VENV=${DGX_TOOLS_VENV:-$HOME/.venvs/dgx-tools}
-PINS=(ruff==0.17.7 shellcheck-py==0.11.0.1 pip-audit==2.10.1 bandit==1.9.4)
+PINS=(ruff==0.17.8 shellcheck-py==0.12.0.1 pip-audit==2.10.1 bandit==1.9.4)
 STAMP="$VENV/.pins"
 
 if [ ! -x "$VENV/bin/python" ]; then

@@ -91,7 +91,7 @@ export function HistoryDialog({
                 onChange={setHistQuery}
                 placeholder={t("Rechercher une conversation")}
               />
-              <VStack gap={1} height={470} isScrollable className="history-list">
+              <VStack gap={1} isScrollable className="history-list">
               {visibleConvs.length === 0 ? (
                 <Text color="secondary">{q ? t("Aucun résultat") : t("Aucune conversation")}</Text>
               ) : (

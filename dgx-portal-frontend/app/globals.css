@@ -483,7 +483,7 @@ dialog::backdrop {
 /* The dialog caps itself at 75dvh; reserve ~10 rem for its header, search
    field and padding, so the list scrolls instead of pushing actions below
    the visible dialog in phone landscape. */
-.history-list { height: min(30rem, calc(75dvh - 10rem)) !important; overflow-x: hidden !important; }
+.history-list { height: min(30rem, calc(75dvh - 10rem)); overflow-x: hidden; }
 .history-card-wrap { width: 100%; }
 /* Long conversation titles used to widen a tab past the phone viewport and
    hide its close button. 20 rem on desktop, 65 vw on phones. The Button content

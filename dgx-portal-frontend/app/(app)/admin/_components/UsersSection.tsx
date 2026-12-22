@@ -554,8 +554,8 @@ export function UsersSection({
         ) : (
           <>
             {/* Eight columns cannot stay readable in 342 px: explicit widths
-                (960 px total, fitting a 1280 px desktop) keep headers on one
-                line; the table's own wrapper scrolls horizontally on phones
+                (950 px total, fitting a 1280 px desktop) keep headers on one
+                line; Astryx's scroll wrapper scrolls horizontally on phones
                 instead of squeezing every header into three lines. */}
             <Table<LocalUser & Record<string, unknown>>
               className="users-table"

@@ -46,8 +46,8 @@ services:
   # ─── LiteLLM — API gateway + key management ────────────────────────────────
   litellm:
     logging: *logging
-    # Pinned by digest (repro + anti supply-chain). Tag: v1.113.5, embedded
-    # version verified: 1.113.5 (multi-arch index of 2026-12-15 — take the INDEX
+    # Pinned by digest (repro + anti supply-chain). Tag: v1.114.2, embedded
+    # version verified: 1.114.2 (multi-arch index of 2026-12-19 — take the INDEX
     # digest, not the arm64/amd64 manifest, so the pin stays portable).
     #
     # History, because the callback makes this bump non-obvious:
@@ -68,6 +68,16 @@ services:
     #   recreation. `dgx_inflight` now closes in `async_log_success_event` /
     #   `async_log_failure_event` (async hooks), while opening still happens in
     #   the synchronous `log_pre_api_call` — net result 1 → 0.
+    # - 1.113.5 → 1.114.2 was verified on 2026-12-22 on a throwaway container
+    #   against a restored clone of the production database: 9 new Prisma
+    #   migrations (269 → 278, through 20261209000000_add_heartbeat_newest_migration)
+    #   applied cleanly; `dgx_inflight` showed 1 row during / 0 after both a
+    #   non-streaming and a streaming chat call; models and `auto-model` were
+    #   listed; `dgx_thinking` loaded (reasoning_content returned with
+    #   reasoning_effort=low); spend rows were written. The image logs a
+    #   non-blocking warning that the destructive migration
+    #   20261210013000_restore_daily_team_spend_key is waiting for worker
+    #   heartbeats; startup completes and requests are served.
     # Re-check after ANY future bump: 1 row during the call, 0 after.
     # 1.113.5 also flipped `use_spend_logs_ledger` to unset/false by default:
     # `litellm/config.yaml` writes it true to keep the SpendLogs ledger path,
@@ -99,7 +109,7 @@ services:
     # in-flight panel stays chat-only.
     # The image's own uid: the log below is chowned to it at deploy time.
     user: "65532:65532"
-    image: ghcr.io/berriai/litellm@sha256:929120feb76d45552a9514f1b22a30a18d1ba1fbd0518a70dae63be5dc956759
+    image: ghcr.io/berriai/litellm@sha256:bbd6a42197374609fba9da8ca2e4a48d96cae2c60662d94ecd4627fe3481bec3
     container_name: litellm
     restart: unless-stopped
     # Run tini as PID 1: the Prisma bootstrap spawns node helpers, and without

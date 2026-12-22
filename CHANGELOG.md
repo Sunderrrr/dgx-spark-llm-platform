@@ -2,6 +2,44 @@
 
 ## [Unreleased]
 
+- **Veille et mises à jour des dépendances — 2026-12-22** : première passe
+  hebdomadaire documentée dans [`docs/operations.md`](docs/operations.md)
+  (section « Weekly dependency pass ») et planifiée chaque lundi matin.
+  - **npm** : `next` 16.5.1 → **16.5.3** et `eslint-config-next` 16.5.1 →
+    **16.5.3** (mineurs/correctifs ; `npm ci`, `tsc`, `eslint --max-warnings 0`,
+    86 tests et build de production verts, `npm audit` : 0 vulnérabilité).
+    `@astryxdesign/*` 0.7.32 et TypeScript 7.1.2 restent volontairement en
+    dehors (design system à monter à la main, majeure TypeScript bloquée par la
+    politique Dependabot).
+  - **Rust** : 12 crates mis à jour dans `portal-rs` (dont `tokio` 1.55.0,
+    `zip` 9.10.1, `openssl` 0.10.83, `hyper-rustls` 0.27.11) et 4 dans
+    `vllm-runner-rs` ; 273 tests backend et tests runner verts, clippy sans
+    erreur. L'alerte Dependabot `rsa` 0.9.10 (RUSTSEC-2023-0071) reste ouverte
+    mais documentée : elle vient de l'option `sqlx-mysql` inactive et du backend
+    `rust_crypto` de `jsonwebtoken` ; elle exige une clé privée (déchiffrement)
+    et n'est pas exploitable ici — la sortie propre demande `jsonwebtoken`
+    12/`aws_lc_rs` ou `sqlx` ≥ 0.9, hors de cette passe.
+  - **Outils d'analyse** : `ruff` 0.17.7 → **0.17.8**,
+    `shellcheck-py` 0.11.0.1 → **0.12.0.1** ; le nouveau shellcheck signalait
+    SC2337 dans `systemd/image-recreate.sh`, corrigé (`<<<` au lieu du pipe).
+    GitHub Actions déjà à jour (`checkout` v7.0.1, `setup-node` v7.2.0).
+  - **LiteLLM** : image `ghcr.io/berriai/litellm` 1.113.5 → **1.114.2**
+    (digest `bbd6a421…`, 2026-12-19) ; les 9 nouvelles migrations Prisma
+    (269 → 278) ont été vérifiées sur un clone de la base avant bascule, avec
+    `dgx_inflight` 1 ligne pendant / 0 après (chat et streaming), modèles
+    persistés, `reasoning_content` et SpendLogs OK. L'image signale en
+    avertissement non bloquant une migration destructive
+    (`20261210013000_restore_daily_team_spend_key`) en attente de heartbeats.
+  - **llama.cpp** : build par défaut `/root/llama-cpp-new` passé de `cecd421`
+    à **`e251ff1f`** (1.2.0-dev, build 661, 2026-12-22) ; ancien binaire
+    conservé dans `build-cecd421-bin/`. Le processus NemoChonk en cours reste
+    sur `cecd421` jusqu'à sa prochaine relance (aucun redémarrage du modèle).
+  - **Différés, à traiter dans une fenêtre de maintenance** : vLLM **0.35.0**
+    (venvs 0.33/0.34 installés ; une nouvelle version exige un drapeau runner
+    et un redémarrage du runner, donc du modèle), ExLlamaV3 **1.7.5**
+    (1.5.3 compilé) et TabbyAPI (commits du 20/12, patch local à réappliquer),
+    images de base/sidecars et images compose (`postgres`, `searxng`,
+    `crawl4ai`), `@astryxdesign/*` 0.7.32.
 - **NemoChonk Nano 95B A7B (Mistral 5) — Uncensored Q4_K_M, vision, 4 × 512k
   (384k in / 128k out)** : nouveau modèle au catalogue
   `nemochonk-nano-95b-a7b-unc-q4km` (`local:nemochonk-nano-95b-a7b-unc-q4km`),

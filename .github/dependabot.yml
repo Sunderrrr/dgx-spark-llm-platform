@@ -31,6 +31,11 @@
 # KaTeX 0.18 and Astryx 0.6 — which `npm ci` refuses to install, so a PR
 # neither reviewable nor mergeable. A major is a project of its own: it
 # deserves its own PR, with its own CI.
+# A weekly manual pass executes this inventory (see docs/operations.md →
+# "Weekly dependency pass"), because automatic PRs are paused. It covers the
+# manifest entries below plus the documented blind spots: llama.cpp/vLLM/
+# ExLlamaV3/TabbyAPI, LiteLLM, Dockerfile.portal-rs, compose images and the
+# static-analysis pins in scripts/check-tools.sh.
 version: 2
 
 updates:

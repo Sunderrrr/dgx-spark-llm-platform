@@ -56,8 +56,8 @@ The runner serves one chat model at a time on one of the engines `vllm`,
 bare repo id uses `-hf` (which can pick the wrong shard).
 
 - **Engine versions are opt-in pseudo-flags**, never a default swap:
-  `--llama-v080`, `--llama-v100`, **`--llama-master`**, `--vllm-032` and
-  **`--vllm-034`** pick a specific binary for THAT launch
+  `--llama-v080`, `--llama-v100`, **`--llama-master`**, `--vllm-032`,
+  `--vllm-034` and **`--vllm-035`** pick a specific binary for THAT launch
   (flag table in [`vllm-runner-rs/src/flags.rs`](../vllm-runner-rs/src/flags.rs),
   split per engine into `LLAMA_BOOL_FLAGS` / `BOOL_FLAGS` (+ `BIN_FLAG_PATHS`), so a llama.cpp
   launch cannot be pointed at a vLLM binary).
@@ -74,8 +74,12 @@ bare repo id uses `-hf` (which can pick the wrong shard).
   the new build). The older `59b7165` stays at
   `llama-cpp-new/build-old-59b7165-bin/`; `/root/llama-cpp-master` (`87f816e`)
   stays reachable with `--llama-master`, and `llama-cpp-v100` with
-  `--llama-v100`. vLLM **0.34.0** is installed in `/root/venvs/vllm-034` and
-  opted into with `--vllm-034`; 0.32 stays the default.
+  `--llama-v100`. vLLM **0.34.0** is installed in `/root/venvs/vllm-034`
+  (`--vllm-034`) and **0.35.0** is staged in `/root/venvs/vllm-035`
+  (`--vllm-035`, torch 2.14.0): its binary imports and reports 0.35.0, but the
+  running runner only accepts the flag after a restart — which kills the served
+  model, so activation waits for an explicit maintenance window. 0.32 stays the
+  default.
 
   Their pseudo-flags (`--llama-k2`, `--llama-next`, `--llama-prism`,
   `--llama-atomic`, `--vllm-025/027/028/nightly`) were removed **from the runner

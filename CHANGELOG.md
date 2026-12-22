@@ -2,6 +2,34 @@
 
 ## [Unreleased]
 
+- **Deuxième passe de dépendances — 2026-12-22 (soir)** : reprise des reports
+  de la passe du matin.
+  - **Images et bases** : `postgres:15-alpine` re-piné (image du 2026-12-16,
+    PostgreSQL 15.20 vérifié), `searxng` 2026.12.22-3d7dbb6a3 et `crawl4ai`
+    0.9.6 ; Dockerfiles `node:26-slim` (2026-12-19), `rust:1.100` (2026-12-19)
+    et `debian:bookworm-slim` (2026-12-18) re-pinés. `Dockerfile.portal-rs`
+    plafonne désormais `CARGO_BUILD_JOBS=4`, comme le heap du build frontend :
+    un build release ne doit pas pousser le modèle servi dans le swap.
+    Frontend et portal-rs reconstruits/redéployés, Postgres/SearXNG/crawl4ai
+    recréés ; smoke et parcours web search verts. Les bases CUDA 13.0.3
+    `ubuntu22.04` sont déjà à jour ; la base `ubuntu24.04` de `decisions-d1`
+    (pin `760753ab` → `76f46f3e`) attend une reconstruction de son image.
+  - **Design system** : Astryx 0.7.25 → **0.7.33** (`allowScripts` mis à jour,
+    aucun codemod requis) ; `tsc`, `eslint --max-warnings 0`, 86 tests et build
+    de production verts. **TypeScript 7.1.2 testé** : `tsc --noEmit` passe,
+    mais `eslint-config-next` (typescript-eslint) plante à l'import sous TS 7 ;
+    retour à 5.9.3, la majeure reste bloquée en amont.
+  - **vLLM 0.35.0 préparé** : venv `/root/venvs/vllm-035` (torch 2.14.0, import
+    et `vllm --version` = 0.35.0 vérifiés), drapeau `--vllm-035` ajouté au
+    runner et `VLLM_BIN_035` dans `/etc/vllm-runner/paths.env`. **Non activé** :
+    le runner en service ne connaît le drapeau qu'après redémarrage — ce qui
+    tuerait le modèle servi ; l'activation demande une fenêtre de maintenance
+    explicite.
+  - **Toujours différés** : ExLlamaV3 1.7.5 + TabbyAPI (1483 commits d'écart,
+    patch local à rejouer, activation avec un modèle exl3 donc arrêt du modèle
+    servi), reconstructions des images sidecars CUDA, et `rsa` 0.9.10
+    (sqlx 0.9.1 utiliserait rsa 0.10, mais c'est une majeure sqlx à traiter
+    dans un PR dédié).
 - **Veille et mises à jour des dépendances — 2026-12-22** : première passe
   hebdomadaire documentée dans [`docs/operations.md`](docs/operations.md)
   (section « Weekly dependency pass ») et planifiée chaque lundi matin.

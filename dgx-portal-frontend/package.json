@@ -11,8 +11,8 @@
     "test": "node --test tests/*.test.ts"
   },
   "dependencies": {
-    "@astryxdesign/core": "^0.7.25",
-    "@astryxdesign/theme-neutral": "^0.7.25",
+    "@astryxdesign/core": "^0.7.33",
+    "@astryxdesign/theme-neutral": "^0.7.33",
     "@blobatar/react": "^2.7.0",
     "@heroicons/react": "^2.2.0",
     "@stylexjs/stylex": "^0.19.0",
@@ -26,7 +26,7 @@
     "voice-glow": "^0.5.0"
   },
   "devDependencies": {
-    "@astryxdesign/cli": "^0.7.25",
+    "@astryxdesign/cli": "^0.7.33",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19",
@@ -35,8 +35,8 @@
     "typescript": "^5"
   },
   "allowScripts": {
-    "@astryxdesign/cli@0.7.25": true,
-    "@astryxdesign/core@0.7.25": true
+    "@astryxdesign/cli@0.7.33": true,
+    "@astryxdesign/core@0.7.33": true
   },
   "astryx": {
     "theme": "@astryxdesign/theme-neutral"

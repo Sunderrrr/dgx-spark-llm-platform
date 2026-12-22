@@ -14,13 +14,13 @@ services:
   postgres:
     logging: *logging
     # Pinned by digest (repro + anti supply-chain). Original tag: 15-alpine,
-    # embedded version verified: PostgreSQL 15.20 (image of 2026-12-08).
+    # embedded version verified: PostgreSQL 15.20 (image of 2026-12-16).
     # To update: docker pull postgres:15-alpine then replace the sha below and
     # check the version with `docker run --rm --entrypoint postgres <image>
     # --version`. STAY ON MAJOR 15: the `postgres_data` volume holds the
     # cluster, and PostgreSQL refuses to start on a data directory created by
     # another major version (a 15 → 17 move is a dump/restore, not an update).
-    image: postgres:15-alpine@sha256:d8b7ec839863b06e7767043b78fe457abac4a467d515669f33db72fa6a232f0d
+    image: postgres:15-alpine@sha256:9b8a3e9df409af98166c2faa940273f65a7a09fe4d5639c12027106aaaf3f8c1
     container_name: litellm-postgres
     restart: unless-stopped
     # Hardening: single-user postgres (uid 70) with no capability and no
@@ -257,11 +257,11 @@ services:
     logging: *logging
     # Digest-pinned (repro + anti supply-chain). To update:
     # docker pull searxng/searxng:latest then replace the sha below.
-    # The digest below is the arm64 manifest digest of 2026.12.12-24d2ed53d
-    # (image of 2026-12-12): state the platform so a resolver elsewhere cannot
-    # read it against another architecture.
+    # The digest below is the arm64 manifest digest of 2026.12.22-3d7dbb6a3
+    # (image of 2026-12-22, revision 3d7dbb6a3): state the platform so a
+    # resolver elsewhere cannot read it against another architecture.
     platform: linux/arm64
-    image: searxng/searxng@sha256:c84df7f3114ef6fc88ef763bd646b47f2ad4798495264f8f22e810c334afbb52
+    image: searxng/searxng@sha256:56b2e6d3c3d1ba7dc91d85404a84fadf9138e7ccb88bdd55571f2840390354e6
     container_name: searxng
     restart: unless-stopped
     environment:
@@ -286,10 +286,11 @@ services:
     logging: *logging
     # Digest-pinned (repro + anti supply-chain). To update:
     # docker pull unclecode/crawl4ai:latest then replace the sha above.
-    # The digest below is the arm64 manifest digest: state the platform so a
-    # resolver elsewhere cannot read it against another architecture.
+    # The digest below is the arm64 manifest digest of crawl4ai 0.9.6
+    # (image of 2026-11-20): state the platform so a resolver elsewhere cannot
+    # read it against another architecture.
     platform: linux/arm64
-    image: unclecode/crawl4ai@sha256:7e90847dfd89239fee39e1fb5b9d0bd47b2d77842a9f5d794c5fee589bb86850
+    image: unclecode/crawl4ai@sha256:4603d7c4d69769673dfa1214fa9abbcac2a874d4d9af07d784782af528b65c68
     container_name: crawl4ai
     restart: unless-stopped
     volumes:

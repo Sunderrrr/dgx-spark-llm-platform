@@ -1,7 +1,12 @@
 # Build stage
-FROM rust:1.100@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2 AS builder
+FROM rust:1.100@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f AS builder
 
 WORKDIR /app
+
+# Cap build parallelism like the frontend's NODE_HEAP_MB: on the shared GB10
+# memory a full release build must never push the served model into swap.
+ARG CARGO_BUILD_JOBS=4
+ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
 
 # Install cargo-chef for faster layer caching
 RUN cargo install cargo-chef
@@ -24,7 +29,7 @@ COPY portal-rs/workflows ./workflows
 RUN cargo build --release
 
 # Runtime stage
-FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 
 RUN apt-get update && apt-get install -y \
     ca-certificates curl \

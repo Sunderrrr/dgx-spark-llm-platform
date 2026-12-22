@@ -6,10 +6,10 @@ import { useEffect, useState } from "react";
  *  to collapse side-by-side layouts (Settings rail, OCR two columns, the
  *  playground artifact panel…) into a stacked/overlay form so nothing gets
  *  squeezed off-screen on phones and tablets. SSR-safe: starts false (desktop)
- *  and corrects on mount. The query is the exact one `globals.css` uses
- *  (`@media (width < 64rem)`), so JS and CSS evaluate the same media query
- *  even when the browser's default font size is not 16 px. */
-const NARROW_QUERY = "(width < 64rem)";
+ *  and corrects on mount. The query spells out the same 1024 px threshold as
+ *  the shell's `lg` breakpoint and `globals.css` (`@media (width < 1024px)`);
+ *  pixels, unlike rem, do not move with the browser's default font size. */
+const NARROW_QUERY = "(width < 1024px)";
 
 export function useIsNarrow(): boolean {
   const [narrow, setNarrow] = useState(false);

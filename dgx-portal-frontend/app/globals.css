@@ -503,8 +503,10 @@ dialog::backdrop {
 .file-card-title { min-width: 0; }
 .file-card-title-text { min-width: 0; }
 .file-card-actions { flex-shrink: 0; }
-/* Same breakpoint as the shell's mobile navigation (`lg`, < 1024 px). */
-@media (width < 64rem) {
+/* Same 1024 px breakpoint as the shell's mobile navigation (`lg`) and the
+   `(width < 1024px)` query in useIsNarrow. Pixels keep it aligned with the
+   shell even when the browser default font size is not 16 px. */
+@media (width < 1024px) {
   .file-card-title { flex-basis: 100%; width: 100%; }
   .file-card-actions { width: 100%; justify-content: flex-end; }
   .mcp-intro { flex-basis: 100%; width: 100%; }

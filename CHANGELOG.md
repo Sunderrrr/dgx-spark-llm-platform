@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+- **Fenêtre de maintenance — 22/12/2026 (21:10–21:16 CET, accord explicite de
+  l’opérateur)** :
+  - **Runner** : binaire `vllm-runner` reconstruit depuis `master` (drapeau
+    `--vllm-035` + refus des pseudo-drapeaux de binaires sur `vllm-docker`/`ocr`)
+    et installé ; ancien binaire conservé dans
+    `/root/backups/vllm-runner-pre-vllm035`. NemoChonk arrêté proprement
+    (`/stop`), runner redémarré, puis NemoChonk relancé.
+  - **NemoChonk relancé sur llama.cpp `e251ff1f`** (1.2.0-dev, build 661) :
+    chargement ~60 s, `n_slots = 4, n_ctx_slot = 524288`, 4 × 512k,
+    `auto-model` et route nommée 393216/131072, smoke vert ; pid `2749736`.
+    L’ancien binaire `cecd421` reste dans `build-cecd421-bin/` pour rollback.
+  - **vLLM 0.35.0 activé en option** (`--vllm-035`) : premier lancement sur
+    GB10 échoue en warmup FlashAttention-2 (`CUDA error: the provided PTX was
+    compiled with an unsupported toolchain`, driver 580.178.04 / CUDA 13.0) ;
+    avec `--attention-backend TRITON_ATTN`, Qwen3-0.6B démarre, répond et sert
+    `/v1/models` (modèle de test supprimé ensuite). 0.32 reste le défaut ;
+    vLLM 0.34 inchangé. Le lancement de test a aussi confirmé le refus HTTP 400
+    de `--vllm-035` sur `vllm-docker`.
+  - **Toujours différés** : ExLlamaV3 1.7.5 + TabbyAPI (aucun modèle exl3
+    présent au catalogue, TabbyAPI à 1483 commits d’écart et patch local à
+    rejouer : mise à jour non vérifiable sans poids exl3), reconstructions des
+    sidecars CUDA, `rsa` 0.9.10 (majeure `sqlx` 0.9.1 à faire à part).
 - **Sécurité npm — `domutils` (Astryx CLI)** : l’upgrade Astryx 0.7.33 a fait
   apparaître trois alertes Dependabot sur `domutils` 3.2.2/4.0.2
   (GHSA-pvqx-4ghw-x6gp, GHSA-qx47-vpjg-465w, GHSA-42h4-gpjh-8xhf — toutes

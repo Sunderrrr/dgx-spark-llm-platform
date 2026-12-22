@@ -56,7 +56,7 @@ export function McpSection({
 
               {active && !isAddingMcp && (
                 <VStack gap={4}>
-                  <HStack hAlign="between" vAlign="center" gap={3}>
+                  <HStack hAlign="between" vAlign="center" gap={3} wrap="wrap">
                     <Text type="supporting" color="secondary">
                       {t("Connecte un serveur MCP distant en HTTPS : ses outils deviennent utilisables par l'assistant Support.")}
                     </Text>
@@ -83,7 +83,7 @@ export function McpSection({
                       {data?.mcp_servers.map((s) => (
                         <Card key={s.id}>
                           <VStack gap={2}>
-                            <HStack hAlign="between" vAlign="start" gap={3}>
+                            <HStack hAlign="between" vAlign="start" gap={3} wrap="wrap">
                               <VStack gap={0}>
                                 <HStack gap={2} vAlign="center">
                                   <Text weight="semibold">{s.name}</Text>

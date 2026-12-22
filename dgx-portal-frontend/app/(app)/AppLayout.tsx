@@ -112,6 +112,10 @@ export default function AppLayout({
   const { mode, setMode } = useThemeMode();
   const { who, setWho } = useWhoami();
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  // Controlled so opening Settings from the gear inside the mobile drawer
+  // closes the drawer instead of leaving it stacked underneath the dialog
+  // (closing the dialog then revealed the drawer, not the page).
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   // Pending requests (sidebar badge). Light polling to stay up to date
   // without loading the app — not a critical real-time counter.
   const [pendingCount, setPendingCount] = useState<{ model: number; budget: number }>(initial.pending ?? { model: 0, budget: 0 });
@@ -136,6 +140,7 @@ export default function AppLayout({
   // Opens the Settings dialog, optionally on a specific tab. Used by the gear
   // (no argument) and by the home page's "API keys" buttons.
   const openSettings = (section?: SettingsSection) => {
+    setMobileNavOpen(false);
     setSettingsSection(section);
     setIsSettingsOpen(true);
   };
@@ -309,7 +314,7 @@ export default function AppLayout({
       // at 768 px the 260 px side rail left only ~508 px for the page, and the
       // dashboard/ranking tables were cramped. Keep the side rail for real
       // desktops; phones and tablets get the full width.
-      mobileNav={{ breakpoint: "lg" }}
+      mobileNav={{ breakpoint: "lg", isOpen: mobileNavOpen, onOpenChange: setMobileNavOpen }}
       sideNav={
         <SideNav
           resizable={{ defaultWidth: 260, minWidth: 220, maxWidth: 360 }}

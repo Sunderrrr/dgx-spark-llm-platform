@@ -333,7 +333,7 @@ export function KeysContent() {
           <Heading level={1}>{t("Mes clés API")}</Heading>
           <Text type="supporting" color="secondary">{t("Des clés personnelles pour appeler les modèles via l'API compatible OpenAI.")}</Text>
         </VStack>
-        <HStack gap={2} vAlign="end">
+        <HStack gap={2} vAlign="end" wrap="wrap">
           <TextInput
             label={t("Nom")}
             isLabelHidden

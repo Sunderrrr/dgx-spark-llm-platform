@@ -3,9 +3,10 @@
 ## [Unreleased]
 
 - **Interface responsive — audit téléphone et tablette (22/12/2026)** : audit
-  visuel de la plateforme (360, 390, 768, 820, 1024, 1280, 1366, 1440 et 1920
-  px, plus paysage 844×390, thème sombre, interface FR et EN) et correction
-  des défauts mesurés, sans nouvelle dépendance et sans redémarrage de modèle :
+  visuel de la plateforme (320, 360, 390, 768, 820, 1024, 1280, 1366, 1440 et
+  1920 px, plus paysage 844×390, thèmes sombre et clair, interface FR et EN)
+  et correction des défauts mesurés, sans nouvelle dépendance et sans
+  redémarrage de modèle :
   - **Navigation** : barre latérale remplacée par la barre supérieure et le
     tiroir jusqu'à 1024 px (au lieu de 768 px) ; la tablette 768 gagne toute la
     largeur au lieu de laisser 508 px à la page. Les seuils `useIsNarrow` et
@@ -26,6 +27,10 @@
     téléphone.
   - **Copie OCR** : « Choisis une image puis lance l'extraction. » (le
     « à gauche » n'avait plus de sens une fois les colonnes empilées).
+  - **Réglages et tiroir mobile** : ouvrir les réglages depuis le tiroir le
+    referme (Échap ne révèle plus le tiroir) ; à 320 px, MCP, Compétences et
+    Clés API ne débordent plus, la grille du compte reste en 2×2 et l'aperçu de
+    code d'une carte fichier défile horizontalement.
   - Vérifié : `tsc --noEmit`, `eslint --max-warnings 0`, 86 tests, build et
     smoke verts ; aucun débordement horizontal de page sur les 12 pages aux
     largeurs 360, 390, 768, 1440 et 1920 px, ni en paysage 844×390. Captures

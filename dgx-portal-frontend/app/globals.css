@@ -353,7 +353,8 @@ dialog::backdrop {
   display: block;
   padding: var(--spacing-2) var(--spacing-3);
   white-space: pre;
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
   font-family: var(--font-family-code);
   mask-image: linear-gradient(to bottom, black 55%, transparent);
 }

@@ -46,7 +46,7 @@ case "$STEPS" in
   ''|*[!0-9]*) echo "invalid steps: $STEPS" >&2; exit 2 ;;
 esac
 [ "$STEPS" -ge 1 ] && [ "$STEPS" -le 200 ] || { echo "steps out of range: $STEPS" >&2; exit 2; }
-LC_ALL=C printf '%s' "$GUIDANCE" | grep -qE '^[0-9]+([.][0-9]+)?$' || { echo "invalid guidance: $GUIDANCE" >&2; exit 2; }
+LC_ALL=C grep -qE '^[0-9]+([.][0-9]+)?$' <<< "$GUIDANCE" || { echo "invalid guidance: $GUIDANCE" >&2; exit 2; }
 awk -v g="$GUIDANCE" 'BEGIN { exit !(g >= 0 && g <= 30) }' || { echo "guidance out of range: $GUIDANCE" >&2; exit 2; }
 
 MODEL_DIR="${HOME}/models/$SLUG"

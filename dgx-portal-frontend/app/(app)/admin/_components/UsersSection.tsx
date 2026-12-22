@@ -384,7 +384,7 @@ export function UsersSection({
   }
 
   const columns: TableColumn<LocalUser & Record<string, unknown>>[] = [
-    { key: "username", header: t("Utilisateur"), width: pixel(220), renderCell: (u) => (
+    { key: "username", header: t("Utilisateur"), width: pixel(190), renderCell: (u) => (
         <HStack gap={2} vAlign="center">
           <UserAvatar
             avatarId={u.avatar_id}
@@ -401,7 +401,7 @@ export function UsersSection({
           </VStack>
         </HStack>
       ) },
-    { key: "sources", header: t("Source"), width: pixel(130), renderCell: (u) => (
+    { key: "sources", header: t("Source"), width: pixel(110), renderCell: (u) => (
         <HStack gap={1} wrap="wrap">
           {(u.sources.length ? u.sources : ["external"]).map((s) => {
             const m = SOURCE_META[s] ?? { label: s, variant: "neutral" as const };
@@ -409,19 +409,19 @@ export function UsersSection({
           })}
         </HStack>
       ) },
-    { key: "managed", header: t("Géré"), width: pixel(120), renderCell: (u) =>
+    { key: "managed", header: t("Géré"), width: pixel(100), renderCell: (u) =>
         u.managed_by === "local" ? <Badge label={t("Ici")} variant="green" /> : <Badge label="Authentik" variant="neutral" /> },
-    { key: "group_name", header: t("Groupe"), width: pixel(130), renderCell: (u) => {
+    { key: "group_name", header: t("Groupe"), width: pixel(120), renderCell: (u) => {
         // A local account has one portal group; an LDAP/SSO account the groups
         // its directory gives it (merged by name).
         const names = u.group_name ? [u.group_name] : (u.directory_groups ?? []);
         return names.length ? <Text maxLines={2}>{names.join(", ")}</Text> : "—";
       } },
-    { key: "effective_budget", header: `${t("Quota")} ${period}`, width: pixel(130), renderCell: (u) =>
+    { key: "effective_budget", header: `${t("Quota")} ${period}`, width: pixel(140), renderCell: (u) =>
         u.unlimited ? <Text color="secondary">{t("Illimité")}</Text>
         : u.effective_budget != null ? <Text hasTabularNumbers>{fmtBudget(u.effective_budget)}</Text>
         : <Text color="secondary">—</Text> },
-    { key: "effective_admin", header: t("Rôle"), width: pixel(120), renderCell: (u) => (
+    { key: "effective_admin", header: t("Rôle"), width: pixel(100), renderCell: (u) => (
         <HStack gap={1} vAlign="center">
           {u.effective_admin ? <Badge label={t("Admin")} variant="warning" /> : <Text color="secondary">{t("Utilisateur")}</Text>}
           {u.managed && (u.role_source === "sso" || u.role_source === "ldap") ? (
@@ -429,7 +429,7 @@ export function UsersSection({
           ) : null}
         </HStack>
       ) },
-    { key: "enabled", header: t("Statut"), width: pixel(110), renderCell: (u) => {
+    { key: "enabled", header: t("Statut"), width: pixel(90), renderCell: (u) => {
         // A blocked account is refused at login whatever its source:
         // state takes precedence over enabled/disabled. `locked_minutes` is the
         // temporary lock after too many login failures — a mere hint.
@@ -462,7 +462,7 @@ export function UsersSection({
           </VStack>
         );
       } },
-    { key: "id", header: "", width: pixel(140), renderCell: (u) => {
+    { key: "id", header: "", width: pixel(100), renderCell: (u) => {
         const blocked = u.blocked;
         const items: DropdownMenuOption[] = [
           { label: t("Détails"), icon: EyeIcon, onClick: () => openDetail(u) },
@@ -553,14 +553,14 @@ export function UsersSection({
             description={t("Aucun compte ne correspond à la recherche.")} isCompact />
         ) : (
           <>
-            {/* Seven columns cannot stay readable in 342 px: the wrapper
-                scrolls horizontally instead of squeezing every header into
-                three lines. */}
-            <div className="users-table">
-              <Table<LocalUser & Record<string, unknown>>
-                data={pageUsers as (LocalUser & Record<string, unknown>)[]}
-                columns={columns} idKey="id" density="balanced" dividers="rows" />
-            </div>
+            {/* Eight columns cannot stay readable in 342 px: explicit widths
+                (960 px total, fitting a 1280 px desktop) keep headers on one
+                line; the table's own wrapper scrolls horizontally on phones
+                instead of squeezing every header into three lines. */}
+            <Table<LocalUser & Record<string, unknown>>
+              className="users-table"
+              data={pageUsers as (LocalUser & Record<string, unknown>)[]}
+              columns={columns} idKey="id" density="balanced" dividers="rows" />
             <HStack hAlign="center" padding={2}>
               <Pagination
                 page={safePage}

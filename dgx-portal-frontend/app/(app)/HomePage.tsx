@@ -795,7 +795,7 @@ export default function HomePage({ seed }: { seed?: Seed<{ [K in keyof HomeSeed]
                       {data!.usage_by_model.slice(0, 6).map((m) => (
                         <HStack key={m.model} hAlign="between" vAlign="center" gap={2} wrap="wrap">
                           <Text type="supporting" maxLines={1}>{m.model}</Text>
-                          <Text hasTabularNumbers weight="semibold" style={{ whiteSpace: "nowrap" }}>{m.tokens.toLocaleString(numLocale)} {t("tokens")}</Text>
+                          <Text hasTabularNumbers weight="semibold" textWrap="nowrap">{m.tokens.toLocaleString(numLocale)} {t("tokens")}</Text>
                         </HStack>
                       ))}
                     </VStack>

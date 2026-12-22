@@ -271,9 +271,9 @@ export default function RankingPage({ seed }: { seed?: Seed<{ ranking: RankingDa
               />
             )}
             {!failed && data && hasRows && (
-              <div className="ranking-table">
+              <VStack className="ranking-table">
                 <RankingTable data={data} rows={[...ranked, ...unattributed]} onOpen={setDetail} />
-              </div>
+              </VStack>
             )}
 
             {!failed && data && hasRows && (

@@ -346,7 +346,7 @@ export function PlaygroundComposer({
           />
         }
         sendActions={
-          <div className="composer-model-select">
+          <HStack className="composer-model-select">
             <Selector
               label={t("Modèle")}
               isLabelHidden
@@ -356,7 +356,7 @@ export function PlaygroundComposer({
               value={model}
               onChange={(v) => setModel(v ?? "")}
             />
-          </div>
+          </HStack>
         }
         sendButton={
           streaming ? (
@@ -447,6 +447,7 @@ export function PlaygroundComposer({
             variant="ghost"
             size="sm"
             isIconOnly={isNarrow && hasMessages}
+            tooltip={isNarrow && hasMessages ? t("Snippets") : undefined}
             icon={<Icon icon={BookmarkIcon} size="sm" />}
             onClick={() => setSnippetsOpen(true)}
           />
@@ -455,6 +456,7 @@ export function PlaygroundComposer({
             variant="ghost"
             size="sm"
             isIconOnly={isNarrow && hasMessages}
+            tooltip={isNarrow && hasMessages ? t("Compétences") : undefined}
             icon={<Icon icon={BoltIcon} size="sm" />}
             onClick={() => setSkillCreatorOpen(true)}
           />

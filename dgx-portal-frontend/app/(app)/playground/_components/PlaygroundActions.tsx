@@ -106,6 +106,7 @@ export function PlaygroundActions({
         variant="secondary"
         size="sm"
         isIconOnly={isNarrow}
+        tooltip={isNarrow ? t("Nouvelle conversation") : undefined}
         icon={<Icon icon={PlusIcon} size="sm" />}
         // `newConversation` bails out while an answer is generating: an
         // active button with a silent click made it look like a failure. We say
@@ -119,6 +120,7 @@ export function PlaygroundActions({
           variant="secondary"
           size="sm"
           isIconOnly={isNarrow}
+          tooltip={isNarrow ? `${t("Fichiers")} (${fileCount})` : undefined}
           icon={<Icon icon={FolderIcon} size="sm" />}
           onClick={() => setFilesOpen(true)}
         />
@@ -128,6 +130,7 @@ export function PlaygroundActions({
         variant="secondary"
         size="sm"
         isIconOnly={isNarrow}
+        tooltip={isNarrow ? t("Historique") : undefined}
         icon={<Icon icon={ClockIcon} size="sm" />}
         onClick={() => setHistoryOpen(true)}
       />
@@ -139,6 +142,7 @@ export function PlaygroundActions({
         size="sm"
         icon={<Icon icon={Cog6ToothIcon} size="sm" />}
         isIconOnly
+        tooltip={t("Réglages")}
         onClick={(e) => toggleSettings(e.currentTarget)}
       />
       <MoreMenu label={t("Plus d'actions")} variant="secondary" size="sm" items={more} />

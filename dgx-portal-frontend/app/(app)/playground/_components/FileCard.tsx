@@ -88,13 +88,17 @@ export function FileCard({ artifact, title, version, change, onOpen }: Props) {
             <HStack gap={2} vAlign="center">
               <Icon icon={fileIcon(artifact)} size="md" color="accent" />
               <VStack gap={0} className="file-card-title-text">
-                <HStack gap={2} vAlign="center">
+                <HStack gap={2} vAlign="center" wrap="wrap">
                   <Text weight="semibold" maxLines={1}>{title}</Text>
                   {change ? (
-                    <Badge variant={change.created ? "success" : "info"}
-                      label={change.created ? t("Créé") : t("Modifié")} />
+                    <StackItem size="static">
+                      <Badge variant={change.created ? "success" : "info"}
+                        label={change.created ? t("Créé") : t("Modifié")} />
+                    </StackItem>
                   ) : null}
-                  {version && version > 1 ? <Badge variant="neutral" label={`v${version}`} /> : null}
+                  {version && version > 1 ? (
+                    <StackItem size="static"><Badge variant="neutral" label={`v${version}`} /></StackItem>
+                  ) : null}
                 </HStack>
                 <HStack gap={2} vAlign="center" wrap="wrap">
                   <Text type="supporting" color="secondary">{meta}</Text>

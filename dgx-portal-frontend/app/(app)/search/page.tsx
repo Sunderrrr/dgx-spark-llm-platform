@@ -273,7 +273,7 @@ export default function SearchPage() {
                               />
                             )}
                           </HStack>
-                          <Text type="supporting" color="secondary" style={{ whiteSpace: "nowrap" }}>
+                          <Text type="supporting" color="secondary" textWrap="nowrap">
                             {(model.downloads ?? 0).toLocaleString(numLocale)} DL
                           </Text>
                         </HStack>

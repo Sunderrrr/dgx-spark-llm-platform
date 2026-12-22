@@ -357,7 +357,7 @@ export default function AppLayout({
                   size="sm"
                   isIconOnly
                   icon={<Icon icon={MagnifyingGlassIcon} size="sm" />}
-                  onClick={() => setPaletteOpen(true)}
+                  onClick={() => { setMobileNavOpen(false); setPaletteOpen(true); }}
                 />
                 <Button
                   label={t("Notifications")}
@@ -365,7 +365,7 @@ export default function AppLayout({
                   size="sm"
                   isIconOnly
                   icon={<Icon icon={BellIcon} size="sm" />}
-                  onClick={() => { setNotifOpen(true); loadNotifs(true); }}
+                  onClick={() => { setMobileNavOpen(false); setNotifOpen(true); loadNotifs(true); }}
                 />
                 {notifUnread > 0 && <Badge label={String(notifUnread)} variant="info" />}
                 <Button

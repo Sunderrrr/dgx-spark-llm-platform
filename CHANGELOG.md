@@ -27,10 +27,11 @@
     téléphone.
   - **Copie OCR** : « Choisis une image puis lance l'extraction. » (le
     « à gauche » n'avait plus de sens une fois les colonnes empilées).
-  - **Réglages et tiroir mobile** : ouvrir les réglages depuis le tiroir le
-    referme (Échap ne révèle plus le tiroir) ; à 320 px, MCP, Compétences et
-    Clés API ne débordent plus, la grille du compte reste en 2×2 et l'aperçu de
-    code d'une carte fichier défile horizontalement.
+  - **Réglages et tiroir mobile** : ouvrir les réglages, la recherche rapide ou
+    les notifications depuis le tiroir le referme (Échap ne révèle plus le
+    tiroir) ; à 320 px, MCP, Compétences et Clés API ne débordent plus, la
+    grille du compte reste en 2×2 et l'aperçu de code d'une carte fichier
+    défile horizontalement.
   - Vérifié : `tsc --noEmit`, `eslint --max-warnings 0`, 86 tests, build et
     smoke verts ; aucun débordement horizontal de page sur les 12 pages aux
     largeurs 360, 390, 768, 1440 et 1920 px, ni en paysage 844×390. Captures

@@ -25,7 +25,7 @@ import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { useToast } from "@astryxdesign/core/Toast";
 import { useCsrf } from "@/lib/useCsrf";
 import { useT, tServer } from "@/lib/i18n";
-import { copyText } from "@/lib/clipboard";
+import { CopyButton } from "../../_components/CopyButton";
 import { BrandingConfig } from "./BrandingConfig";
 import { StorageConfig } from "./StorageConfig";
 
@@ -258,10 +258,6 @@ export function ConfigTab() {
     }
   }
 
-  function clipboardCopy(value: string) {
-    void copyText(value, () => showToast({ body: t("Copie impossible depuis ce navigateur."), type: "error" }));
-  }
-
   function field(l: Row) {
     const meta = FIELDS[l.name] ?? { label: l.label };
     const clear = draft[l.name] === CLEAR;
@@ -316,7 +312,7 @@ export function ConfigTab() {
           <HStack key={label} gap={2} vAlign="center" wrap="wrap">
             <Text type="supporting">{t(label)}</Text>
             <Code>{uri}</Code>
-            <Button label={t("Copier")} variant="ghost" size="sm" onClick={() => clipboardCopy(uri)} />
+            <CopyButton text={uri} variant="ghost" size="sm" showIcon={false} />
           </HStack>
         ))}
       </VStack>

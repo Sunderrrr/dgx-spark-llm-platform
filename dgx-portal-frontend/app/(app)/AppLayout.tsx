@@ -16,7 +16,6 @@ import {
 } from "@astryxdesign/core/SideNav";
 import { Icon } from "@astryxdesign/core/Icon";
 import { Button } from "@astryxdesign/core/Button";
-import { Badge } from "@astryxdesign/core/Badge";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
@@ -47,6 +46,8 @@ import { useWhoami } from "@/lib/whoami";
 import { UserAvatar } from "@/lib/user-avatar";
 import { SettingsDialog } from "./_components/SettingsDialog";
 import { OnboardingDialog } from "./_components/OnboardingDialog";
+import { SidebarBadge } from "./_components/SidebarBadge";
+import { useBadgePulse } from "@/lib/use-badge-pulse";
 import { useT } from "@/lib/i18n";
 import { SettingsDialogContext, type SettingsSection } from "@/lib/settings-dialog";
 /* The logo, imported instead of pointed at by URL. `import` puts the file
@@ -119,6 +120,9 @@ export default function AppLayout({
   // Pending requests (sidebar badge). Light polling to stay up to date
   // without loading the app — not a critical real-time counter.
   const [pendingCount, setPendingCount] = useState<{ model: number; budget: number }>(initial.pending ?? { model: 0, budget: 0 });
+  // True once the displayed count comes from the server (seed or first fetch):
+  // until then, the 0 placeholder must not look like a rise of the badge.
+  const [pendingReady, setPendingReady] = useState(() => !!(fresh.pending || initial.pending != null));
   // Onboarding: opens when the account has never seen it. The state comes from
   // the server (user_prefs.onboarded column), not the browser — it follows the
   // person from one machine to the next, and never comes back once done.
@@ -134,8 +138,17 @@ export default function AppLayout({
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifs, setNotifs] = useState<NotificationItem[]>(initial.notifs?.items ?? []);
   const [notifUnread, setNotifUnread] = useState(initial.notifs?.unread ?? 0);
+  // Same baseline rule as the pending badges: the seed counts as the initial
+  // state, the first client fetch only when the seed was missing.
+  const [notifReady, setNotifReady] = useState(() => !!(fresh.notifs || initial.notifs != null));
   const csrf = useCsrf();
   const refreshCsrf = useCsrfRefresh();
+  // Each count rises on its own: model requests, the admin queue total and
+  // unread notifications get separate pulse tokens so one badge popping never
+  // replays another's animation.
+  const requestPulse = useBadgePulse(pendingCount.model, pendingReady);
+  const adminPulse = useBadgePulse(pendingCount.model + pendingCount.budget, pendingReady);
+  const notifPulse = useBadgePulse(notifUnread, notifReady);
 
   // Opens the Settings dialog, optionally on a specific tab. Used by the gear
   // (no argument) and by the home page's "API keys" buttons.
@@ -249,6 +262,7 @@ export default function AppLayout({
         .then((d) => {
           if (!cancelled && requestId === requestSeq) {
             setPendingCount({ model: d?.model ?? 0, budget: d?.budget ?? 0 });
+            setPendingReady(true);
           }
         })
         .catch(() => {});
@@ -291,6 +305,7 @@ export default function AppLayout({
       .then((d) => {
         setNotifs(d?.items ?? []);
         setNotifUnread(d?.unread ?? 0);
+        setNotifReady(true);
         if (markSeen && (d?.unread ?? 0) > 0) {
           setNotifUnread(0);
           fetch("/api/notifications/seen", { method: "POST", credentials: "include", headers: { "X-CSRFToken": csrfRef.current } }).catch(() => {});
@@ -367,7 +382,7 @@ export default function AppLayout({
                   icon={<Icon icon={BellIcon} size="sm" />}
                   onClick={() => { setMobileNavOpen(false); setNotifOpen(true); loadNotifs(true); }}
                 />
-                {notifUnread > 0 && <Badge label={String(notifUnread)} variant="info" />}
+                {notifUnread > 0 && <SidebarBadge value={notifUnread} pulse={notifPulse} />}
                 <Button
                   label={t("Réglages")}
                   variant="ghost"
@@ -401,9 +416,9 @@ export default function AppLayout({
                      (models + budgets). A mixed total displayed « 1 » on
                      the model request for a budget request. */
                   item.href === "/request" && pendingCount.model > 0
-                    ? <Badge label={String(pendingCount.model)} variant="info" />
+                    ? <SidebarBadge value={pendingCount.model} pulse={requestPulse} />
                     : item.href === "/admin" && pendingCount.model + pendingCount.budget > 0
-                      ? <Badge label={String(pendingCount.model + pendingCount.budget)} variant="info" />
+                      ? <SidebarBadge value={pendingCount.model + pendingCount.budget} pulse={adminPulse} />
                       : undefined
                 }
               />

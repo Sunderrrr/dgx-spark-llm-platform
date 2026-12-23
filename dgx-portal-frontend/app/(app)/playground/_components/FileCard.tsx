@@ -13,16 +13,14 @@ import { Text } from "@astryxdesign/core/Text";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { Icon } from "@astryxdesign/core/Icon";
-import { useToast } from "@astryxdesign/core/Toast";
 import {
   ArrowDownTrayIcon,
-  ClipboardDocumentIcon,
   CodeBracketIcon,
   DocumentTextIcon,
   GlobeAltIcon,
 } from "@heroicons/react/24/outline";
 import { useT } from "@/lib/i18n";
-import { copyText } from "@/lib/clipboard";
+import { CopyButton } from "../../_components/CopyButton";
 import { downloadText } from "@/lib/export";
 import { downloadName, mimeForLanguage, slugify, type Artifact } from "@/lib/playground-thread";
 import type { DiffLine } from "@/lib/diff";
@@ -57,7 +55,6 @@ export function fileIcon(a: Artifact) {
 
 export function FileCard({ artifact, title, version, change, onOpen }: Props) {
   const t = useT();
-  const showToast = useToast();
   const [diffOpen, setDiffOpen] = useState(false);
   const isCode = artifact.kind === "code";
   const lineCount = artifact.content.split("\n").length;
@@ -113,11 +110,7 @@ export function FileCard({ artifact, title, version, change, onOpen }: Props) {
             </HStack>
           </StackItem>
           <HStack gap={1} className="file-card-actions">
-            <Button label={t("Copier")} variant="ghost" size="sm" isIconOnly
-              icon={<Icon icon={ClipboardDocumentIcon} size="sm" />}
-              onClick={() => void copyText(artifact.content,
-                () => showToast({ body: t("Copie impossible depuis ce navigateur."), type: "error" }))
-                .then((ok) => ok && showToast({ body: t("Copié"), type: "info" }))} />
+            <CopyButton text={artifact.content} variant="ghost" size="sm" isIconOnly />
             <Button label={t("Télécharger")} variant="ghost" size="sm" isIconOnly
               icon={<Icon icon={ArrowDownTrayIcon} size="sm" />}
               onClick={() => downloadText(fileName, artifact.content, mime)} />

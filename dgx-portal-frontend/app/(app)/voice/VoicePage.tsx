@@ -30,7 +30,7 @@ import {
 import { Selector } from "@astryxdesign/core/Selector";
 import { useCsrf } from "@/lib/useCsrf";
 import { postFormData } from "@/lib/api";
-import { copyText } from "@/lib/clipboard";
+import { CopyButton } from "../_components/CopyButton";
 import { tServer } from "@/lib/i18n/server";
 import { useT, useLang, useLocale } from "@/lib/i18n";
 import { useDictation } from "@/lib/useDictation";
@@ -186,13 +186,6 @@ export default function VoicePage({ seed }: { seed?: Seed<{ [K in keyof VoiceSee
       .then((r) => (r.ok ? r.json() : []))
       .then(setHistory)
       .catch(() => {});
-  }
-
-  function copyWithToast(s: string) {
-    // Outside a secure context (LAN over HTTP) `navigator.clipboard` is absent:
-    // the `?.` then swallowed the copy without the slightest message.
-    void copyText(s, () =>
-      showToast({ body: t("Copie impossible depuis ce navigateur."), type: "error" }));
   }
 
   useEffect(() => {
@@ -512,13 +505,13 @@ export default function VoicePage({ seed }: { seed?: Seed<{ [K in keyof VoiceSee
                         onClick={() => setCurrentId(h.id)}
                         isSelected={h.id === currentId}
                         endContent={
-                          <Button
-                            label={t("Copier")}
+                          <CopyButton
+                            text={h.text}
                             variant="ghost"
                             size="sm"
                             isIconOnly
-                            icon={<Icon icon={ClipboardIcon} size="sm" />}
-                            onClick={(e) => { e.stopPropagation(); copyWithToast(h.text); }}
+                            icon={ClipboardIcon}
+                            onClick={(e) => e.stopPropagation()}
                           />
                         }
                       />

@@ -6,7 +6,6 @@
 
 import { Layout, LayoutContent } from "@astryxdesign/core/Layout";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
-import { useToast } from "@astryxdesign/core/Toast";
 import { HStack } from "@astryxdesign/core/Stack";
 import { Button } from "@astryxdesign/core/Button";
 import { Icon } from "@astryxdesign/core/Icon";
@@ -16,7 +15,6 @@ import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/Segme
 import {
   ArrowDownTrayIcon,
   ArrowDownIcon,
-  ClipboardDocumentIcon,
   CheckIcon,
   PencilIcon,
   XMarkIcon,
@@ -24,7 +22,7 @@ import {
 // Wrapper that closes over the dependency's URL filter (see lib/markdown.tsx).
 import { SafeMarkdown as Markdown } from "@/lib/markdown";
 import { useT } from "@/lib/i18n";
-import { copyText } from "@/lib/clipboard";
+import { CopyButton } from "../../_components/CopyButton";
 import { downloadText } from "@/lib/export";
 import type { DocumentPanelProps } from "./DocumentPanel";
 
@@ -56,7 +54,6 @@ export function DocumentPanelFullscreen({
   closePanel,
 }: DocumentPanelProps) {
   const t = useT();
-  const showToast = useToast();
   return (
             <Dialog isOpen onOpenChange={(o) => { if (!o) closePanel(); }} variant="fullscreen">
               <Layout
@@ -87,10 +84,7 @@ export function DocumentPanelFullscreen({
                             <Button label={t("Télécharger")} variant="ghost" size="sm" isIconOnly
                               icon={<Icon icon={ArrowDownTrayIcon} size="sm" />}
                               onClick={() => downloadText(panelDownloadName, panelContent, panelDownloadMime)} />
-                            <Button label={t("Copier")} variant="ghost" size="sm" isIconOnly
-                              icon={<Icon icon={ClipboardDocumentIcon} size="sm" />}
-                              onClick={() => void copyText(panelContent, () =>
-                            showToast({ body: t("Copie impossible depuis ce navigateur."), type: "error" }))} />
+                            <CopyButton text={panelContent} variant="ghost" size="sm" isIconOnly />
                           </>
                         )}
                       </HStack>

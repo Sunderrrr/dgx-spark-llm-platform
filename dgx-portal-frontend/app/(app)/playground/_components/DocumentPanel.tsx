@@ -8,7 +8,6 @@
 
 import { ResizeHandle, type ResizableRegion } from "@astryxdesign/core/Resizable";
 import { Icon } from "@astryxdesign/core/Icon";
-import { useToast } from "@astryxdesign/core/Toast";
 import { VStack, HStack } from "@astryxdesign/core/Stack";
 import { Card } from "@astryxdesign/core/Card";
 import { Toolbar } from "@astryxdesign/core/Toolbar";
@@ -21,7 +20,6 @@ import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/Segme
 import {
   ArrowDownTrayIcon,
   ArrowDownIcon,
-  ClipboardDocumentIcon,
   CheckIcon,
   PencilIcon,
   DocumentTextIcon,
@@ -31,7 +29,7 @@ import {
 // Wrapper that closes over the dependency's URL filter (see lib/markdown.tsx).
 import { SafeMarkdown as Markdown } from "@/lib/markdown";
 import { useT } from "@/lib/i18n";
-import { copyText } from "@/lib/clipboard";
+import { CopyButton } from "../../_components/CopyButton";
 import { downloadText } from "@/lib/export";
 import type { Artifact } from "@/lib/playground-thread";
 import type { DiffLine } from "@/lib/diff";
@@ -129,7 +127,6 @@ export function DocumentPanel({
   changeLines,
 }: DocumentPanelProps) {
   const t = useT();
-  const showToast = useToast();
   return (
             <>
               <ResizeHandle
@@ -190,10 +187,7 @@ export function DocumentPanel({
                         <Button label={t("Télécharger")} variant="ghost" size="sm" isIconOnly
                           icon={<Icon icon={ArrowDownTrayIcon} size="sm" />}
                           onClick={() => downloadText(panelDownloadName, panelContent, panelDownloadMime)} />
-                        <Button label={t("Copier")} variant="ghost" size="sm" isIconOnly
-                          icon={<Icon icon={ClipboardDocumentIcon} size="sm" />}
-                          onClick={() => void copyText(panelContent, () =>
-                            showToast({ body: t("Copie impossible depuis ce navigateur."), type: "error" }))} />
+                        <CopyButton text={panelContent} variant="ghost" size="sm" isIconOnly />
                         <Button label={t("Fermer")} variant="ghost" size="sm" isIconOnly
                           icon={<Icon icon={XMarkIcon} size="sm" />}
                           onClick={onClose} />

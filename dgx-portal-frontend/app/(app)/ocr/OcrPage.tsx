@@ -31,7 +31,7 @@ import {
 import { useCsrf } from "@/lib/useCsrf";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { streamOcr } from "@/lib/api";
-import { copyText } from "@/lib/clipboard";
+import { CopyButton } from "../_components/CopyButton";
 import { ModelRequestButton } from "../_components/ModelRequestButton";
 import { useT, useLocale } from "@/lib/i18n";
 import type { RunningModelBase } from "@/lib/shared-types";
@@ -289,15 +289,6 @@ export default function OcrPage({ seed }: { seed?: Seed<{ [K in keyof OcrSeed]: 
     }
   }
 
-  function copyResult() {
-    // We copy the Markdown (readable, tables included), not the model's raw HTML.
-    // `navigator.clipboard` is ABSENT outside a secure context (LAN over HTTP,
-    // cf. lib/copier.ts): the previous non-optional call threw a synchronous
-    // TypeError in the click handler — the button looked inert, with no message.
-    void copyText(markdown || text, () =>
-      showToast({ body: t("Copie impossible depuis ce navigateur."), type: "error" }));
-  }
-
   // Side-by-side on desktop, stacked on mobile.
   const Split = isNarrow ? VStack : HStack;
   return (
@@ -462,12 +453,13 @@ export default function OcrPage({ seed }: { seed?: Seed<{ [K in keyof OcrSeed]: 
                               <SegmentedControlItem value="boxes" label={t("Zones détectées")} icon={<Icon icon={ViewfinderCircleIcon} size="sm" />} />
                             </SegmentedControl>
                           )}
-                          <Button
-                            label={t("Copier")}
+                          {/* Copies the Markdown (readable, tables included),
+                              not the model's raw HTML. */}
+                          <CopyButton
+                            text={markdown || text}
                             variant="ghost"
                             size="sm"
-                            icon={<Icon icon={ClipboardIcon} size="sm" />}
-                            onClick={copyResult}
+                            icon={ClipboardIcon}
                           />
                         </HStack>
                       </HStack>

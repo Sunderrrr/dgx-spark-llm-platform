@@ -386,18 +386,25 @@ def verify(folder="assets"):
     # all while announcing « Ask an admin to start… ». That is precisely the
     # screenshot not to publish, we refuse it by name.
     empty = re.compile(r"Ask an admin to (?:add|start|launch) an? \w+ model"
+                      r"|No (?:OCR|image|video|voice) model (?:is )?(?:loaded|available)"
                       r"|Demande à un admin (?:d'ajouter|de démarrer)", re.I)
-    # Media pages whose published capture only showed the empty state: removed
-    # from the repo (README → Screenshots). Missing = normal, not a failure; as
-    # soon as a new capture exists, it goes through the same checks as the
-    # others, empty-state guard included.
-    removed = {"voice"}
+    # A capture taken while maintenance mode is on still shows normal content;
+    # the banner is the only tell, so it is refused on every published page.
+    maintenance = re.compile(r"Maintenance (?:mode )?in progress|Mode maintenance en cours", re.I)
+    # Media pages whose published capture only showed an empty state or a
+    # maintenance banner: removed from the repo on 2026-12-23 (README →
+    # Screenshots). Missing = normal, not a failure; a recapture with a loaded
+    # backend goes through the same checks as the others, empty-state guard
+    # included.
+    removed = {"voice", "ocr", "video", "image"}
     ko = 0
     for name, marks in expected.items():
         path = f"{folder}/{name}.png"
         if not os.path.exists(path):
             if name in removed:
-                print(f"  {name:<10} · removed (empty-state capture) — not published")
+                print(f"  {name:<10} · not published (needs a loaded media backend; refresh with --media)")
+            elif name in INTERNAL:
+                print(f"  {name:<10} · internal, not in the repo — nothing to verify locally")
             else:
                 print(f"  {name:<10} ABSENT")
                 ko += 1
@@ -416,6 +423,8 @@ def verify(folder="assets"):
             problems.append("image almost empty")
         if name not in INTERNAL and forbidden.search(txt):
             problems.append("personal data: " + forbidden.search(txt).group(0)[:38])
+        if name not in INTERNAL and maintenance.search(txt):
+            problems.append("maintenance banner visible in the capture")
         if name in INTERNAL and forbidden.search(txt):
             print(f"  {name:<10} · internal, outside the repo — contains "
                   f"« {forbidden.search(txt).group(0)[:24]} » (normal, not published)")

@@ -93,4 +93,43 @@ mod tests {
         assert!(!from_proxy(Some("10.0.0.5".parse::<IpAddr>().unwrap())));
         assert!(!from_proxy(None));
     }
+
+    async fn admin_memory_db() -> sqlx::SqlitePool {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.expect("sqlite");
+        for sql in [
+            "CREATE TABLE local_users (username TEXT PRIMARY KEY, is_admin INTEGER, group_name TEXT, enabled INTEGER)",
+            "CREATE TABLE blocked_users (username TEXT PRIMARY KEY)",
+            "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)",
+            "CREATE TABLE user_sources (username TEXT PRIMARY KEY, last_is_admin INTEGER)",
+            "CREATE TABLE user_groups (name TEXT PRIMARY KEY, max_budget REAL, is_admin INTEGER)",
+            "CREATE TABLE user_directory_groups (username TEXT, group_name TEXT, source TEXT, seen_at TEXT)",
+        ] {
+            sqlx::query(sql).execute(&pool).await.expect("schema");
+        }
+        pool
+    }
+
+    /// The quota guard and the admin list read the same authority: local admin
+    /// flag, admin group, owner, or the last directory login. Blocking wins.
+    #[tokio::test]
+    async fn admin_rights_cover_local_group_owner_and_directory() {
+        let pool = admin_memory_db().await;
+        sqlx::query("INSERT INTO local_users VALUES ('alice',1,NULL,1),('bob',0,NULL,1),('carol',0,'ops',1)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO user_groups VALUES ('ops',NULL,1)").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO settings VALUES ('owner_username','dave')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO user_sources VALUES ('erin',1),('frank',0)").execute(&pool).await.unwrap();
+        assert!(super::is_admin_username(&pool, "alice").await);
+        assert!(!super::is_admin_username(&pool, "bob").await);
+        assert!(super::is_admin_username(&pool, "carol").await);
+        assert!(super::is_admin_username(&pool, "dave").await);
+        assert!(super::is_admin_username(&pool, "erin").await);
+        assert!(!super::is_admin_username(&pool, "frank").await);
+        sqlx::query("INSERT INTO blocked_users VALUES ('dave'),('alice')").execute(&pool).await.unwrap();
+        assert!(!super::is_admin_username(&pool, "dave").await);
+        assert!(!super::is_admin_username(&pool, "alice").await);
+        assert!(!super::is_admin_username(&pool, "unknown").await);
+    }
 }

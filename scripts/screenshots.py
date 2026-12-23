@@ -386,18 +386,22 @@ def verify(folder="assets"):
     # all while announcing « Ask an admin to start… ». That is precisely the
     # screenshot not to publish, we refuse it by name.
     empty = re.compile(r"Ask an admin to (?:add|start|launch) an? \w+ model"
+                      r"|No (?:OCR|image|video|voice) model (?:is )?(?:loaded|available)"
                       r"|Demande à un admin (?:d'ajouter|de démarrer)", re.I)
-    # Media pages whose published capture only showed the empty state: removed
-    # from the repo (README → Screenshots). Missing = normal, not a failure; as
-    # soon as a new capture exists, it goes through the same checks as the
-    # others, empty-state guard included.
-    removed = {"voice"}
+    # Media pages whose published capture only showed an empty state or a
+    # maintenance banner: removed from the repo on 2026-12-23 (README →
+    # Screenshots). Missing = normal, not a failure; a recapture with a loaded
+    # backend goes through the same checks as the others, empty-state guard
+    # included.
+    removed = {"voice", "ocr", "video", "image"}
     ko = 0
     for name, marks in expected.items():
         path = f"{folder}/{name}.png"
         if not os.path.exists(path):
             if name in removed:
-                print(f"  {name:<10} · removed (empty-state capture) — not published")
+                print(f"  {name:<10} · not published (needs a loaded media backend; refresh with --media)")
+            elif name in INTERNAL:
+                print(f"  {name:<10} · internal, not in the repo — nothing to verify locally")
             else:
                 print(f"  {name:<10} ABSENT")
                 ko += 1

@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+- **Captures d’écran de la galerie reprises en thème sombre (23/12/2026)** :
+  `scripts/screenshots.py` a régénéré les captures publiques (Accueil,
+  Playground, Support, Mémoire, Recherche de modèle, Demande de modèle, Admin)
+  en anglais, thème sombre, avec le compte `demo` uniquement, sur le modèle et
+  l’interface courants ; la vérification OCR ne relève ni e-mail, ni clé, ni
+  nom de compte. Les quatre pages médias (OCR, image, vidéo, voice) ne sont
+  plus publiées dans cet état : leurs anciennes captures montraient un bandeau
+  de maintenance ou un état vide, et elles ne sont reprises qu’avec un sidecar
+  chargé (`--media`) ; la vérification refuse désormais explicitement ces
+  états. Documentation de la galerie mise à jour.
 - **Hygiène du dépôt et TLS post-quantique (23/12/2026)** : historique Git
   réécrit (identité noreply, chemins et noms de voix personnels neutralisés ;
   les anciens clones doivent être refaits), sauvegarde `docker-compose`

@@ -205,17 +205,9 @@ Shell traps that cost real time:
 |---|---|
 | ![Playground](../assets/playground.png) | ![Support](../assets/support.png) |
 
-| OCR — text extracted live from a scanned document | Video generation — text- or image-driven, MiniMax H3 |
+| Memory — the knowledge graph the assistant keeps about you | Admin — the console (tabbed since 2026-10-29) and its platform status |
 |---|---|
-| ![OCR](../assets/ocr.png) | ![Video](../assets/video.png) |
-
-| Voice — zero-shot cloning from a recorded sample | Admin — the console (tabbed since 2026-10-29) and its platform status |
-|---|---|
-| ![Voice](../assets/voice.png) | ![Admin](../assets/admin.png) |
-
-| Image generation — FLUX.2 Klein | Memory — the knowledge graph the assistant keeps about you |
-|---|---|
-| ![Image](../assets/image.png) | ![Memory](../assets/memory.png) |
+| ![Memory](../assets/memory.png) | ![Admin](../assets/admin.png) |
 
 | Find a model — Hugging Face catalog search | Request a model |
 |---|---|
@@ -245,33 +237,24 @@ Shell traps that cost real time:
 > requests further down, so that page is captured at a fixed scroll position —
 > and `/admin`, like `/users`, needs `is_admin` granted to the demo account for
 > the few minutes of the shoot (the script refuses and deletes the file rather
-> than publishing an "Administrators only" page). The five media pages are the
-> one exception: they are only worth shooting **while one of those models is
-> loaded**, since an idle page just says "no model is available" — the script
-> skips them by default and keeps the published image. Two ways round that:
-> name the page (`python scripts/screenshots.py ocr`), or use `--media`, which
-> shoots every media page whose backend is currently up — it asks `/api/health`
-> first, so it can never capture an idle page. Start a sidecar from Admin, run
-> `--media`, then `--verify --install`.
+> than publishing an "Administrators only" page).
 >
-> **Voice cloning used to be absent from this gallery.** Its published image
-> showed nothing but the empty state (« Ask an admin to start a voice model »),
-> which 2026-08-29 shipped while a caption promised otherwise; the file was
-> withdrawn. It is back **with a real model loaded** (2026-10-30): the capture
-> needed the chatterbox image built *and* a permission fix on the HF token
-> (`docs/troubleshooting.md`), so the empty state could never be mistaken for the
-> feature again. `--verify` refuses that state by name — it is what found the
-> problem, and it is what keeps OCR, video, image, voice honest.
+> **Media pages (OCR, image, video, voice) are not published while their
+> on-demand backend is idle.** An idle page shows its empty state, and older
+> captures still carried a maintenance banner; both are misleading, so those
+> four images were withdrawn on 2026-12-23. Recapture them only while a media
+> model is loaded: start the sidecar from Admin, then run
+> `python scripts/screenshots.py --media` (it asks `/api/health` first, so it
+> never captures an idle page), or name the page after starting its backend
+> (`python scripts/screenshots.py ocr`). `--verify` treats the four as optional
+> until a loaded capture is published, and refuses the "No … model" empty
+> states by name.
 >
 > | Page | Route | File |
 > |---|---|---|
 > | Home dashboard | `/` | `assets/dashboard.png` |
 > | Playground | `/playground` | `assets/playground.png` |
 > | Support assistant | `/support` | `assets/support.png` |
-> | OCR | `/ocr` | `assets/ocr.png` |
-> | Voice cloning | `/voice` | `assets/voice.png` |
-> | Video generation | `/video` | `assets/video.png` |
-> | Image generation | `/image` | `assets/image.png` |
 > | Memory | Settings ▸ Memory (or `/memory`) | `assets/memory.png` |
 > | Find a model | `/search` | `assets/search.png` |
 > | Request a model | `/request` | `assets/request.png` |

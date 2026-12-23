@@ -38,7 +38,7 @@ mod admin_directory;
 mod admin_config;
 mod sso_routes;
 mod passkeys;
-mod internal;
+pub(crate) mod internal;
 mod decisions_routes;
 pub use memory_routes::*;
 pub use skill_routes::*;

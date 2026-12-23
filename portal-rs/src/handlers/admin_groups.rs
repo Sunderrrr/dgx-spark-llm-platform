@@ -62,6 +62,10 @@ pub(crate) async fn default_budget(state: &AppState) -> f64 {
 /// (its own, else its group's, else the default) written at LiteLLM.
 pub(crate) async fn sync_local_budget(state: &AppState, row: &Local) -> bool {
     let pool = state.db.pool();
+    // Admins are uncapped: never write the default/group quota onto them.
+    if local_is_admin(pool, row).await {
+        return super::admin_routes::clear_envelope(&row.username).await;
+    }
     let eff = match row.max_budget {
         Some(b) => b,
         None => match local_group(pool, row.group.as_deref()).await.and_then(|g| g.1) {
@@ -114,7 +118,21 @@ pub(crate) async fn apply_group_quota(state: &AppState, username: &str) {
     if sqlx::query_scalar::<_, i64>("SELECT 1 FROM budget_grants WHERE username=? AND expires_at > ?").bind(username).bind(now).fetch_optional(pool).await.ok().flatten().is_some() {
         return;
     }
-    let (_, quota) = rights_from_groups(state, username).await;
+    let (is_admin, quota) = rights_from_groups(state, username).await;
+    if is_admin {
+        // Admins are uncapped (docs, Home and Settings say so): clear any
+        // envelope inherited from the default/rights group and stop tracking
+        // an automatic quota. Removing the admin right later re-applies the
+        // group/default quota because `budget_auto` is NULL again.
+        if !super::admin_routes::clear_envelope(username).await {
+            return;
+        }
+        let _ = sqlx::query("UPDATE user_sources SET budget_auto=NULL WHERE username=?")
+            .bind(username)
+            .execute(pool)
+            .await;
+        return;
+    }
     let target = match (quota, previous) {
         (Some(q), _) => q,
         (None, Some(_)) => default_budget(state).await, // left its quota group(s)

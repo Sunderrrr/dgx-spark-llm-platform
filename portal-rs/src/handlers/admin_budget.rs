@@ -18,6 +18,12 @@ pub async fn admin_budget_set(State(state): State<AppState>, Path(username): Pat
     if let Some(r) = owner_protected(&state, &s, &username).await {
         return r;
     }
+    if crate::handlers::internal::is_admin_username(state.db.pool(), &username).await {
+        return json_error(
+            "Ce compte est administrateur : son budget est illimité. Retire-lui d'abord le rôle admin pour lui appliquer un plafond.",
+            StatusCode::BAD_REQUEST,
+        );
+    }
     let raw = form.get("budget").map(String::as_str).unwrap_or("");
     // `not v > 0` refuses NaN as well (it passed `v <= 0` before).
     let Some(value) = parse_py_float(raw).filter(|v| *v > 0.0) else {
@@ -66,6 +72,12 @@ pub async fn admin_budget_approve(State(state): State<AppState>, Path(id): Path<
     let Some((Some(user), fullname, Some(_))) = breq.filter(|b| b.2.as_deref() == Some("pending")) else {
         return json_error("Demande introuvable ou déjà traitée.", StatusCode::NOT_FOUND);
     };
+    if crate::handlers::internal::is_admin_username(pool, &user).await {
+        return json_error(
+            "Ce compte est administrateur : son budget est illimité. Retire-lui d'abord le rôle admin pour lui appliquer un plafond.",
+            StatusCode::BAD_REQUEST,
+        );
+    }
     let fullname = fullname.unwrap_or_else(|| "None".into());
     let Some(amount) = form.get("amount").and_then(|a| parse_py_float(a)).filter(|v| *v > 0.0) else {
         return json_error("Le montant à ajouter doit être un nombre positif.", StatusCode::BAD_REQUEST);

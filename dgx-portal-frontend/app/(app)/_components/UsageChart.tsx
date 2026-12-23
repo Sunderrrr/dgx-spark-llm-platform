@@ -135,11 +135,15 @@ export function UsageChart({ points }: { points: UsagePoint[] }) {
     ? `${formatTokens(activePoint.tokens, numLocale)} ${t("tokens")}`
     : "";
 
-  // Localized "today, 14 h : 1 234 tokens", used only for SR announcements.
+  // Localized "today, 14 h: 1 234 tokens", used only for SR announcements.
+  // A full msgid (rather than joining pieces with a hardcoded " : ") keeps
+  // the English announcement's punctuation correct.
   const describePoint = useCallback(
     (point: UsagePoint) => {
       const hour = formatHourLabel(point.hour, numLocale);
-      return `${t("Aujourd'hui, {hour}").replace("{hour}", hour)} : ${formatTokens(point.tokens, numLocale)} ${t("tokens")}`;
+      return t("Aujourd'hui, {hour} : {tokens} tokens")
+        .replace("{hour}", hour)
+        .replace("{tokens}", formatTokens(point.tokens, numLocale));
     },
     [numLocale, t],
   );
@@ -276,7 +280,8 @@ export function UsageChart({ points }: { points: UsagePoint[] }) {
         viewBox={`0 0 ${W} ${H}`}
         style={{ width: "100%", height: H, display: "block" }}
         tabIndex={0}
-        role="img"
+        role="application"
+        aria-roledescription={t("Graphique interactif")}
         aria-label={t("Graphique de l'utilisation horaire des tokens")}
         aria-describedby={`${summaryId} ${helpId}`}
         onKeyDown={onKeyDown}

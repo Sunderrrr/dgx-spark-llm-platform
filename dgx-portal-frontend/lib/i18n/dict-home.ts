@@ -35,10 +35,12 @@ export const dictHome: Record<string, string> = {
   "Tokens · 24 h": "Tokens · 24h",
   "Clés actives": "Active keys",
   "Graphique de l'utilisation horaire des tokens": "Hourly token usage chart",
+  "Graphique interactif": "Interactive chart",
   "Utilisation horaire des tokens aujourd'hui": "Hourly token usage today",
   "Heure": "Hour",
   "Tokens": "Tokens",
   "Aujourd'hui, {hour}": "Today, {hour}",
+  "Aujourd'hui, {hour} : {tokens} tokens": "Today, {hour}: {tokens} tokens",
   "Aujourd'hui : {total} tokens au total, pic à {hour} avec {tokens} tokens.":
     "Today: {total} tokens in total, peak at {hour} with {tokens} tokens.",
   "Aucune donnée d'utilisation pour l'instant.": "No usage data yet.",

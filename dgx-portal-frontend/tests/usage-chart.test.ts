@@ -183,14 +183,16 @@ test("the tooltip stays inside a narrow chart at both edges", () => {
 });
 
 test("every hour's tooltip stays inside the 320/360/390 px phone layouts", () => {
-  // 320 px viewport - 2x24 px layout padding - 2x16 px card padding = 240 px;
-  // 360 px -> 280 px, 390 px -> 310 px. The tooltip is capped at 10 rem.
-  for (const width of [240, 280, 310]) {
+  // 320/360/390 px viewport minus layout and card padding gives a 248/288/318
+  // px chart; a 150 % browser font size shrinks the 320 px case to 212 px.
+  // CSS caps the tooltip at min(10 rem, two thirds of the chart minus spacing),
+  // which at the 16 px default is at most 160 px.
+  for (const width of [212, 248, 288, 318]) {
     const g = chartGeometry(width);
+    const tooltipWidth = Math.min(160, ((width - 16) * 2) / 3);
     for (let index = 0; index < 24; index++) {
       const x = pointX(index, 24, g);
       const align = tooltipPlacement(x, 100, g).align;
-      const tooltipWidth = 160;
       const left =
         align === "start" ? x : align === "end" ? x - tooltipWidth : x - tooltipWidth / 2;
       assert.ok(left >= 0, `width ${width}, hour ${index}: left edge ${left}`);

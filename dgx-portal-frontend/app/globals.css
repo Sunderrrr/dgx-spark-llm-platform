@@ -527,7 +527,7 @@ dialog::backdrop {
 }
 .usage-chart-svg {
   cursor: crosshair;
-  touch-action: pan-y; /* keep vertical page scroll, drive the cursor sideways */
+  touch-action: pan-y pinch-zoom; /* keep vertical scroll and pinch zoom, drive the cursor sideways */
 }
 .usage-chart-svg:focus-visible {
   outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
@@ -543,7 +543,10 @@ dialog::backdrop {
   z-index: 2;
   pointer-events: none;
   width: max-content;
-  max-width: min(10rem, calc(100% - var(--spacing-4)));
+  /* Never wider than two thirds of the plot minus a small margin: with the
+     one-third alignment bands below, that is what keeps the tooltip inside
+     the card even when the browser's default font size is enlarged. */
+  max-width: min(10rem, calc((100% - var(--spacing-4)) * 2 / 3));
   left: var(--usage-tip-x, 50%);
   top: var(--usage-tip-y, 0%);
   transform: translate(-50%, calc(-100% - var(--spacing-2)));

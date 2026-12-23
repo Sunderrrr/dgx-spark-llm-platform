@@ -4,7 +4,7 @@
  * before those fields existed still load. `npm test`. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { forSave, fromSaved } from "../lib/playground-saved.ts";
+import { FILE_EDITS_SAVE_BUDGET, forSave, fromSaved, recentFileEdits } from "../lib/playground-saved.ts";
 
 const TS = 1_766_000_000_000;
 
@@ -70,4 +70,29 @@ test("forSave preserves edited files across the round trip", () => {
   const saved = forSave([{ role: "assistant", content: "a", fileEdits: edits }]);
   assert.deepEqual(saved[0].fileEdits, edits);
   assert.deepEqual(fromSaved(saved[0]).fileEdits, edits);
+});
+
+test("forSave bounds saved file edits, keeping the most recent files", () => {
+  const big = "x".repeat(FILE_EDITS_SAVE_BUDGET - 100);
+  const messages = [
+    { role: "assistant" as const, content: "old", fileEdits: [{ name: "old.py", content: "y".repeat(FILE_EDITS_SAVE_BUDGET) }] },
+    { role: "assistant" as const, content: "new", fileEdits: [{ name: "new.py", content: big }] },
+  ];
+  const saved = forSave(messages);
+  assert.equal(saved[0].fileEdits, undefined);
+  assert.deepEqual(saved[1].fileEdits, [{ name: "new.py", content: big }]);
+  const total = saved.reduce(
+    (n, m) => n + (m.fileEdits ?? []).reduce((k, e) => k + e.name.length + e.content.length, 0),
+    0,
+  );
+  assert.ok(total <= FILE_EDITS_SAVE_BUDGET);
+});
+
+test("recentFileEdits keeps the newest files within a tight budget", () => {
+  const msgs = recentFileEdits(
+    [{ fileEdits: [{ name: "a", content: "12345" }, { name: "b", content: "6789" }] }],
+    8,
+  );
+  // "b" costs 5, "a" costs 6; only the newest fits.
+  assert.deepEqual(msgs[0].fileEdits, [{ name: "b", content: "6789" }]);
 });

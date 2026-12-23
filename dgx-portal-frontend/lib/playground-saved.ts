@@ -12,6 +12,14 @@ import type { ChatMsg, Conversation } from "./types";
  *  oldest images are no longer kept (the text, however, is). */
 export const IMAGES_SAVE_BUDGET = 1_500_000;
 
+/** Character budget for saved `fileEdits` across the conversation. Images
+ *  already take up to 1.5 M of the server's 2 M conversation cap; bounding
+ *  edits at 300 k keeps recent edited files while leaving room for the
+ *  message text, so a few large edit turns cannot make the server evict the
+ *  oldest turns. Older edits beyond the budget are dropped (the next edit
+ *  simply re-creates the file). */
+export const FILE_EDITS_SAVE_BUDGET = 300_000;
+
 /** Keeps images only on the most recent messages, within `max`
  *  images or `budget` characters. Text is never touched. */
 export function recentImages<M extends { images?: string[] }>(msgs: M[], max: number, budget = Infinity): M[] {
@@ -29,6 +37,31 @@ export function recentImages<M extends { images?: string[] }>(msgs: M[], max: nu
       remaining--;
     }
     out[i] = { ...out[i], images: guard.length ? guard : undefined };
+  }
+  return out;
+}
+
+type FileEditLike = { name: string; content: string };
+
+/** Keeps the most recent edited files within `budget` characters (name +
+ *  content), newest file first; older edits are dropped. Returns new objects,
+ *  never mutates the input. */
+export function recentFileEdits<
+  M extends { fileEdits?: FileEditLike[] },
+>(msgs: M[], budget = FILE_EDITS_SAVE_BUDGET): M[] {
+  let remaining = budget;
+  const out = [...msgs];
+  for (let i = out.length - 1; i >= 0; i--) {
+    const edits = out[i].fileEdits;
+    if (!edits?.length) continue;
+    const kept: FileEditLike[] = [];
+    for (let k = edits.length - 1; k >= 0; k--) {
+      const cost = edits[k].name.length + edits[k].content.length;
+      if (cost > remaining) continue;
+      kept.unshift(edits[k]);
+      remaining -= cost;
+    }
+    out[i] = { ...out[i], fileEdits: kept.length ? kept : undefined };
   }
   return out;
 }
@@ -55,12 +88,14 @@ export function fromSaved(m: Conversation["messages"][number]): ChatMsg {
 
 /** Messages as they are saved (flags, timings and images within the budget). */
 export function forSave(msgs: ChatMsg[]): Conversation["messages"] {
-  return recentImages(
-    msgs.map((m) => ({
-      role: m.role, content: m.content, hidden: m.hidden, reasoning: m.reasoning,
-      reasoningMs: m.reasoningMs, ts: m.ts,
-      truncated: m.truncated, isError: m.isError, pending: m.pending, images: m.images,
-      fileEdits: m.fileEdits,
-    })),
-    Infinity, IMAGES_SAVE_BUDGET);
+  return recentFileEdits(
+    recentImages(
+      msgs.map((m) => ({
+        role: m.role, content: m.content, hidden: m.hidden, reasoning: m.reasoning,
+        reasoningMs: m.reasoningMs, ts: m.ts,
+        truncated: m.truncated, isError: m.isError, pending: m.pending, images: m.images,
+        fileEdits: m.fileEdits,
+      })),
+      Infinity, IMAGES_SAVE_BUDGET),
+  );
 }

@@ -25,7 +25,9 @@
     présent), et les nouveaux messages conservent `ts` et `reasoningMs` dans
     le JSON des conversations, sans migration ni changement de schéma
     (anciens messages inchangés) ; les fichiers édités (`fileEdits`) sont
-    aussi conservés lors d’un enregistrement. Avec texte visible, le bouton Copier garde
+    aussi conservés lors d’un enregistrement, dans la limite d’un budget de
+    300 000 caractères (les édits les plus récents priment) pour ne pas
+    évincer les anciens tours. Avec texte visible, le bouton Copier garde
     le libellé visible comme nom accessible (WCAG 2.5.3) ; l’annonce
     « Copié » passe par l’unique région `aria-live`. 5 tests front et
     2 tests Rust ajoutés.

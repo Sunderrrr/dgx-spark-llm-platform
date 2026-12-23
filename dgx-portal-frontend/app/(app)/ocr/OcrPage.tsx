@@ -31,6 +31,7 @@ import {
 import { useCsrf } from "@/lib/useCsrf";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { streamOcr } from "@/lib/api";
+import { UNLIMITED_OCR_LINE_RE, ocrPreviewText } from "@/lib/ocr-preview";
 import { CopyButton } from "../_components/CopyButton";
 import { ModelRequestButton } from "../_components/ModelRequestButton";
 import { useT, useLocale } from "@/lib/i18n";
@@ -53,7 +54,8 @@ type OcrBlock = { label: string; coords: [number, number, number, number] | null
 //   textContent (never innerHTML): the result is therefore never injected
 //   as HTML into the page, just text, even if the model produces
 //   malformed or deliberately booby-trapped HTML (image containing "<script>…" text).
-const UNLIMITED_OCR_LINE_RE = /^(\S+)\s*\[\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\](.*)$/;
+// The history preview reads the same two formats through lib/ocr-preview.ts,
+// which is DOM-free so SSR and hydration render the same label.
 
 function parseUnlimitedOcrBlocks(raw: string): OcrBlock[] {
   return raw
@@ -72,9 +74,10 @@ function parseUnlimitedOcrBlocks(raw: string): OcrBlock[] {
 }
 
 function parseChandraBlocks(html: string): OcrBlock[] {
-  // SSR has no DOM: the page rendered from history data reaches this before the
-  // browser takes over, and `new DOMParser()` threw "DOMParser is not defined",
-  // turning /ocr into a 500 in production (found by a latency sweep, 2026-11-16).
+  // The result view is client-side; this guard keeps a render without a DOM
+  // safe (a server render before 2026-11-16 threw "DOMParser is not defined"
+  // and turned /ocr into a 500). History previews no longer come through here:
+  // they use the pure extractor in lib/ocr-preview.ts.
   if (typeof DOMParser === "undefined") return [];
   const doc = new DOMParser().parseFromString(html, "text/html");
   const nodes = Array.from(doc.body.querySelectorAll(":scope > div[data-bbox]"));
@@ -165,15 +168,6 @@ function ocrToMarkdown(raw: string, blocks: OcrBlock[]): string {
     return Array.from(doc.body.childNodes).map(nodeToMarkdown).join("").replace(/\n{3,}/g, "\n\n").trim();
   }
   return blocks.map((b) => b.text).filter(Boolean).join("\n\n");
-}
-
-/** Short preview for the history: readable text, never the raw HTML/coordinates. */
-function ocrPreviewText(raw: string): string {
-  return parseOcrBlocks(raw)
-    .map((b) => b.text)
-    .filter(Boolean)
-    .join(" ")
-    .slice(0, 80);
 }
 
 const LABEL_COLOR: Record<string, string> = {

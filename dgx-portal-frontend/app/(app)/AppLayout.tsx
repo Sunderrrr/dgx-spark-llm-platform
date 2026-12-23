@@ -501,7 +501,7 @@ export default function AppLayout({
                 <Button
                   label={t("Supprimer")}
                   variant="ghost"
-                  size="sm"
+                  size={isNarrow ? "lg" : "sm"}
                   isIconOnly
                   icon={<Icon icon={TrashIcon} size="sm" />}
                   onClick={() => deleteNotif(n.id)}

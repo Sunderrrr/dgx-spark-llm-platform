@@ -82,7 +82,10 @@ export function RankingTable({ data, rows, onOpen }: Props) {
 
   const columns: TableColumn<RankRow>[] = [
     {
-      key: "rank", header: t("Rang"), width: pixel(76),
+      // On phones the pinned Rank + Account block must leave room for a full
+      // scrolling column: 56 + 132 px at 320 px leaves 132 px visible (one
+      // column fits whole) instead of the 64 px a 256 px block left.
+      key: "rank", header: t("Rang"), width: pixel(isNarrow ? 56 : 76),
       renderCell: (r) => (
         <Text weight="bold" hasTabularNumbers color={r.is_unattributed ? "secondary" : undefined}>
           {r.rank ? MEDALS[r.rank] ?? String(r.rank) : "—"}
@@ -90,7 +93,8 @@ export function RankingTable({ data, rows, onOpen }: Props) {
       ),
     },
     {
-      key: "username", header: t(isGroup ? "Groupe" : "Compte"), width: proportional(3),
+      key: "username", header: t(isGroup ? "Groupe" : "Compte"),
+      width: proportional(3, isNarrow ? { minWidth: 120 } : undefined),
       renderCell: (r) => {
         const canOpen = !isGroup && !r.is_unattributed && r.username !== null && (r.is_me || data.is_admin);
         return (
@@ -126,7 +130,8 @@ export function RankingTable({ data, rows, onOpen }: Props) {
   ];
   if (!perRequest) {
     columns.push({
-      key: "share_pct", header: t("Part du total"), width: proportional(2),
+      key: "share_pct", header: t("Part du total"),
+      width: proportional(2, isNarrow ? { minWidth: 88 } : undefined),
       renderCell: (r) => (
         <VStack gap={1}>
           <Text hasTabularNumbers size="sm" color={r.is_unattributed ? "secondary" : undefined}>
@@ -139,7 +144,8 @@ export function RankingTable({ data, rows, onOpen }: Props) {
   }
   columns.push(
     {
-      key: "value", header: t(metricLabel(data.metric)), width: proportional(2), align: "end",
+      key: "value", header: t(metricLabel(data.metric)),
+      width: proportional(2, isNarrow ? { minWidth: 88 } : undefined), align: "end",
       renderCell: (r) => (
         <VStack gap={0} align="end">
           <Text weight="bold" hasTabularNumbers>{num(r.value, locale)}</Text>

@@ -766,17 +766,23 @@ dialog::backdrop {
      keep its natural width, so the 36 px attach button ended 7 px under the
      model selector at 320 px. Let that block take the row's remaining space
      instead — the selector truncates the model name (66 px at 320 px) and the
-     row keeps an 8 px gap. Stops at 480 px: above it the block keeps its
-     natural width and its right-aligned desktop/tablet position. */
+     row keeps an 8 px gap. `justify-content: flex-end` keeps the send button
+     at the right edge when the selector is short (Astryx's wrapper has no
+     justify-content of its own). Stops at 480 px: above it the block keeps
+     its natural width and its right-aligned desktop/tablet position. */
   @media (width < 480px) {
-    .astryx-chat-composer div:has(> .composer-model-select) { flex: 1 1 0; min-width: 0; }
+    .astryx-chat-composer div:has(> .composer-model-select) {
+      flex: 1 1 0;
+      min-width: 0;
+      justify-content: flex-end;
+    }
   }
 }
 /* Conversation history in fullscreen: HistoryDialog switches the Astryx
    Dialog to variant="fullscreen" on phones/tablets (< 1024 px) and on short
    viewports (< 500 px). The header and search field keep their height and the
    list fills what remains, so the 844×390 landscape dialog shows ~232 px of
-   rows instead of the 133 px the 75dvh cap left. Desktop keeps the 560 px
-   dialog and its existing .history-list height. */
+   rows instead of the 133 px the 75dvh cap left. Tall desktop viewports keep
+   the 560 px dialog and its existing .history-list height. */
 .history-dialog-full .history-dialog-body { flex: 1 1 auto; min-height: 0; }
 .history-dialog-full .history-list { flex: 1 1 auto; min-height: 0; height: auto; }

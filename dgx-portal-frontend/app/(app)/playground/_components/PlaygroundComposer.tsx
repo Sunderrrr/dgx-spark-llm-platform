@@ -233,21 +233,21 @@ export function PlaygroundComposer({
                 <Button
                   label={t("Modifier")}
                   variant="ghost"
-                  size="sm"
+                  size={isNarrow ? "lg" : "sm"}
                   icon={<Icon icon={PencilIcon} size="sm" />}
                   onClick={() => editQueued(i)}
                 />
                 <Button
                   label={t("Envoyer")}
                   variant="secondary"
-                  size="sm"
+                  size={isNarrow ? "lg" : "sm"}
                   icon={<Icon icon={PaperAirplaneIcon} size="sm" />}
                   onClick={() => sendQueuedNow(i)}
                 />
                 <Button
                   label={t("Retirer")}
                   variant="ghost"
-                  size="sm"
+                  size={isNarrow ? "lg" : "sm"}
                   isIconOnly
                   icon={<Icon icon={XMarkIcon} size="sm" />}
                   onClick={() => discardQueued(i)}

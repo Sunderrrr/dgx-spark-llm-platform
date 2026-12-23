@@ -20,22 +20,46 @@ cd "$ROOT" || exit 1
 . scripts/config.sh
 NAME=${1:-}
 [ -n "$NAME" ] || { echo "usage: $0 <catalogue-name>"; exit 2; }
-RT=$(grep -E '^RUNNER_TOKEN=' .env | cut -d= -f2-)
-VOL=$(docker inspect portal-rs -f '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Name}}{{end}}{{end}}')
-ROW=$(docker run --rm -v "$VOL":/data -v "$PWD:/src:ro" python:3.12-slim python3 -c "
-import sqlite3, json
-db = sqlite3.connect('/data/portal.db')
-r = list(db.execute('SELECT hf_model_id, vllm_args, engine FROM model_configs WHERE name=?', ('$NAME',)))
-print(json.dumps({'hf_model_id': r[0][0], 'vllm_args': r[0][1] or '', 'engine': r[0][2] or 'llamacpp'} if r else {}))
-")
-[ -n "$ROW" ] && [ "$ROW" != "{}" ] || { echo "« $NAME » is not in the catalogue"; exit 1; }
-BODY=$(python3 -c "
-import json
-row = json.loads('''$ROW''')
-print(json.dumps({'model_name': '$NAME', 'hf_model_id': row['hf_model_id'],
-                  'engine': row['engine'], 'vllm_args': row['vllm_args']}))")
+RT=$(grep -E '^RUNNER_TOKEN=' .env 2>/dev/null | cut -d= -f2-)
+[ -n "$RT" ] || { echo "✗ RUNNER_TOKEN is missing from .env" >&2; exit 1; }
+VOL=$(docker inspect portal-rs -f '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Name}}{{end}}{{end}}' 2>/dev/null)
+[ -n "$VOL" ] || { echo "✗ portal-rs data volume not found" >&2; exit 1; }
+
+# Build the launch body itself in the same Python that reads the row: the name
+# travels through the environment, the query is parameterized and json.dumps
+# escapes the arguments (a `--chat-template-kwargs` double quote no longer
+# breaks the payload). The row is never embedded in a Python string literal.
+BODY=$(docker run --rm -e NAME="$NAME" -v "$VOL":/data python:3.12-slim python3 -c '
+import json, os, sqlite3
+db = sqlite3.connect("/data/portal.db")
+row = db.execute("SELECT hf_model_id, vllm_args, engine FROM model_configs WHERE name = ?", (os.environ["NAME"],)).fetchone()
+if row is None:
+    raise SystemExit(3)
+hf_model_id, vllm_args, engine = row
+if not hf_model_id:
+    raise SystemExit(4)
+print(json.dumps({
+    "model_name": os.environ["NAME"],
+    "hf_model_id": hf_model_id,
+    "engine": engine or "llamacpp",
+    "vllm_args": vllm_args or "",
+}))
+' 2>/dev/null)
+body_rc=$?
+case "$body_rc" in
+  0) ;;
+  3) echo "✗ « $NAME » is not in the catalogue" >&2; exit 1 ;;
+  4) echo "✗ catalogue row « $NAME » has no hf_model_id" >&2; exit 1 ;;
+  *) echo "✗ could not read the catalogue row for « $NAME » (docker rc $body_rc)" >&2; exit 1 ;;
+esac
+[ -n "$BODY" ] || { echo "✗ empty launch body for « $NAME » — refusing to stop the served model" >&2; exit 1; }
+
 echo "· stopping the served model"
-curl -s -m 120 -X POST -H "Authorization: Bearer $RT" http://127.0.0.1:8001/stop >/dev/null
+stop_code=$(curl -s -m 120 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $RT" http://127.0.0.1:8001/stop)
+if [ "$stop_code" != 200 ]; then
+  echo "✗ the runner did not accept the stop (HTTP $stop_code) — nothing launched" >&2
+  exit 1
+fi
 # The driver releases the previous CUDA pool with a delay: launching immediately
 # fails with 'failed to fit params' even when MemAvailable reads 100+ GiB.
 for _ in $(seq 1 30); do
@@ -43,13 +67,26 @@ for _ in $(seq 1 30); do
   sleep 1
 done
 echo "· launching $NAME"
-curl -s -m 300 -X POST -H "Authorization: Bearer $RT" -H 'Content-Type: application/json' -d "$BODY" \
-  http://127.0.0.1:8001/launch | head -c 200; echo
+# Capture the HTTP code separately: a refusal (e.g. a 409 from the memory floor)
+# must stop here instead of polling for a model that was never launched.
+response=$(curl -s -m 300 -w $'\n%{http_code}' -X POST -H "Authorization: Bearer $RT" -H 'Content-Type: application/json' -d "$BODY" http://127.0.0.1:8001/launch)
+launch_code=${response##*$'\n'}
+launch_body=${response%$'\n'*}
+printf '%s' "$launch_body" | head -c 200; echo
+if [ "$launch_code" != 200 ]; then
+  echo "✗ the runner refused the launch (HTTP $launch_code)" >&2
+  exit 1
+fi
+s=""
 for _ in $(seq 1 40); do
-  s=$(curl -s -m 5 -H "Authorization: Bearer $RT" http://127.0.0.1:8001/status | python3 -c 'import json,sys;print(json.load(sys.stdin).get("status"))' 2>/dev/null)
+  s=$(curl -s -m 5 -H "Authorization: Bearer $RT" http://127.0.0.1:8001/status | python3 -c 'import json,sys;print(json.load(sys.stdin).get("status") or "")' 2>/dev/null)
   [ "$s" = running ] && break
-  [ "$s" = error ] && { echo "· the engine reported an error"; break; }
+  [ "$s" = error ] && break
   sleep 15
 done
 echo "· the runner now reports: $(curl -s -m 5 -H "Authorization: Bearer $RT" http://127.0.0.1:8001/status | head -c 160)"
+if [ "$s" != running ]; then
+  echo "✗ the model did not reach running (status: ${s:-unknown})" >&2
+  exit 1
+fi
 exec ./scripts/verify-launch.sh "$NAME"

@@ -163,17 +163,39 @@ repository actually uses, and what each needs:
 | **AES-256-GCM** (at rest) | `portal-rs/src/secretbox.rs`, backups | safe: Grover halves the key to 128 bits | none |
 | **scrypt** (passwords) | `portal-rs/src/auth.rs` | safe (memory-hard, Grover only halves) | none |
 | **SHA-256 / HMAC-SHA256** | sessions, CSRF, digests, `hf` | safe at 128 bits post-Grover | none |
-| **TLS 1.3 key exchange** | Traefik 3.8 (Go 1.27) → containers, and Cloudflare at the edge | **Shor breaks X25519/ECDHE**; Go 1.24+ and current browsers negotiate the hybrid **X25519MLKEM768** by default | verify the negotiated group end to end; Cloudflare's edge is already hybrid, the origin leg is Traefik's |
-| **RSA/ECDSA signatures** | OIDC `id_token` verification (`portal-rs/src/sso.rs`), WebAuthn passkeys (`webauthn.rs`) | **Shor breaks both** | provider-side: the IdP must publish ML-DSA keys and browsers must sign with them; nothing this repository can do alone |
+| **TLS 1.3 key exchange** | Traefik 3.8 (Go 1.27) → containers, and Cloudflare at the edge | **Shor breaks X25519/ECDHE**; Go 1.24+ and current browsers negotiate the hybrid **X25519MLKEM768** by default | verified end to end on 2026-12-23; no Traefik change needed, keep the classical fallback for old clients |
+| **RSA/ECDSA signatures** | OIDC `id_token` verification (`portal-rs/src/sso.rs`), WebAuthn passkeys (`webauthn.rs`) | **Shor breaks both** | provider-side: the IdP must publish ML-DSA keys and browsers must sign with them; public PQ certificates are not available yet (see below) |
 | **SSH keys** (operator) | not in the repository | Shor breaks Ed25519/RSA | operator-side, and out of scope here |
 
 `scripts/check-tls-pq.sh` reports what the public endpoint and the local OpenSSL
-actually negotiate, so the TLS row can be checked instead of assumed. Measured on
-2026-11-29: the host's OpenSSL is 3.0.13, which cannot even *offer* ML-KEM, so the
-handshake it negotiates is X25519 whatever the server supports — the script now
-says "inconclusive" instead of blaming the server. Traefik 3.8 is built with Go
-1.27, which enables the X25519MLKEM768 hybrid by default for TLS 1.3: the origin
-leg is ready, and the browser leg depends on Cloudflare, which has offered the
-hybrid since 2023. The check that means something is the one made from a browser. The
-signature rows are the real long-term work: they belong to the identity provider
-and to the WebAuthn stack, and a portal cannot outrun them.
+actually negotiate, so the TLS row can be checked instead of assumed. The host
+OpenSSL 3.0.13 cannot *offer* ML-KEM (it reports "inconclusive"); the decisive
+measurement uses a client with ML-KEM (OpenSSL ≥ 3.5 or Node ≥ 24.5). Measured
+on 2026-12-23 with Node 26.15.1 / OpenSSL 3.5.10:
+
+- visitor → Cloudflare edge: TLS 1.3 + `X25519MLKEM768`;
+- Cloudflare → Traefik origin: TLS 1.3 + `X25519MLKEM768` (Traefik 3.8.3 logs
+  `TLSCurve`; all sampled proxied-host requests were hybrid);
+- direct client → Traefik: TLS 1.3 + `X25519MLKEM768` when the client offers it,
+  classical `X25519` fallback otherwise (old clients keep working).
+
+No Traefik or Go change is needed: Traefik 3.8.3 is built with Go 1.27.5 and
+its defaults already include the hybrid groups. Setting `curvePreferences` or
+`minVersion: VersionTLS13` would *replace* those defaults and cut off TLS 1.2
+or clients without ML-KEM; do not do it while direct API clients may be old.
+
+**Post-quantum certificates** are the next step, separate from the key
+exchange: hybrid KEX protects confidentiality against harvest-now-decrypt-later,
+while authentication still uses RSA/ECDSA. As of 2026-12-23 no public PQ PKI is
+trusted by browsers and operating systems: Let's Encrypt exposes an MTC
+(Merkle Tree Certificate) profile only in staging, with a GA target of early
+February 2027 and no firm date; Cloudflare announced private ML-DSA Origin CA
+certificates for January 2027 and will reissue managed edge chains that contain
+P-256 CA keys as P-384 by 2027-01-15. Traefik 3.8.3 can serve a file-based
+X.509 ML-DSA certificate, but its ACME `keyType` has no ML-DSA option and
+neither Traefik nor Go 1.27 supports the MTC format yet. Plan: keep public
+certificates classical for now; re-check the edge chain after 2027-01-15; pilot
+a Cloudflare Origin CA ML-DSA certificate on the proxied portal host in January
+2027 — never on a directly accessed API host, since Origin CA is not publicly
+trusted; wait for Let's Encrypt MTC GA and Traefik/Go MTC support before
+expecting public PQ certificates.

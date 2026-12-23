@@ -18,12 +18,14 @@ account). A Support assistant can act on your behalf.
 
 - **Chat + reasoning** — streaming playground with adaptive thinking (visible
   collapsible reasoning), attachments, a live document panel, dictation.
-- **Image, video, OCR, voice** — generated from dedicated pages *and*
-  callable by the model as tools; each service is an on-demand sidecar that says
-  so when it isn't loaded instead of failing. All four are also **API models**
-  behind the user's own key (`image`, `video`, `dictation`, `voice`), so an
-  OpenAI-compatible client generates pictures, speech and video through the same
-  gateway as the chat (see [api.md](docs/api.md)).
+- **Image, video, OCR, voice** — generated from dedicated pages; image, video and
+  document reading are also callable by the model as tools (`generate_image`,
+  `generate_video`, `lire_document`), while dictation is a playground input. Each
+  service is an on-demand sidecar that says so when it isn't loaded instead of
+  failing. The media **API models** behind the user's own key are `image`,
+  `video`, `dictation` and `voice` (OCR is page/tool only, not an API model), so
+  an OpenAI-compatible client generates pictures, speech and video through the
+  same gateway as the chat (see [api.md](docs/api.md)).
 - **Web search** — on explicit request: SearXNG finds the links, crawl4ai reads
   the pages, every step shown live.
 - **Decisions** — a decision model (**LiquidAI d1-3B**, run as the `d1-decisions`
@@ -41,7 +43,8 @@ account). A Support assistant can act on your behalf.
 - **The Support assistant** — answers questions and acts on your account
   (create/revoke a key, request budget, request a model), with a confirmation
   button for anything impactful.
-- **Find or request a model** — live Hugging Face search with GB10-tested badges,
+- **Find or request a model** — live Hugging Face search with an optional GB10
+  filter and badges,
   admin-launched catalog, and a form to ask for a model or more tokens.
 - **Accounts and quotas** — sign in with SSO, LDAP or a local account (optional
   passkey 2FA); per-account token budgets, groups, blocking, and the session and
@@ -61,7 +64,8 @@ budgets to **LiteLLM**, the OpenAI-compatible gateway that serves the public API
 only on the loopback interface (`127.0.0.1:4001`). It keeps keys and spend logs
 in **PostgreSQL**.
 On the GPU, a systemd daemon (`vllm-runner`) starts and stops **one chat model**
-at a time (vLLM, llama.cpp, ds4 or exllamav3) and auto-resumes it after a crash
+at a time (vLLM host or Docker, llama.cpp, ds4, exllamav3, or the legacy `edge0`
+identifier) and auto-resumes it after a crash
 or reboot. OCR, video, image, voice and dictation run in **on-demand
 sidecars**, each on its own network: one 128 GB GPU cannot hold the chat model
 and several media models at once, so they start at first use and leave memory
@@ -69,8 +73,9 @@ when idle. Full diagram and component map: [docs/architecture.md](docs/architect
 
 ## How to deploy it
 
-Prerequisites: a DGX Spark (or any CUDA host), a reachable LDAP directory plus an
-OIDC provider, and outbound internet for pulling images and model weights.
+Prerequisites: a DGX Spark (or any CUDA host), an owner account (**local accounts
+work out of the box**; LDAP and OIDC are optional integrations), and outbound
+internet for pulling images and model weights.
 
 One-shot bootstrap — installs Docker, Python/pipx, vLLM, clones the repo,
 generates `.env`, installs the systemd units + firewall rules + media sidecar
@@ -103,14 +108,15 @@ go to **Admin**, and launch a model from the catalog. The detailed guide
 ./scripts/validate.sh     # run after EVERY modification
 ```
 
-One command, four groups: code gates (backend tests, frontend, types, lint,
-i18n, secrets, static analysis, English-only code, module size, vulnerable
-dependencies), the **running** service, the user journeys (login/SSO, chat,
-reasoning, image, web search, skills, conversations, export, admin, API keys,
-page sweep, page actions, security) with a sweep over the portal's routes, and
-health. Safe to run at any moment (no destructive action), time-bounded, 7–8
-minutes. A green test suite and a broken service have cohabited twice — this is
-the gate that catches it. Details and the engineering loop:
+One command, four groups and 35 checks: code gates (16 checks: backend tests,
+frontend, types, lint, i18n, secrets, static analysis, English-only code, module
+size, vulnerable dependencies, config files), the **running** service (2), the
+13 user journeys (login/SSO, chat, reasoning, image, web search, skills,
+conversations, export, admin, API keys, page sweep, page actions, security), and
+health & resources (4). Safe to run at any moment (no destructive action),
+time-bounded, ~10 minutes. A green test suite and a broken service have
+cohabited twice — this is the gate that catches it. Details and the engineering
+loop:
 [docs/development.md](docs/development.md).
 
 ## Documentation map

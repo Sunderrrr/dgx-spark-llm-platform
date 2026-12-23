@@ -36,20 +36,20 @@ table. Scale the ceremony to the risk.
 **`./scripts/validate.sh` runs after EVERY modification**, before anything is
 called done. It is the whole thing: code gates (the full backend suite, frontend,
 types, lint, i18n, secrets, static analysis, English-only code, module size,
-vulnerable dependencies), the running service, 14 journeys (login/SSO, chat,
+vulnerable dependencies, config files), the running service, 13 journeys (login/SSO, chat,
 reasoning, image, web search, skills, conversations, export, admin, API keys,
-page sweep, page actions, security, route coverage), and health.
+page sweep, page actions, security), and health & resources — 35 checks in all.
 
 It exists because a green test suite and a broken service cohabited twice: once
 when LiteLLM's entrypoint died on its own test while 724 tests passed, and once
 when a refactor broke SSO while the code was clean. Both were found by a user,
 not by the process. If a run fails, the fix is not « push anyway »: it is to fix,
-or to say out loud what is broken and why it is acceptable. A run takes 7–8
-minutes — that is the price of not being surprised.
+or to say out loud what is broken and why it is acceptable. A run takes about
+10 minutes (597 s measured 2026-12-23) — that is the price of not being surprised.
 
 Four groups, each with its own verdict:
 
-1. **Code gates** (15 checks, ~2 min — the script prints the count it actually ran):
+1. **Code gates** (16 checks, ~2 min — the script prints the count it actually ran):
    - backend suite, frontend tests, `tsc`, eslint with **zero warnings** (a
      deliberate exception is an `eslint-disable-next-line` with its reason).
    - i18n coverage (`scripts/check-i18n.py`).
@@ -69,9 +69,11 @@ Four groups, each with its own verdict:
 2. **Service in operation** — `scripts/smoke.sh` against the DEPLOYED service.
 3. **User journeys** in `tests/e2e/`: Playwright journeys that do what a user
    does (chat, reasoning, image, web search, skills, conversations, export,
-   admin, API keys + API domain, pages, actions, security — every protected
-   route refuses an anonymous visitor, session cookies are Secure/HttpOnly/
-   SameSite) plus the coverage of every route.
+   admin, API keys + API domain, pages, actions, security — `/metrics` and
+   `/internal/authcheck` refused publicly, CSRF-less POST refused, session
+   cookies Secure/HttpOnly/SameSite). There is no automatic route-coverage
+   sweep anymore: it was removed with Flask; new routes rely on review and the
+   journey that exercises them.
 4. **Health & resources** — memory, served model, disk, backup.
 
 Guarantees: safe to run **at any moment**, even while someone uses the platform
@@ -110,8 +112,9 @@ example values.
   `cd portal-rs && cargo test --locked` (all) or `cargo test <name>` (one test).
   `asr/server.py` is mounted READ-ONLY as `tests.asr_sidecar` (the script's "no
   volume" promise is "no DATA volume").
-- **Frontend**: `cd dgx-portal-frontend && npm test` (the playground parser unit
-  tests), `npx tsc --noEmit && npx eslint .` before committing UI changes.
+- **Frontend**: `cd dgx-portal-frontend && npm test` (15 files, 137 tests:
+  playground parser, OCR preview, ranking, pricing…), `npx tsc --noEmit &&
+  npx eslint .` before committing UI changes.
   Recurring foot-guns: duplicate i18n keys (`TS1117`), invalid Astryx `Badge`
   variants, `wrap="wrap"` is a *string* not a boolean.
 - **Pre-push gate**: `./scripts/pre-push-check.sh` — scans the diff for secrets,
@@ -120,8 +123,9 @@ example values.
   `pre-push` hook. Run it with **`< /dev/null`**: as a hook it reads the ref lines
   from stdin, so with stdin left open it blocks forever on `read` instead of
   running anything.
-- **CI** (`.github/workflows/ci.yml`) runs the backend tests + frontend
-  `tsc --noEmit` + eslint on every push/PR. A green check is the merge bar.
+- **CI** (`.github/workflows/ci.yml`, 9 jobs: version, secrets, backend,
+  runner-rs, frontend, python, images, static, dependencies) runs on every
+  push/PR; see [ci.md](ci.md). A green check is the merge bar.
 
 Shell traps that cost real time:
 
@@ -171,7 +175,7 @@ Shell traps that cost real time:
   holds for user routes too. `log_audit` must not be silent: a write failure goes
   to the error output.
 - **Pages are server-rendered with their data.** Each `app/(app)/**/page.tsx`
-  is a server component: it reads Flask as the visitor (`lib/server-api.ts`
+  is a server component: it reads portal-rs as the visitor (`lib/server-api.ts`
   `pageSeed`, cookie and client IP forwarded, 1.5 s budget) and hands a `Seed`
   to the client component next to it (`XxxPage.tsx`), which shows it at once
   and skips its own mount fetch (`lib/seed.ts` `useSeed` — a seed replayed by

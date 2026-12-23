@@ -3,8 +3,8 @@
 Day-to-day runbook: launching and stopping the model, the sidecars, what the
 dashboard numbers mean, and the host services around the stack. Traps and
 symptoms are in [troubleshooting](troubleshooting.md). The deeper operating guide
-kept on the machine ([`CLAUDE.md`](../CLAUDE.md)) carries the full measurement
-history.
+kept on the machine (`CLAUDE.md`, not published in this repository) carries the
+full measurement history.
 
 > **Golden rule: never stop or restart the served chat model without explicit
 > go-ahead.** A restart kills whatever is loading/serving with no warning.
@@ -93,13 +93,14 @@ bare repo id uses `-hf` (which can pick the wrong shard).
   have no home here either: Clef was retired on 2026-11-25 and the decision
   model is the d1 container now (see
   [the decision model](#the-decision-model)).
-- **`llamacpp`** uses `LLAMA_BIN` (env), which comes from `.env` and not from the
-  code default. It points at your llama-server build (the
-  TurboQuant fork, `bailingmoe3` + `deepseek4`). Both builds are dynamic
-  wrappers: each `build*/bin/` folder is self-contained, so you switch from one
-  to the other **by the symlink alone** — the path is resolved at each spawn, the
-  environment variable only at import. The TurboQuant binary is kept alongside as
-  `llama-server.fork-turboquant` (restore it if Ling-3.0 comes back).
+- **`llamacpp`** uses `LLAMA_BIN` from the runner's own environment file
+  (`/etc/vllm-runner/paths.env`, loaded by the unit), not from `.env` or the code
+  default. On this box it points at the upstream build
+  (`/root/llama-cpp-new/build/bin/llama-server`); the TurboQuant fork
+  (`bailingmoe3`/`deepseek4`) is still kept in its own `build*/bin/` folder for
+  those architectures. Both builds are dynamic wrappers and each folder is
+  self-contained, so you switch by the symlink alone — the path is resolved at
+  each spawn, the environment file only at import.
 - **Ling-3.0-flash (BailingMoeV3)**: custom arch, served via the TurboQuant
   fork. GGUF tensors are `ssm_f`/`ssm_a` (AtomicChat quant), not the upstream
   PR's `ssm_f_a`. Native 256k context. The GGUF under-declares `n_ctx_train`, so
@@ -257,15 +258,22 @@ bare repo id uses `-hf` (which can pick the wrong shard).
 **What the portal DISPLAYS as "input / output context" is computed, and the
 formula decides everything** (`ctx_split`, single source shared with LiteLLM):
 `input = --ctx-size − --n-predict` and `output = --n-predict`. Consequence:
-**changing `--ctx-size` alone is not enough** to get the advertised pair. State as
-of **2026-09-14**, "path D" chosen (4 PRIVATE 256k contexts, advertised 196608 /
-65536): `--ctx-size 1048576 --parallel 4 --n-predict 65536 --n-gpu-layers 999
---flash-attn on --rope-scaling none` → engine log `n_slots = 4, n_ctx_slot =
-262144, kv_unified = 'false'`, **109 GiB used, ~3 free**, **25.6 tok/s** solo
-(unchanged versus 26–28 tok/s unified: partitioning costs ONLY memory). Verified
-under real load: 4 simultaneous requests → 4 slots busy, ~13.7 tok/s each, ~55
-combined. Clients see `max_input_tokens` equal to the advertised input —
-**196608** today, the REAL limit of a prompt.
+**changing `--ctx-size` alone is not enough** to get the advertised pair.
+
+**Current configuration (2026-12-23, `nemochonk-nano-95b-a7b-unc-q4km`)**:
+`--ctx-size 2097152 --parallel 4 --n-predict 131072 --n-gpu-layers 999
+--flash-attn on --rope-scaling none --jinja --chat-template-file … --mmproj …`
+→ engine log `n_slots = 4, n_ctx_slot = 524288, kv_unified = 'false'`, f16 KV
+cache, vision enabled, **~111 GiB used, ~10 GiB free**, ~27 tok/s average on
+short prompts. Advertised pair: **393216 input / 131072 output**; clients see
+`max_input_tokens = 393216`, the REAL limit of a prompt.
+
+Historical reference — **2026-09-14, "path D"** on Qwen3.8-Flash-Next (4 private
+256k slots, advertised 196608 / 65536): `--ctx-size 1048576 --parallel 4
+--n-predict 65536 --n-gpu-layers 999 --flash-attn on --rope-scaling none` →
+`n_slots = 4, n_ctx_slot = 262144, kv_unified = 'false'`, 109 GiB used, ~3 free,
+25.6 tok/s solo; 4 simultaneous requests kept 4 slots busy (~13.7 tok/s each,
+~55 combined). The same arithmetic applies to the current 512k slots.
 
 A session's window is **shared** between its prompt and its generation
 (llama.cpp): announcing "X input + Y output" describes a convention, not two
@@ -378,58 +386,63 @@ Rules, all of them structural or measured:
    `noul` must come back as a probability. A 400 naming the model means the
    LiteLLM route is not registered; a 503 means the container is loading or down.
 
-**Images are not usable end to end yet.** The page offers up to four images
-(4 MB each) and the portal relays them to the engine directly (LiteLLM refuses
-image input on the System One routes), but the two sides do not agree: the page
-sends `files`, the d1 server reads `images`, and it hands the raw data URLs to
-the model, which expects decoded images. Measured 2026-11-28: `files` is silently
-ignored (the answer is the text-only one), `images` answers **500** (`'str'
-object has no attribute 'size'`). Treat the served model as **text-only** until
-that mapping is fixed.
+**Attachments are refused before any GPU work.** LiteLLM carries no image input
+on the System One routes, and the old bypass that relayed them directly to the
+engine was closed (it had no key, no spend row and no budget check). Any
+non-empty `files` or `images` field now answers **400**; the served decision
+model is **text-only** (see [api.md](api.md#decisions)).
 
 ## Concurrent sessions (the served chat model)
 
 The advertised contract is **per session**: `input = --ctx-size − --n-predict`,
-`output = --n-predict`. How many sessions coexist is `--parallel`, and the KV
-pool is `--kv-unified` + `--kv-unified-per-slot N`.
+`output = --n-predict`. How many sessions coexist is `--parallel`: with
+`--kv-unified` + `--kv-unified-per-slot N` they share one pool; without
+`--kv-unified`, `--ctx-size` is the TOTAL divided among the private slots.
 
-Current configuration (model `qwen38-40b-turbo-brilliance-q4`, 2026-11-14):
-`--ctx-size 1572864 --parallel 6 --kv-unified --kv-unified-per-slot 262144
---cache-type-k q4_0 --cache-type-v q4_0` → **6 sessions of 262 144**, 196 608 in
-/ 65 536 out each, ~35 GiB free, 7.0 tok/s, vision enabled (`--mmproj`).
+**Current configuration (2026-12-23, `nemochonk-nano-95b-a7b-unc-q4km`)**:
+`--ctx-size 2097152 --parallel 4 --n-predict 131072` → **4 private sessions of
+524 288**, 393 216 in / 131 072 out each, f16 KV cache, vision enabled, ~10 GiB
+free. That is below every media memory threshold (image 40 GiB, video 28, OCR
+20, voice 15, ASR 5): no media sidecar can start while the chat model holds the
+card, and the validation image journey reports NOT VALIDATED until memory is
+freed (stop the chat model or its sidecars first).
 
-Two measurements shape this. The replacement is a **dense 40B**: its KV cache
-costs ~125 KiB/token, so six 256k sessions would need 192 GiB of f16 cache and
-cannot exist on 121.6 GiB. Quantizing the cache (`q4_0` both sides) divides it by
-four, to ~48 GiB. On the previous model that would have been suicidal (the 2026-09
-measurement showed 0.2 tok/s with a quantized cache), but here decode stays at
-7.0 tok/s, so the trade is memory for nothing. Re-measure before copying this to
-another model.
+Historical measurement — **qwen38-40b, 2026-11-14**: `--ctx-size 1572864
+--parallel 6 --kv-unified --kv-unified-per-slot 262144 --cache-type-k q4_0
+--cache-type-v q4_0` gave 6 sessions of 262 144, 196 608 in / 65 536 out, ~35 GiB
+free, 7.0 tok/s. That model was a dense 40B whose KV cache costs ~125 KiB/token:
+six 256k sessions needed 192 GiB of f16 cache, while q4_0 divided it by four.
+On Flash-Next the same quantization had collapsed throughput to 0.2 tok/s; on
+that 40B it did not. Re-measure before copying either choice to another model.
 
-**Measured limit**: three sessions and the image/video sidecars do not fit
-together on 121.6 GiB. With `--parallel 3` the FLUX sidecar (~15 GB) drove the
-driver into `NV_ERR_NO_MEMORY` and the served model was killed (2026-10-29,
-18:34). The memory guard now refuses to start a sidecar rather than let that
-happen, and the portal answers `image_service_off` with the free memory. To have
-images AND video alongside chat, go back to `--parallel 2 --ctx-size 524288`.
+**Historical limit (qwen38-40b, 2026-10-29)**: three sessions and the image/video
+sidecars did not fit together on 121.6 GiB; with `--parallel 3` the FLUX sidecar
+(~15 GB) drove the driver into `NV_ERR_NO_MEMORY` and killed the served model.
+The memory guard now refuses to start a sidecar rather than let that happen, and
+the portal answers `image_service_off` with the free memory. At today's 4×512k
+NemoChonk (~10 GiB free), that guard refuses **every** media backend (image
+needs 40 GiB, video 28, OCR 20, voice 15, ASR 5); starting one requires freeing
+memory first, and stopping the chat model is a maintenance window, never silent.
 
 ## Media sidecars
 
-OCR, video, image, voice and dictation run in separate containers, each
-with its own docker network and GPU slice, started by the admin or at first use
-and **absent from memory when idle** (one GPU cannot hold the chat model and
-several media models at once). They are **never exposed as separate public UIs**:
-everything is streamed into the portal, and an unloaded page says so instead of
-failing.
+OCR, image, voice and dictation run in dedicated containers, each with its own
+docker network and GPU slice; **video** is served by ComfyUI on the host
+(systemd, with a relay socket for the portal). They start on first use or from
+Admin and are **absent from memory when idle** (one GPU cannot hold the chat
+model and several media models at once). They are **never exposed as separate
+public UIs**: everything is streamed into the portal, and an unloaded page says
+so instead of failing.
 
 - **Never put a `--memory` limit on a sidecar.** On unified memory a container
   memory cap *also caps GPU memory* and breaks CUDA model loading.
 - The **dictation ASR sidecar is on-demand**: auto-start on first use (memory
   guard ≥ 8 GiB on `MemAvailable`), 60 s start throttle, idle reaper stops it
-  after 10 min (file state in `/tmp/dgx-asr-ondemand`, safe across the 4
-  gunicorn workers), an admin start pins it for 1 h. After a reboot, an `asr`
-  brought back by `restart: unless-stopped` lives until the first dictation +
-  10 min idle.
+  after 10 min. The ASR service is a single FastAPI/uvicorn process; the reaper
+  is the portal's background job (`portal-rs/src/asr_reaper.rs`), sharing state
+  through `/tmp/dgx-asr-ondemand`. An admin start pins it for 1 h. After a
+  reboot, an `asr` brought back by `restart: unless-stopped` lives until the
+  first dictation + 10 min idle.
 - If a model launch OOMs, **stop a sidecar from Admin** — don't shrink the chat
   model's context. Media errors carry the actual free memory plus « arrête le
   modèle depuis Admin » for the same reason (MiMo holds ~100 of the 121.6 GiB,
@@ -580,14 +593,16 @@ are contracts, not decoration:
   Traefik. The only OBSERVED attribution is the **`dgx_inflight` callback**
   (`litellm/litellm_inflight.py`, mounted into the proxy): it records request
   openings/closings in `./runtime/inflight.db`, mounted read-only on the portal
-  side (`DGX_INFLIGHT_DB`). Rules not to "simplify": the **synchronous** hooks
-  are the only ones this LiteLLM version calls (an async-only class gets total
-  silence — table created, table empty, no error). `docker compose up -d` does
-  not reload a modified mounted file (use `restart`). It is SQLite because the
-  proxy image has no PostgreSQL driver. A write error never surfaces (it goes to
-  the proxy's error output). The **oldest** request of an account gives the
-  displayed age. Expired rows are swept after 2 h. A missing file falls back to
-  the previous behaviour.
+  side (`DGX_INFLIGHT_DB`). Rules not to "simplify": on the pinned LiteLLM
+  1.114.2, **opening** uses the synchronous `log_pre_api_call`, while
+  **closing** uses `async_log_success_event` / `async_log_failure_event` (the
+  async twins of the pre-call hook are still never called; measure on a
+  throwaway container before trusting a new pin — see the history in
+  `docker-compose.yml`). `docker compose up -d` does not reload a modified
+  mounted file (use `restart`). It is SQLite because the proxy image has no
+  PostgreSQL driver. A write error never surfaces (it goes to the proxy's error
+  output). The **oldest** request of an account gives the displayed age. Expired
+  rows are swept after 2 h. A missing file falls back to the previous behaviour.
 - **`vllm_health()` exposes `slots`** (llama.cpp `/slots`): busy sessions, age of
   the oldest one, and ingestion progress — the only description available DURING
   a request. `/slots` does not exist on vLLM (→ `None`, never 0). The age restarts
@@ -650,15 +665,14 @@ root** on the host (access to the docker socket + the 600 `.env`).
   database at startup → infra alert. Restoration: download the archive, then
   `docker cp` of the `.db`/SQL dump and `pg_restore`/`psql`.
 
-The nightly archive is **encrypted** (AES-256, see `docs/security.md`): it holds
-`.env` and `secrets/`, so it never leaves the box in clear. Restoring means
-decrypting first, with the passphrase from `BACKUP_PASSPHRASE` in `.env`:
-
-```bash
-gpg --batch --decrypt --passphrase-file <(grep '^BACKUP_PASSPHRASE=' .env | cut -d= -f2-) \
-    dgx-<stamp>.tar.gz.gpg | tar -xzf - -C /tmp/restore
-sha256sum -c dgx-<stamp>.tar.gz.gpg.sha256   # the sidecar sits next to the archive
-```
+The nightly archive is **encrypted** (AES-256 symmetric, GPG with iterated
+SHA-512 S2K and a sidecar SHA-256 digest; it holds `.env` and `secrets/`, so it
+never leaves the box in clear). Use `./scripts/restore-drill.sh [archive]` to
+decrypt and verify it: the script passes the passphrase to `gpg` without a TTY
+(`--pinentry-mode loopback --passphrase-fd 3`), checks the digest, untars the
+archive and runs `PRAGMA integrity_check` on the database copy. If you must
+decrypt by hand, use the same flags; the passphrase is `BACKUP_PASSPHRASE` in
+`.env`.
 
 Losing `BACKUP_PASSPHRASE` makes every archived secret unreadable; keep a copy
 with the database key, outside the machine.

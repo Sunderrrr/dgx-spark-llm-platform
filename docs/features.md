@@ -89,8 +89,8 @@ answers with a structured notice rather than a bare failure.
 
 | tool | what it does |
 |---|---|
-| `generer_image` | generates 1–4 images from a description, and upscales to **4K** (3840 px) like the Image page. One generation frame per image while they cook. |
-| `generer_video` | generates a short video (ComfyUI, MiniMax H3), the Video page's entry point; a 16/9 frame stands in until it lands. |
+| `generate_image` | generates 1–4 images from a description, and upscales to **4K** (3840 px) like the Image page. One generation frame per image while they cook. |
+| `generate_video` | generates a short video (ComfyUI, MiniMax H3), the Video page's entry point; a 16/9 frame stands in until it lands. |
 | `lire_document` | runs OCR on an attached scan/photo (Unlimited-OCR) and hands the extracted TEXT back to the model. |
 | `recherche_web` | turns a question into links (SearXNG), with the progress shown. |
 | `lire_pages` | reads the pages found — only URLs from the same search round, each re-checked public before the crawler sees them. |
@@ -154,13 +154,14 @@ probabilities, not prose. The page is not the playground: it has a state field
 
 Each answer shows the decision, its probabilities (highest first) and the
 confidence when the model provides one; the state and the questions are theirs to
-compose, and the default set shows the three types at once. An administrator
-starts or stops the engine from the same page (or Admin); the status line says
-whether it runs, on which port and how much memory is left. When the engine is
-not running, an explicit request is refused with that reason — the page never
-pretends the model answered.
+compose, and the default set shows the three types at once. The engine is managed
+by systemd (`sudo systemctl start|stop d1-decisions`); the page points to
+Admin ▸ Modèles, but those runner buttons are legacy and do not control the d1
+container. The status line says whether it runs, on which port and how much
+memory is left. When the engine is not running, an explicit request is refused
+with that reason — the page never pretends the model answered.
 
-The same model is on the API at **`clef-q4km`**, on `/v1/systemone` and
+The same model is on the API at **`d1-3b`**, on `/v1/systemone` and
 `/v1/decisions`, with the user's keys and budgets — see
 [api → decisions](api.md#decisions). It is not a chat model and has no chat
 endpoint.
@@ -185,8 +186,9 @@ graph, admins included.
   image; keeps your last 20 results.
 - **Video** — turn a text description, with or without a reference image, into a
   short video with synced audio (MiniMax H3); keeps your last 10 results.
-- **Image** — text-to-image; the backend runs 35 diffusion steps per image by
-  default (`IMAGE_STEPS`).
+- **Image** — text-to-image; steps/guidance come from the per-model
+  `image_configs` row (FLUX.2 Klein 4B: 4 steps, guidance 1.0), not from a global
+  default.
 - **Voice** — record a sample straight from your microphone (1 min max, with
   playback before you commit) or upload one, give it any text, and get that text
   read back in that voice (zero-shot, a few seconds per generation). The page
@@ -196,15 +198,18 @@ graph, admins included.
 
 All media pages show a clear empty state when their backend is not running,
 instead of letting you submit into a dead end — including the reason when it is
-memory: with three chat sessions resident (~28-32 GiB free) the guard refuses to
-start the FLUX sidecar and the page says so, with the free memory, rather than
-launching a load that would take the box down.
+memory: with NemoChonk at 4 × 512k, ~10 GiB are free, below every media memory
+threshold (image 40 GiB, video 28, OCR 20, voice 15, ASR 5), so no media sidecar
+can start until memory is freed. The page says so with the free memory instead
+of launching a load that would take the box down; the validation image journey
+stays NOT VALIDATED while that refusal is the honest answer.
 
-**Every media capability is also an API model**, behind the user's own key (see
-[api.md](api.md)): `image`, `dictation`, `voice`, and since 2026-10-29
-`video`, which speaks LiteLLM's `video_generation` mode (`POST /v1/videos`,
-`GET /v1/videos/{id}`, `GET /v1/videos/{id}/content`). The portal translates
-those three calls onto the same ComfyUI workflow the page uses.
+**The media API models** are `image`, `dictation`, `voice`, and since 2026-10-29
+`video`, behind the user's own key (see [api.md](api.md)); `video` speaks
+LiteLLM's `video_generation` mode (`POST /v1/videos`, `GET /v1/videos/{id}`,
+`GET /v1/videos/{id}/content`), and the portal translates those three calls onto
+the same ComfyUI workflow the page uses. OCR is a page and a model tool
+(`lire_document`), not an API model.
 
 ### Support assistant
 
@@ -408,8 +413,8 @@ bill: LiteLLM's own cost fields remain the token-budget unit (see
 
 ### Admin
 
-Launch/stop models, live vLLM logs, add/edit/remove catalog models (chat, OCR and
-voice), start/stop each sidecar independently of the chat model, set the default
+Launch/stop models, live vLLM logs, add/edit/remove catalog models (LLM, OCR,
+voice, image, video, decisions), start/stop each sidecar independently of the chat model, set the default
 budget, approve token/model requests, and a **maintenance mode** toggle that blocks
 non-admin traffic everywhere without stopping any backend. Per-user consumption is
 a **search box** — look up a single account to see its LiteLLM quota/spend plus its

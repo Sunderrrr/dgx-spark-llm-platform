@@ -90,7 +90,7 @@ OpenAI-shaped routes (`/v1/images/generations`, `/v1/audio/transcriptions`,
 `/v1/audio/speech`) and LiteLLM calls it as an `openai/...` model with
 `api_base: http://portal-rs:<PORTAL_RUST_PORT>/v1` (`5100` unless `.env` overrides it; the value is never written literally in a tracked file — the secret hooks compare against `.env`).
 
-**Why not pass-through endpoints.** LiteLLM 1.104.3 has them, and they
+**Why not pass-through endpoints.** The pinned LiteLLM (1.114.2, see `docker-compose.yml`) has them, and they
 authenticate the caller's key — but they also require
 `allowed_passthrough_routes` on the key, which answers *« This feature is only
 available for LiteLLM Enterprise users »* (measured). Registered models use the
@@ -271,6 +271,7 @@ all checked against the real routes):
   so 502 is banned for user-facing answers.
 - A key is required for everything through the gateway. Budgets are enforced by
   LiteLLM (**429** `ExceededBudget` past the cap).
+
 ### `gpt-5-dgx` — the alias that makes Kodus offer thinking
 
 Kodus (`kodustech/kodus-ai`) does **not** ask an endpoint what it can do: it maps the

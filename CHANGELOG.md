@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+- **Documentation alignée sur l’état réel du service (23/12/2026)** : README
+  (modèles API média vs outils, OCR hors API, LDAP/OIDC optionnels, 35 contrôles
+  de validation), operations (NemoChonk 4 × 512k, 393 216/131 072, `LLAMA_BIN`
+  dans `/etc/vllm-runner/paths.env`, hooks LiteLLM 1.114.2, restauration par
+  `restore-drill.sh`, refus des pièces jointes Décisions), configuration
+  (budget par défaut sans surcharge compose, `IMAGE_STEPS` par modèle,
+  `WEBUI_SECRET_KEY` legacy), features (outils `generate_image`/`generate_video`,
+  Décisions servies en `d1-3b`, démarrage systemd), SECURITY et security review
+  (`vllm-restrict` actif + `DGX-PERIMETER`, HSTS réel, plus de test de garde de
+  routes depuis Flask, cryptographie des sauvegardes), troubleshooting
+  (contexte NemoChonk, cache KV par modèle, ASR à la demande), migration Rust
+  (Traefik → `portal-rs`, outils de comparaison retirés), guide agent et CI.
+  Aucun changement de comportement.
 - **Captures d’écran de la galerie reprises en thème sombre (23/12/2026)** :
   `scripts/screenshots.py` a régénéré les captures publiques (Accueil,
   Playground, Support, Mémoire, Recherche de modèle, Demande de modèle, Admin)

@@ -3,7 +3,7 @@
 The known traps, in the order they bite: the GB10's unified memory, docker
 networking, and the model runner. Symptom first, cause second. For the full
 measurement history, the operating guide kept on the machine
-([`CLAUDE.md`](../CLAUDE.md)) is the reference.
+(`CLAUDE.md`, not published in this repository) is the reference.
 
 | Symptom | Jump to |
 |---|---|
@@ -92,9 +92,10 @@ Fixes in `vllm-runner-rs` and the units (do not undo):
   large-RSS process). Victim choice verified with `--dryrun`.
 
 The rest of the memory is consumed elsewhere (containers ~2.9 GiB including
-`qbittorrent-nox` 1.7, an idle whisper `asr` holding **2.1 GiB of GPU** for
-nothing (`restart=unless-stopped`, so it never frees itself), the web UI
-~1 GiB, the GNOME desktop). Act there before touching the context.
+`qbittorrent-nox` 1.7, the web UI ~1 GiB, the GNOME desktop). An idle dictation
+`asr` is stopped by the portal's 10-min reaper (on-demand); it only occupies
+GPU memory while in use (or during its pinned hour, after an admin start).
+Act there before touching the context.
 
 ## Docker networking
 
@@ -132,10 +133,9 @@ nothing (`restart=unless-stopped`, so it never frees itself), the web UI
   2026-10-29.
 - **Switching llama.cpp binaries does NOT need a restart**: `LLAMA_BIN` is a
   symlink resolved at each spawn (the env variable only at import). Each
-  `build*/bin/` folder is self-contained. On 2026-09-25 the path pointed for one
-  day at `build-v050/` (release v0.5.0, `7fe450e`, build 354), then went **back
-  to `build/` (0.3.0-dev, `b10793`)** the same evening on a measured A/B — see
-  the binary comparison below.
+  `build*/bin/` folder is self-contained. The live path is set in
+  `/etc/vllm-runner/paths.env` (currently `/root/llama-cpp-new/build/bin/llama-server`);
+  the 2026-09-25 A/B that chose the older dynamic build is kept below.
 - **`vllm_args` is allowlisted.** A flag absent from the allow-list is refused
   BEFORE the spawn, with the reason. Don't try to smuggle blocked flags — extend
   the allowlist deliberately if truly needed.
@@ -169,19 +169,19 @@ nothing (`restart=unless-stopped`, so it never frees itself), the web UI
   reserve is no longer smaller than the window, the cautious heuristic takes over
   (~174k/87k). And a session's window is shared between prompt and generation —
   you need X + Y ≤ the slot window.
-- **Do NOT quantize the KV cache.** Two measurements (2026-09-11 then 09-14, same
-  protocol, machine idle): `q4_0` drops throughput to **0.2 tok/s** against **34**
-  in f16 (~170×), and `q8_0` to **0.8** against 26–28 in f16. The cache does do
-  what it is asked (~31 KiB/token in f16, ~15 in q8_0): it is the DECODER that
-  re-reads it at every step and pays the quantized path. On this model the cache
-  memory is traded away through the window size, not through quantization.
-- **4 PARTITIONED 512k slots do not fit (measurement of 2026-09-14).**
-  Advertising "256k input + 256k output" per session requires 512k of window per
-  session, hence `--ctx-size 2097152 --parallel 4`: **115 GiB used, 5 free** for
-  2M tokens of quantized cache (+23 GiB for +1.5M tokens, ~15 KiB/token) — with
-  the 0.8 tok/s throughput above. In f16 the same setup would need ~143 GB,
-  beyond the 121.6 GiB usable: it **cannot** start. Each extra 256k per slot
-  costs ~8 GiB.
+- **Do NOT quantize Flash-Next's KV cache.** Two measurements (2026-09-11 then
+  09-14, same protocol, machine idle): `q4_0` drops throughput to **0.2 tok/s**
+  against **34** in f16 (~170×), and `q8_0` to **0.8** against 26–28 in f16. The
+  cache does do what it is asked (~31 KiB/token in f16, ~15 in q8_0): it is the
+  DECODER that re-reads it at every step and pays the quantized path. Do not
+  generalize the result: qwen38-40b later ran `q4_0` at 7.0 tok/s (2026-11-14),
+  and the current NemoChonk runs f16; re-measure per model.
+- **4 partitioned 512k slots: model-dependent.** On Flash-Next (2026-09-14), 2M
+  tokens of quantized cache used 115 GiB with ~5 GiB free (and ~0.8 tok/s);
+  f16 was estimated beyond 121.6 GiB. The current NemoChonk holds **4 × 512k in
+  f16** at ~111 GiB used / ~10 GiB free (393216 in / 131072 out, 2026-12-23),
+  because its KV cache per token is smaller. Always measure the new model's KV
+  cost; do not carry the 143 GB estimate across architectures.
 
 ### The binary question (v0.5.0 vs 0.3.0-dev)
 

@@ -81,7 +81,7 @@ checked; what ships as *behaviour* is checked where it runs.
   `vulnerability.versions.patched`, not under `advisory`. Reading the wrong key
   marked everything "no fix", a gate that could never fail.
 - **Concurrency** groups cancel superseded runs per ref, except for
-  `hardware.yml` (never two at once — the journeys stop and restart the served
+  `hardware.yml` (never two at once — its journeys stop and restart the served
   model) and `release.yml` (a tag must not race its own publication).
 - **Every job has a `timeout-minutes`.** The default is 6 hours: a hung
   `docker build` or a cargo lock waits silently.

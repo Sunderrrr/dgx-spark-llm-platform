@@ -128,11 +128,7 @@ pub(crate) async fn apply_group_quota(state: &AppState, username: &str) {
     if sqlx::query_scalar::<_, i64>("SELECT 1 FROM budget_grants WHERE username=? AND expires_at > ?").bind(username).bind(now).fetch_optional(pool).await.ok().flatten().is_some() {
         return;
     }
-    let target = match (quota, previous) {
-        (Some(q), _) => q,
-        (None, Some(_)) => default_budget(state).await, // left its quota group(s)
-        (None, None) => return,
-    };
+    let Some(target) = next_group_quota(quota, previous, default_budget(state).await) else { return };
     if previous == Some(target) {
         return;
     }
@@ -144,15 +140,34 @@ pub(crate) async fn apply_group_quota(state: &AppState, username: &str) {
     let _ = sqlx::query("UPDATE user_sources SET budget_auto=? WHERE username=?").bind(quota.map(|_| target)).bind(username).execute(pool).await;
 }
 
+/// Marker stored in `user_sources.budget_auto` while an account is an admin:
+/// « uncapped by role, re-apply the normal quota if the role is lost ». NULL
+/// would make a demoted admin with no remaining quota group hit the
+/// `(None, None)` branch and stay unlimited forever.
+const AUTO_UNLIMITED: f64 = -1.0;
+
+/// The cap `apply_group_quota` should write: the group quota, else the default
+/// when the account previously carried a tracked cap (including a demoted
+/// admin, whose marker is [`AUTO_UNLIMITED`]), else nothing.
+fn next_group_quota(quota: Option<f64>, previous: Option<f64>, default: f64) -> Option<f64> {
+    match (quota, previous) {
+        (Some(q), _) => Some(q),
+        (None, Some(_)) => Some(default),
+        (None, None) => None,
+    }
+}
+
 /// Admins are uncapped: clear their LiteLLM envelope and every portal quota
-/// override (manual cap, automatic quota, active grant). `false` means the
-/// envelope was not cleared (LiteLLM unreachable) — callers keep their state
-/// and retry on the next pass instead of pretending success.
+/// override (manual cap, active grant), leaving [`AUTO_UNLIMITED`] as the
+/// marker that a normal quota must be recomputed on demotion. `false` means
+/// the envelope was not cleared (LiteLLM lookup/update failed) — callers keep
+/// their state and retry on the next pass instead of pretending success.
 async fn clear_admin_quota(pool: &SqlitePool, username: &str) -> bool {
     if !super::admin_routes::clear_envelope(username).await {
         return false;
     }
-    let _ = sqlx::query("UPDATE user_sources SET budget_manual=0, budget_auto=NULL WHERE username=?")
+    let _ = sqlx::query("UPDATE user_sources SET budget_manual=0, budget_auto=? WHERE username=?")
+        .bind(AUTO_UNLIMITED)
         .bind(username)
         .execute(pool)
         .await;
@@ -426,6 +441,16 @@ mod tests {
     fn admin_flag_change_resyncs_members_with_overrides() {
         assert_eq!(local_members_filter(true), "WHERE group_name=?");
         assert_eq!(local_members_filter(false), "WHERE group_name=? AND max_budget IS NULL");
+    }
+
+    #[test]
+    fn demoted_admin_falls_back_to_group_or_default_quota() {
+        let default = 200_000_000.0;
+        assert_eq!(next_group_quota(None, Some(AUTO_UNLIMITED), default), Some(default));
+        assert_eq!(next_group_quota(Some(50_000_000.0), Some(AUTO_UNLIMITED), default), Some(50_000_000.0));
+        assert_eq!(next_group_quota(None, Some(200_000_000.0), default), Some(default));
+        assert_eq!(next_group_quota(None, None, default), None);
+        assert_eq!(next_group_quota(Some(50_000_000.0), None, default), Some(50_000_000.0));
     }
 
     #[test]

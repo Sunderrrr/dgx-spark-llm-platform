@@ -552,6 +552,7 @@ pub async fn activity(pool: Option<&PgPool>, period: &str, username: Option<&str
     if let (Some(pool), Some(since)) = (pool, since) {
         let umap = spend::key_user_map(pool).await;
         let local = "((\"startTime\" AT TIME ZONE 'UTC') AT TIME ZONE $1)";
+        // Static SQL fragments only; the display zone and instant are bound.
         let sql = format!(
             "SELECT d::text, h, api_key, n, t::bigint FROM (\
              SELECT ({local})::date AS d, EXTRACT(HOUR FROM {local})::int AS h, api_key, COUNT(*) AS n, \
@@ -560,7 +561,7 @@ pub async fn activity(pool: Option<&PgPool>, period: &str, username: Option<&str
              GROUP BY 1, 2, api_key) s"
         );
         let rows: Vec<(String, i32, Option<String>, i64, Option<i64>)> =
-            sqlx::query_as(&sql).bind(&tz).bind(&since).fetch_all(pool).await.unwrap_or_default();
+            sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(&tz).bind(&since).fetch_all(pool).await.unwrap_or_default();
         for (d, hour, api_key, n, tokens) in rows {
             if api_key.as_deref().is_some_and(|k| spend::NON_USER_KEYS.contains(&k)) {
                 continue;
@@ -758,6 +759,7 @@ pub async fn user_detail(db: &Database, pool: Option<&PgPool>, username: &str, p
     // The materialized CTE extracts the cache counts once per row; `pr` is the
     // regular input clamped per SpendLogs row (see ranking_inner).
     let (cache_read_sql, cache_creation_sql) = spend_cache_sql();
+    // `spend_cache_sql` returns SQL built from fixed JSON paths; values are bound.
     let sql = format!(
         "WITH raw AS MATERIALIZED (\
          SELECT ((\"startTime\" AT TIME ZONE 'UTC') AT TIME ZONE $1)::date AS d, model_group, model, \
@@ -775,7 +777,7 @@ pub async fn user_detail(db: &Database, pool: Option<&PgPool>, username: &str, p
         creation = cache_creation_sql,
     );
     let rows: Result<Vec<DetailRow>, _> =
-        sqlx::query_as(&sql).bind(&tz).bind(&keys).bind(days as i32).fetch_all(pool).await;
+        sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(&tz).bind(&keys).bind(days as i32).fetch_all(pool).await;
     let Ok(rows) = rows else { return out };
     let mut per_model: Vec<(String, [i64; 3])> = Vec::new();
     let mut per_day: HashMap<String, [i64; 3]> = HashMap::new();

@@ -20,6 +20,8 @@ pub fn row_dict(r: &sqlx::sqlite::SqliteRow) -> Value {
     Value::Object(m)
 }
 
-pub async fn rows(pool: &sqlx::SqlitePool, sql: &str) -> Result<Vec<Value>, sqlx::Error> {
+/// `sql` is `&'static str` on purpose: every caller passes a fixed statement,
+/// and the type keeps dynamic SQL out of this generic row-to-JSON helper.
+pub async fn rows(pool: &sqlx::SqlitePool, sql: &'static str) -> Result<Vec<Value>, sqlx::Error> {
     Ok(sqlx::query(sql).fetch_all(pool).await?.iter().map(row_dict).collect())
 }

@@ -21,7 +21,8 @@ pub async fn counters(db_url: &str) -> anyhow::Result<String> {
     let conv: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM conversations").fetch_one(&mut c).await?;
     let mut jobs = 0i64;
     for t in ["image_jobs", "video_jobs"] {
-        jobs += sqlx::query_scalar::<_, i64>(&format!("SELECT COUNT(*) FROM {t}")).fetch_one(&mut c).await?;
+        // `t` comes from the literal list above, never from input.
+        jobs += sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {t}"))).fetch_one(&mut c).await?;
     }
     Ok(format!("{conv} {jobs}"))
 }
@@ -29,14 +30,14 @@ pub async fn counters(db_url: &str) -> anyhow::Result<String> {
 /// The SMTP settings as a JSON object of the keys present.
 pub async fn smtp(db_url: &str) -> anyhow::Result<String> {
     let mut c = connect(db_url).await?;
-    let marks = vec!["?"; SMTP_KEYS.len()].join(",");
-    let sql = format!("SELECT key, value FROM settings WHERE key IN ({marks})");
-    let mut q = sqlx::query(&sql);
+    let mut q = sqlx::QueryBuilder::<sqlx::Sqlite>::new("SELECT key, value FROM settings WHERE key IN (");
+    let mut sep = q.separated(", ");
     for k in SMTP_KEYS {
-        q = q.bind(k);
+        sep.push_bind(k);
     }
+    sep.push_unseparated(")");
     let mut out = serde_json::Map::new();
-    for row in q.fetch_all(&mut c).await? {
+    for row in q.build().fetch_all(&mut c).await? {
         let k: String = row.try_get(0)?;
         let v: Option<String> = row.try_get(1).ok();
         out.insert(k, v.map(serde_json::Value::String).unwrap_or(serde_json::Value::Null));

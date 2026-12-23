@@ -189,12 +189,13 @@ async fn seal_secrets(db_url: &str, seal: bool, only: Option<&str>) -> i32 {
         eprintln!("PORTAL_DB_KEY is not set or unusable: nothing sealed");
         return 1;
     };
+    // Identifier pairs are compile-time literals; values are bound.
     for (table, column) in [("api_keys", "key_value"), ("mcp_servers", "auth_header")] {
         if only.is_some_and(|o| o != table) {
             continue;
         }
         let rows: Vec<(i64, String)> =
-            match sqlx::query_as(&format!("SELECT rowid, {column} FROM {table} WHERE {column} != ''"))
+            match sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT rowid, {column} FROM {table} WHERE {column} != ''")))
                 .fetch_all(&pool)
                 .await
             {
@@ -218,7 +219,7 @@ async fn seal_secrets(db_url: &str, seal: bool, only: Option<&str>) -> i32 {
                 failed += 1;
                 continue;
             }
-            match sqlx::query(&format!("UPDATE {table} SET {column} = ? WHERE rowid = ?"))
+            match sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE {table} SET {column} = ? WHERE rowid = ?")))
                 .bind(&new_value)
                 .bind(rowid)
                 .execute(&pool)

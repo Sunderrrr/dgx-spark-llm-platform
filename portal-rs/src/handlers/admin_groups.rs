@@ -33,9 +33,11 @@ pub(crate) struct Local {
     pub max_budget: Option<f64>,
 }
 
-pub(crate) async fn locals(pool: &SqlitePool, filter: &str, arg: Option<&str>) -> Vec<Local> {
+pub(crate) async fn locals(pool: &SqlitePool, filter: &'static str, arg: Option<&str>) -> Vec<Local> {
+    // `filter` is a compile-time SQL fragment from this module's fixed set;
+    // `arg` is bound.
     let sql = format!("SELECT username, is_admin, group_name, CAST(max_budget AS REAL) FROM local_users {filter}");
-    let mut q = sqlx::query_as::<_, (String, Option<i64>, Option<String>, Option<f64>)>(&sql);
+    let mut q = sqlx::query_as::<_, (String, Option<i64>, Option<String>, Option<f64>)>(sqlx::AssertSqlSafe(sql));
     if let Some(a) = arg {
         q = q.bind(a);
     }

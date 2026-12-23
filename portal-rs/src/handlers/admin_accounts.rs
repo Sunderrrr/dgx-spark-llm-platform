@@ -95,7 +95,8 @@ pub async fn admin_users_create(State(state): State<AppState>, headers: HeaderMa
     // their keys (audit run-5, medium). The directory is authoritative for its own
     // names; moving one to a local account is a deliberate migration, not a create.
     for table in ["user_sources", "sso_identities"] {
-        let taken = sqlx::query_scalar::<_, i64>(&format!("SELECT 1 FROM {table} WHERE username=?"))
+        // Literal table names only; the username is bound.
+        let taken = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!("SELECT 1 FROM {table} WHERE username=?")))
             .bind(&username)
             .fetch_optional(pool)
             .await
@@ -260,8 +261,10 @@ pub async fn admin_users_update(State(state): State<AppState>, Path(uid): Path<S
         vals.push(if f.is_empty() { Value::Null } else { json!(f) });
     }
     if !sets.is_empty() {
+        // `sets` holds only the literal column assignments above; every value is
+        // bound separately below.
         let sql = format!("UPDATE local_users SET {} WHERE id=?", sets.join(", "));
-        let mut q = sqlx::query(&sql);
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
         for v in &vals {
             q = match v {
                 Value::Null => q.bind(None::<String>),
@@ -329,8 +332,9 @@ pub async fn admin_users_update(State(state): State<AppState>, Path(uid): Path<S
     }
 }
 
-async fn count(pool: &SqlitePool, table: &str, username: &str) -> i64 {
-    sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table} WHERE username=?")).bind(username).fetch_one(pool).await.unwrap_or(0)
+async fn count(pool: &SqlitePool, table: &'static str, username: &str) -> i64 {
+    // `table` is compile-time constant at every call site; the username is bound.
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table} WHERE username=?"))).bind(username).fetch_one(pool).await.unwrap_or(0)
 }
 
 /// `count_data(username)`: what a deletion will take, shown before confirming.
@@ -361,7 +365,8 @@ pub(crate) async fn count_data(pool: &SqlitePool, username: &str) -> serde_json:
 async fn purge_data(pool: &SqlitePool, username: &str) -> u64 {
     let mut total = 0;
     for t in PURGED_TABLES {
-        if let Ok(r) = sqlx::query(&format!("DELETE FROM {t} WHERE username=?")).bind(username).execute(pool).await {
+        // Table names come from the fixed `PURGED_TABLES` list; the username is bound.
+        if let Ok(r) = sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {t} WHERE username=?"))).bind(username).execute(pool).await {
             total += r.rows_affected();
         }
     }

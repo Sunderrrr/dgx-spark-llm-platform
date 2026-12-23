@@ -13,7 +13,9 @@ tokio = { version = "1", features = ["full"] }
 tokio-util = { version = "0.7", features = ["io"] }
 tokio-stream = "0.1"
 serde_json = { version = "1.0", features = ["preserve_order"] }
-sqlx = { version = "0.8", features = ["runtime-tokio", "tls-rustls", "sqlite", "postgres", "chrono"] }
+# 0.9.1: first release admitting libsqlite3-sys 0.40 (RUSTSEC-2026-0459); 0.9's
+# optional MySQL `rsa` feature no longer pins rsa 0.9 (RUSTSEC-2023-0071).
+sqlx = { version = "0.9.1", features = ["runtime-tokio", "tls-rustls", "sqlite", "postgres", "chrono"] }
 tracing = "0.1"
 tracing-subscriber = "0.3"
 reqwest = { version = "0.12", features = ["json", "stream", "multipart"] }

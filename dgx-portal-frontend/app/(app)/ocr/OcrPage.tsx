@@ -31,7 +31,7 @@ import {
 import { useCsrf } from "@/lib/useCsrf";
 import { useIsNarrow } from "@/lib/useIsNarrow";
 import { streamOcr } from "@/lib/api";
-import { UNLIMITED_OCR_LINE_RE, ocrPreviewText } from "@/lib/ocr-preview";
+import { UNLIMITED_OCR_LINE_RE, isChandraHtml, ocrPreviewText } from "@/lib/ocr-preview";
 import { CopyButton } from "../_components/CopyButton";
 import { ModelRequestButton } from "../_components/ModelRequestButton";
 import { useT, useLocale } from "@/lib/i18n";
@@ -97,7 +97,7 @@ function parseChandraBlocks(html: string): OcrBlock[] {
 
 function parseOcrBlocks(raw: string): OcrBlock[] {
   if (!raw) return [];
-  return raw.includes("data-bbox=") ? parseChandraBlocks(raw) : parseUnlimitedOcrBlocks(raw);
+  return isChandraHtml(raw) ? parseChandraBlocks(raw) : parseUnlimitedOcrBlocks(raw);
 }
 
 // ── chandra HTML → Markdown ───────────────────────────────────────────────
@@ -160,7 +160,7 @@ function nodeToMarkdown(node: Node): string {
  *  or plain text for line-by-line models (Unlimited-OCR). */
 function ocrToMarkdown(raw: string, blocks: OcrBlock[]): string {
   if (!raw) return "";
-  if (raw.includes("data-bbox=")) {
+  if (isChandraHtml(raw)) {
     if (typeof DOMParser === "undefined") {
       return blocks.map((b) => b.text).filter(Boolean).join("\n\n");
     }

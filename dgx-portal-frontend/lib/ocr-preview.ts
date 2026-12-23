@@ -212,6 +212,11 @@ export function decodeHtmlEntities(text: string): string {
 
 const HTML_TAG_RE = /<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)((?:"[^"]*"|'[^']*'|[^'">])*)>/y;
 const ATTR_RE = /([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+// A preview only needs the first few words. Bounding a tag scan and the
+// per-block capture keeps malformed or truncated OCR output linear: a lone
+// "<" with no ">" used to rescan the rest of the string on every iteration.
+const MAX_TAG_LENGTH = 4096;
+const MAX_BLOCK_CAPTURE = 4096;
 
 const VOID_TAGS = new Set([
   "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
@@ -261,11 +266,12 @@ export function extractChandraBlockTexts(html: string): string[] {
 
   const atTopLevel = () => stack.every((entry) => STRUCTURAL_TAGS.has(entry.tag));
   const appendText = (raw: string) => {
-    if (!raw || currentBlock === null) return;
-    capture += decodeHtmlEntities(raw);
+    if (!raw || currentBlock === null || capture.length >= MAX_BLOCK_CAPTURE) return;
+    const room = MAX_BLOCK_CAPTURE - capture.length;
+    capture += decodeHtmlEntities(raw.length > room ? raw.slice(0, room) : raw);
   };
   const appendSeparator = () => {
-    if (currentBlock !== null) capture += " ";
+    if (currentBlock !== null && capture.length < MAX_BLOCK_CAPTURE) capture += " ";
   };
   const finishBlock = (index: number) => {
     blocks[index] = normalizePreviewText(capture);
@@ -294,6 +300,14 @@ export function extractChandraBlockTexts(html: string): string[] {
       if (end < 0) break;
       i = end + 1;
       continue;
+    }
+
+    // A tag needs a closing ">"; if there is none, or it is implausibly far
+    // away, the rest is malformed text — append it once and stop scanning.
+    const gt = html.indexOf(">", lt + 1);
+    if (gt < 0 || gt - lt > MAX_TAG_LENGTH) {
+      appendText(html.slice(lt));
+      break;
     }
 
     HTML_TAG_RE.lastIndex = lt;
@@ -371,8 +385,11 @@ export function extractUnlimitedOcrTexts(raw: string): string[] {
   return texts;
 }
 
-function isChandraHtml(raw: string): boolean {
-  return raw.includes("data-bbox=") || /<div\b[^>]*\bdata-bbox\b/i.test(raw);
+/** True when the raw OCR result carries Chandra blocks (`<div data-bbox …>`),
+ *  with or without an equals sign, in any attribute order/case. Shared with
+ *  the full result renderer so preview and result agree on the format. */
+export function isChandraHtml(raw: string): boolean {
+  return /<div\b[^>]*\bdata-bbox\b/i.test(raw);
 }
 
 function joinPreviewTexts(texts: readonly string[]): string {

@@ -11,8 +11,11 @@
     Les blocs Chandra (coordonnées, superposition, copie Markdown) et le
     format texte ligne par ligne restent inchangés ; 10 tests unitaires
     couvrent entités, accents, multi-lignes, texte brut, troncature et
-    balises malformées. Le balayage de pages attend désormais la
-    stabilisation de l’hydratation avant de contrôler les erreurs React.
+    balises malformées. Le parseur borne les balises et la capture pour rester
+    linéaire sur une sortie tronquée ou malformée, et la détection des blocs
+    Chandra est partagée avec le rendu du résultat. Le balayage de pages attend
+    désormais la stabilisation de l’hydratation avant de contrôler les erreurs
+    React.
   - **Conversations rechargées** : un raisonnement terminé dont la durée est
     inconnue (conversations antérieures) affiche « Thought » / « Réflexion
     terminée » au lieu de « Thinking » ; « Thinking… N s » reste réservé au
@@ -21,7 +24,8 @@
     messages rechargés retrouvent leurs boutons (horodatage seulement si `ts`
     présent), et les nouveaux messages conservent `ts` et `reasoningMs` dans
     le JSON des conversations, sans migration ni changement de schéma
-    (anciens messages inchangés). Avec texte visible, le bouton Copier garde
+    (anciens messages inchangés) ; les fichiers édités (`fileEdits`) sont
+    aussi conservés lors d’un enregistrement. Avec texte visible, le bouton Copier garde
     le libellé visible comme nom accessible (WCAG 2.5.3) ; l’annonce
     « Copié » passe par l’unique région `aria-live`. 5 tests front et
     2 tests Rust ajoutés.

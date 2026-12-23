@@ -313,7 +313,7 @@ export function ThreadMessage({
                   ) : undefined;
                   // Leave the metadata row out of the DOM when it would render
                   // nothing: ChatMessageBubble would still reserve its gap.
-                  const hasMetadata = !isThinking && (!!footer || !!m.ts || !!m.isError);
+                  const hasMetadata = !isThinking && (!!footer || m.ts != null || !!m.isError);
                   return (
                   <ChatMessage key={i} sender={m.role}>
                     <ChatMessageBubble
@@ -330,7 +330,7 @@ export function ThreadMessage({
                       metadata={
                         hasMetadata ? (
                           <ChatMessageMetadata
-                            timestamp={m.ts ? <ClientTimestamp value={m.ts} format="time" /> : undefined}
+                            timestamp={m.ts != null ? <ClientTimestamp value={m.ts} format="time" /> : undefined}
                             status={m.isError ? "error" : undefined}
                             footer={footer}
                           />

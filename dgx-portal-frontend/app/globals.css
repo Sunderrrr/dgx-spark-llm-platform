@@ -824,7 +824,8 @@ dialog::backdrop {
 
   /* Astryx segments are 20 px (sm) or 24 px (md) tall; the ranking's controls
      (Period, Metric, Accounts/Groups, activity Scope and Map period) meet the
-     32 px target. The container and its selection lens grow to 40 px. */
+     32 px target. The container and its selection lens grow around them
+     (36-40 px depending on the control). */
   .ranking-segmented button[role="radio"] { min-height: var(--size-element-md); }
 
   /* Phone widths: 12 px item padding needed 335 px in English and 343 px in

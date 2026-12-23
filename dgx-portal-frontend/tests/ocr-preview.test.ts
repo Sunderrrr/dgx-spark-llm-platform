@@ -52,6 +52,25 @@ test("HTML entities, accents and non-breaking spaces are decoded and normalised"
   assert.equal(decodeHtmlEntities("&#X20AC; &toString; &constructor;"), "€ &toString; &constructor;");
 });
 
+test("malformed or truncated OCR output stays linear and previewable", () => {
+  const started = Date.now();
+  // No closing ">" anywhere: the parser must stop instead of rescanning the
+  // tail on every "<" (the original quadratic case, ~216 ms for 32 KB).
+  const noClose = '<div data-bbox="1 2 3 4">' + "x<y ".repeat(8000);
+  assert.ok(ocrPreviewText(noClose).startsWith("x<y"));
+  // A huge unfinished tag must not be scanned to the end either.
+  const hugeTag = '<div data-bbox="1 2 3 4"><a ' + "b ".repeat(16000);
+  const hugePreview = ocrPreviewText(hugeTag);
+  assert.ok(hugePreview.startsWith("<a"));
+  assert.ok(hugePreview.length <= 80);
+  // Plain text that merely mentions the attribute is not Chandra HTML.
+  assert.equal(
+    ocrPreviewText("Text [1, 2, 3, 4]the data-bbox= attribute"),
+    "the data-bbox= attribute",
+  );
+  assert.ok(Date.now() - started < 500, "malformed preview should not scan quadratically");
+});
+
 test("inline formatting stays glued together; block tags and <br> separate words", () => {
   assert.equal(ocrPreviewText('<div data-bbox="1 2 3 4"><b>Fact</b>ure</div>'), "Facture");
   assert.equal(

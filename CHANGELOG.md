@@ -2,6 +2,33 @@
 
 ## [Unreleased]
 
+- **Retour de copie, états IA et graphique d’usage accessibles (23/12/2026)** :
+  - **Copie → coche unifiée** : tous les boutons « Copier » applicatifs passent
+    par `CopyButton` — bascule icône copie → coche pendant 1,4 s dans un
+    emplacement fixe (aucun saut de mise en page), libellé accessible
+    « Copié » et annonce polie unique ; l’échec conserve le toast ou la
+    bannière existants. Les toasts de succès redondants de FileCard, LogsPanel
+    et KeysContent sont retirés.
+  - **États « en cours » → « terminé »** : la rotation des verbes de
+    `ThinkingIndicator` et le passage « Réflexion en cours… N s » →
+    « A réfléchi N s » de `ReasoningBlock` s’échangent en fondu/glissement
+    court (largeur du verbe stabilisée par un gabarit, pastille repliée en
+    douceur), sans toucher à l’orbe, à la vague de lettres ni au repli
+    automatique. Les badges de la barre latérale (demandes en attente, file
+    admin, notifications) font un léger pop à chaque hausse au-dessus de
+    l’état initial, pas sur un poll inchangé.
+  - **Accueil — graphique d’utilisation accessible** : le graphique « Mon
+    utilisation — aujourd’hui » expose un curseur unique au survol, au toucher
+    et au clavier (flèches, Home/End, Échap) avec croix et infobulle HTML
+    positionnée au-dessus ou à côté du point (heure et tokens localisés,
+    bornée aux bords dès 320 px) ; une seule tabulation, anneau de focus
+    visible, résumé, consignes, table horaire masquée et annonces `aria-live`
+    pour les lecteurs d’écran. Le rendu au repos et les thèmes sombre/clair
+    restent inchangés ; seule une courte apparition de l’infobulle est animée,
+    coupée sous `prefers-reduced-motion`. Sans nouvelle dépendance ; la
+    géométrie et la navigation pures sont couvertes par 18 tests.
+  - `prefers-reduced-motion` est respecté partout ; 28 tests unitaires
+    ajoutés (copie, états, badges, échange de libellés, graphique).
 - **Confidentialité (dépôt public)** : retrait d’un chemin local personnel cité
   dans un commentaire de `ReasoningBlock.tsx` (captures de référence désormais
   mentionnées comme conservées hors dépôt) ; aucun autre chemin personnel ni

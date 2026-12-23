@@ -81,6 +81,8 @@ export const dictSupport: Record<string, string> = {
   "Compte": "Account",
   "Part du total": "Share of total",
   "Tendance": "Trend",
+  "Faites défiler le tableau horizontalement pour voir toutes les colonnes.":
+    "Scroll the table horizontally to see all the columns.",
   "Activité sur la période": "Activity over the period",
   "Évolution": "Change",
   "Évolution vs {p}": "Change vs {p}",

@@ -233,21 +233,21 @@ export function PlaygroundComposer({
                 <Button
                   label={t("Modifier")}
                   variant="ghost"
-                  size="sm"
+                  size={isNarrow ? "lg" : "sm"}
                   icon={<Icon icon={PencilIcon} size="sm" />}
                   onClick={() => editQueued(i)}
                 />
                 <Button
                   label={t("Envoyer")}
                   variant="secondary"
-                  size="sm"
+                  size={isNarrow ? "lg" : "sm"}
                   icon={<Icon icon={PaperAirplaneIcon} size="sm" />}
                   onClick={() => sendQueuedNow(i)}
                 />
                 <Button
                   label={t("Retirer")}
                   variant="ghost"
-                  size="sm"
+                  size={isNarrow ? "lg" : "sm"}
                   isIconOnly
                   icon={<Icon icon={XMarkIcon} size="sm" />}
                   onClick={() => discardQueued(i)}
@@ -339,7 +339,7 @@ export function PlaygroundComposer({
           <Button
             label={modelVision[model] ? t("Joindre un fichier ou une image") : t("Joindre un fichier")}
             variant="ghost"
-            size="sm"
+            size={isNarrow ? "lg" : "sm"}
             isIconOnly
             icon={<Icon icon={PaperClipIcon} size="sm" />}
             onClick={() => fileInputRef.current?.click()}
@@ -351,6 +351,7 @@ export function PlaygroundComposer({
               label={t("Modèle")}
               isLabelHidden
               size="sm"
+              controlClassName="touch-target-selector"
               placeholder={t("Aucun modèle actif")}
               options={runningModels}
               value={model}
@@ -445,7 +446,7 @@ export function PlaygroundComposer({
           <Button
             label={t("Snippets")}
             variant="ghost"
-            size="sm"
+            size={isNarrow ? (hasMessages ? "lg" : "md") : "sm"}
             isIconOnly={isNarrow && hasMessages}
             tooltip={isNarrow && hasMessages ? t("Snippets") : undefined}
             icon={<Icon icon={BookmarkIcon} size="sm" />}
@@ -454,7 +455,7 @@ export function PlaygroundComposer({
           <Button
             label={t("Compétences")}
             variant="ghost"
-            size="sm"
+            size={isNarrow ? (hasMessages ? "lg" : "md") : "sm"}
             isIconOnly={isNarrow && hasMessages}
             tooltip={isNarrow && hasMessages ? t("Compétences") : undefined}
             icon={<Icon icon={BoltIcon} size="sm" />}

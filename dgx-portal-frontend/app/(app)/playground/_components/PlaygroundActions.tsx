@@ -64,6 +64,9 @@ export function PlaygroundActions({
 }: PlaygroundActionsProps) {
   const t = useT();
   const isNarrow = useIsNarrow();
+  // Phones and tablets get 36 px icon targets (the audit measured 28 px);
+  // desktop keeps the compact header.
+  const actionSize = isNarrow ? "lg" : "sm";
   // Three actions stay in sight (new, history, settings); the occasional ones
   // go behind « ⋯ » with a LABEL each — five bare icons side by side (export,
   // share, auto-title, summary, context) could not be told apart.
@@ -104,7 +107,7 @@ export function PlaygroundActions({
       <Button
         label={t("Nouvelle conversation")}
         variant="secondary"
-        size="sm"
+        size={actionSize}
         isIconOnly={isNarrow}
         tooltip={isNarrow ? t("Nouvelle conversation") : undefined}
         icon={<Icon icon={PlusIcon} size="sm" />}
@@ -118,7 +121,7 @@ export function PlaygroundActions({
         <Button
           label={`${t("Fichiers")} (${fileCount})`}
           variant="secondary"
-          size="sm"
+          size={actionSize}
           isIconOnly={isNarrow}
           tooltip={isNarrow ? `${t("Fichiers")} (${fileCount})` : undefined}
           icon={<Icon icon={FolderIcon} size="sm" />}
@@ -128,7 +131,7 @@ export function PlaygroundActions({
       <Button
         label={t("Historique")}
         variant="secondary"
-        size="sm"
+        size={actionSize}
         isIconOnly={isNarrow}
         tooltip={isNarrow ? t("Historique") : undefined}
         icon={<Icon icon={ClockIcon} size="sm" />}
@@ -139,13 +142,13 @@ export function PlaygroundActions({
       <Button
         label={t("Réglages")}
         variant="secondary"
-        size="sm"
+        size={actionSize}
         icon={<Icon icon={Cog6ToothIcon} size="sm" />}
         isIconOnly
         tooltip={t("Réglages")}
         onClick={(e) => toggleSettings(e.currentTarget)}
       />
-      <MoreMenu label={t("Plus d'actions")} variant="secondary" size="sm" items={more} />
+      <MoreMenu label={t("Plus d'actions")} variant="secondary" size={actionSize} items={more} />
     </HStack>
   );
 }

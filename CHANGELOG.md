@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+- **Suivi de l’audit responsive — classement, cibles tactiles, historique
+  (23/12/2026)** : deuxième passe sur les constats non bloquants du 22/12,
+  sans nouvelle dépendance :
+  - **Classement** : sous 1024 px, les colonnes Rang et Compte restent
+    collantes pendant le défilement horizontal via le plugin Astryx
+    `useTableStickyColumns` (en-tête et lignes, offsets calculés sur les
+    largeurs réelles, survol/séparateurs/ombre conservés, fond accordé à
+    `--color-background-surface` en thème sombre) ; largeurs resserrées sous
+    1024 px (56 px + 120 px mini) pour laisser 132 px visibles à 320 px ; un
+    indice de défilement FR/EN n’apparaît que si le tableau déborde vraiment.
+  - **Cibles tactiles** : boutons icône portés à 36 px (en-tête Playground,
+    fermeture d’onglet, actions de l’historique, trombone, Snippets/Compétences,
+    pied du tiroir, fermeture des Réglages, suppression de notification,
+    actions d’un message en attente) et déclencheurs de `Selector` à 32 px
+    (modèle du composeur, métrique/modèle du classement, section des Réglages,
+    persona du playground, tâche de la recherche) sous 1024 px ; la ligne
+    d’outils du composeur tient à 320 px (écart de 8 px entre trombone et
+    sélecteur, bouton d’envoi aligné à droite).
+  - **Historique** : dialogue plein écran sur téléphone/tablette et fenêtres
+    courtes (< 500 px), liste dimensionnée sur l’espace restant (paysage
+    844×390 : ~232 px au lieu de 133 px), actions 36 px, stacking des lignes
+    inchangé ; les fenêtres desktop hautes gardent le dialogue de 560 px.
 - **Retour de copie, états IA et graphique d’usage accessibles (23/12/2026)** :
   - **Copie → coche unifiée** : tous les boutons « Copier » applicatifs passent
     par `CopyButton` — bascule icône copie → coche pendant 1,4 s dans un

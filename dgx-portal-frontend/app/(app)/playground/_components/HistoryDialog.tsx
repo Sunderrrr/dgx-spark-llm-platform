@@ -4,6 +4,7 @@
 // end. Extracted VERBATIM from app/(app)/playground/page.tsx (plain props, no
 // behaviour change) — the page keeps the list computation and the mutations.
 
+import { useEffect, useState } from "react";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { VStack, HStack, StackItem } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
@@ -50,6 +51,23 @@ export type HistoryDialogProps = {
   deleteConversation: (id: string) => void;
 };
 
+/** True when the viewport is shorter than 500 px (phone landscape, short
+ *  desktop windows). Under that height the dialog's default 75dvh cap leaves
+ *  ~1.5 rows of history; the fullscreen variant gives the list the remaining
+ *  space instead. SSR-safe like `useIsNarrow`: starts false, corrects on mount. */
+const SHORT_VIEWPORT_QUERY = "(height < 500px)";
+function useIsShortViewport(): boolean {
+  const [short, setShort] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia(SHORT_VIEWPORT_QUERY);
+    const update = () => setShort(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
+  return short;
+}
+
 export function HistoryDialog({
   historyOpen,
   setHistoryOpen,
@@ -74,15 +92,30 @@ export function HistoryDialog({
 }: HistoryDialogProps) {
   const t = useT();
   const isNarrow = useIsNarrow();
+  const isShort = useIsShortViewport();
+  // Fullscreen on phones/tablets (the shell's mobile breakpoint) and on any
+  // short viewport: the header and search stay put, the list takes whatever
+  // height remains (see `.history-dialog-full` in globals.css). Desktop keeps
+  // the 560 px dialog. `isNarrow` still drives the row stacking below.
+  const fullscreen = isNarrow || isShort;
+  // The audit measured 28 px icon actions in the history rows; 36 px on
+  // narrow screens, unchanged on desktop.
+  const actionSize = isNarrow ? "lg" : "sm";
   return (
-          <Dialog isOpen={historyOpen} onOpenChange={(o) => { if (!o) setHistoryOpen(false); }} width={560}>
+          <Dialog
+            isOpen={historyOpen}
+            onOpenChange={(o) => { if (!o) setHistoryOpen(false); }}
+            variant={fullscreen ? "fullscreen" : "standard"}
+            width={fullscreen ? undefined : 560}
+            className={fullscreen ? "history-dialog-full" : undefined}
+          >
             <DialogHeader
               title={t("Historique")}
               subtitle={`${count} ${t("conversations")}`}
               hasDivider
               onOpenChange={(o) => { if (!o) setHistoryOpen(false); }}
             />
-            <VStack padding={3} gap={2}>
+            <VStack padding={3} gap={2} className="history-dialog-body">
               <TextInput
                 label={t("Rechercher")}
                 isLabelHidden
@@ -109,8 +142,8 @@ export function HistoryDialog({
                           onEnter={() => commitRename(conv.id)}
                         />
                       </StackItem>
-                      <Button label={t("Valider")} variant="ghost" size="sm" isIconOnly icon={<Icon icon={CheckIcon} size="sm" />} onClick={() => commitRename(conv.id)} />
-                      <Button label={t("Annuler")} variant="ghost" size="sm" isIconOnly icon={<Icon icon={XMarkIcon} size="sm" />} onClick={() => setRenamingId(null)} />
+                      <Button label={t("Valider")} variant="ghost" size={actionSize} isIconOnly icon={<Icon icon={CheckIcon} size="sm" />} onClick={() => commitRename(conv.id)} />
+                      <Button label={t("Annuler")} variant="ghost" size={actionSize} isIconOnly icon={<Icon icon={XMarkIcon} size="sm" />} onClick={() => setRenamingId(null)} />
                     </HStack>
                   ) : (
                     <HStack key={conv.id} gap={2} vAlign="center" wrap={isNarrow ? "wrap" : "nowrap"}>
@@ -134,7 +167,7 @@ export function HistoryDialog({
                       <Button
                         label={pinnedIds.includes(conv.id) ? t("Désépingler") : t("Épingler")}
                         variant="ghost"
-                        size="sm"
+                        size={actionSize}
                         isIconOnly
                         icon={<Icon icon={pinnedIds.includes(conv.id) ? StarSolidIcon : StarIcon} size="sm" color={pinnedIds.includes(conv.id) ? "accent" : "inherit"} />}
                         onClick={() => togglePinned(conv.id)}
@@ -142,7 +175,7 @@ export function HistoryDialog({
                       <Button
                         label={t("Renommer")}
                         variant="ghost"
-                        size="sm"
+                        size={actionSize}
                         isIconOnly
                         icon={<Icon icon={PencilIcon} size="sm" />}
                         onClick={() => startRename(conv.id, conv.title)}
@@ -150,7 +183,7 @@ export function HistoryDialog({
                       <Button
                         label={t("Exporter JSON")}
                         variant="ghost"
-                        size="sm"
+                        size={actionSize}
                         isIconOnly
                         icon={<Icon icon={ClipboardDocumentIcon} size="sm" />}
                         onClick={() => exportConversation({ title: conv.title || t("Conversation"), model: conv.model || "", messages: conv.messages, id: conv.id, omittedMessages: conv.omittedMessages }, "json")}
@@ -158,7 +191,7 @@ export function HistoryDialog({
                       <Button
                         label={t("Partager")}
                         variant="ghost"
-                        size="sm"
+                        size={actionSize}
                         isIconOnly
                         icon={<Icon icon={LinkIcon} size="sm" />}
                         onClick={() => shareConversation(conv.id)}
@@ -166,7 +199,7 @@ export function HistoryDialog({
                       <Button
                         label={t("Supprimer")}
                         variant="ghost"
-                        size="sm"
+                        size={actionSize}
                         isIconOnly
                         icon={<Icon icon={TrashIcon} size="sm" />}
                         onClick={() => deleteConversation(conv.id)}

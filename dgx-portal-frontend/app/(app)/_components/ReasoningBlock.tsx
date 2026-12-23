@@ -18,7 +18,9 @@
  * line carries a pulsing dot and a running timer (« Réflexion en
  * cours… 12 s »); at the first word of the answer the timer stops on the
  * real duration and the block collapses on its own. It is that collapse,
- * timer frozen, that says « he is writing now ».
+ * timer frozen, that says « he is writing now ». A reloaded conversation
+ * that predates the stored duration keeps a finished label without a
+ * number (« Réflexion terminée » / « Thought »), never the running one.
  */
 import { useEffect, useRef, useState } from "react";
 import { Collapsible } from "@astryxdesign/core/Collapsible";
@@ -81,7 +83,7 @@ export function ReasoningBlock({
   const duration = isStreaming ? elapsed : (ms ?? 0);
   const seconds = reasoningSeconds(duration);
   const label = reasoningHeaderLabel(isStreaming, seconds, t);
-  const labelPhase = reasoningHeaderPhase(isStreaming, seconds);
+  const labelPhase = reasoningHeaderPhase(isStreaming);
   const block = (
     <Collapsible
       isOpen={open}

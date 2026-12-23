@@ -1,4 +1,4 @@
-/* Copy feedback — the pure state machine behind CopyButton.
+/* Copy feedback — the pure rules behind CopyButton.
  *
  * A copy button briefly shows its check (COPY_FEEDBACK_MS) after a successful
  * write and then returns to its copy icon. `copyText` is asynchronous, so a
@@ -6,7 +6,11 @@
  * request id, and answers or timers from an older request are ignored. That
  * keeps a slow first write from clearing the feedback of a newer one.
  *
- * No React and no DOM here: the reducer is unit-tested by `npm test`. */
+ * Also the accessible name (WCAG 2.5.3): a button that keeps its visible word
+ * keeps it as its accessible name; one with no visible word announces the
+ * confirmation in its name too.
+ *
+ * No React and no DOM here: both rules are unit-tested by `npm test`. */
 
 /** How long the copy → check confirmation stays on screen. */
 export const COPY_FEEDBACK_MS = 1400;
@@ -54,4 +58,28 @@ export function reduceCopyFeedback(state: CopyFeedbackState, event: CopyFeedback
 
 export function isCopyFeedbackActive(state: CopyFeedbackState): boolean {
   return state.status === "copied";
+}
+
+/** The accessible name of a CopyButton, given what it shows.
+ *
+ *  WCAG 2.5.3 (Label in Name): when the visible text is « Copier », the
+ *  accessible name must contain that text. The word stays on screen during
+ *  the confirmation (only the icon flips), so `keepsVisibleLabel` pins the
+ *  accessible name to `restLabel` and the polite live region carries the
+ *  « Copié » announcement. A control with no visible word (icon-only, or the
+ *  text-only variant where the check replaces the label) has nothing to
+ *  contradict and exposes `doneLabel` while the confirmation shows. */
+export function copyButtonAccessibleName({
+  keepsVisibleLabel,
+  copied,
+  restLabel,
+  doneLabel,
+}: {
+  keepsVisibleLabel: boolean;
+  copied: boolean;
+  restLabel: string;
+  doneLabel: string;
+}): string {
+  if (keepsVisibleLabel) return restLabel;
+  return copied ? doneLabel : restLabel;
 }

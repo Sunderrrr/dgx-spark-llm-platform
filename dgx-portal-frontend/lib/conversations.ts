@@ -22,6 +22,10 @@ type ApiConversation = {
     truncated?: boolean;
     pending?: boolean;
     reasoning?: string;
+    // Kept like `reasoning`: a reloaded answer keeps its measured duration
+    // and its timestamp (older saved rows simply lack both).
+    reasoningMs?: number;
+    ts?: number;
     images?: string[];
     fileEdits?: { name: string; content: string }[];
   }[];

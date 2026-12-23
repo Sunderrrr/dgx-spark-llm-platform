@@ -2,6 +2,47 @@
 
 ## [Unreleased]
 
+- **Suite de l’audit final — OCR, messages rechargés, classement (23/12/2026)** :
+  - **OCR — fin de l’erreur d’hydratation React sur `/ocr`** : l’aperçu des
+    entrées de l’historique est extrait par un parseur HTML pur et sans DOM
+    (`lib/ocr-preview.ts`) au lieu de dépendre de `DOMParser` ; serveur et
+    navigateur rendent le même libellé (`Facture 2026-117 : total 482,50 EUR`
+    au lieu de `(vide)`), ce qui supprime l’erreur React #418 systématique.
+    Les blocs Chandra (coordonnées, superposition, copie Markdown) et le
+    format texte ligne par ligne restent inchangés ; 10 tests unitaires
+    couvrent entités, accents, multi-lignes, texte brut, troncature et
+    balises malformées. Le parseur borne les balises et la capture pour rester
+    linéaire sur une sortie tronquée ou malformée, et la détection des blocs
+    Chandra est partagée avec le rendu du résultat. Le balayage de pages attend
+    désormais la stabilisation de l’hydratation avant de contrôler les erreurs
+    React.
+  - **Conversations rechargées** : un raisonnement terminé dont la durée est
+    inconnue (conversations antérieures) affiche « Thought » / « Réflexion
+    terminée » au lieu de « Thinking » ; « Thinking… N s » reste réservé au
+    streaming et « Thought for N s » s’affiche dès que la durée est mesurée.
+    Copier, Éditer et Régénérer ne dépendent plus de l’horodatage : les
+    messages rechargés retrouvent leurs boutons (horodatage seulement si `ts`
+    présent), et les nouveaux messages conservent `ts` et `reasoningMs` dans
+    le JSON des conversations, sans migration ni changement de schéma
+    (anciens messages inchangés) ; les fichiers édités (`fileEdits`) sont
+    aussi conservés lors d’un enregistrement, dans la limite d’un budget de
+    300 000 caractères (les édits les plus récents priment) pour ne pas
+    évincer les anciens tours. Avec texte visible, le bouton Copier garde
+    le libellé visible comme nom accessible (WCAG 2.5.3) ; l’annonce
+    « Copié » passe par l’unique région `aria-live`. 5 tests front et
+    2 tests Rust ajoutés.
+  - **Lisibilité du classement sous 1024 px** : sous 360 px, le contrôle de
+    période devient un `Selector` (déclencheur 32 px, cinq options complètes) ;
+    à 360 px et plus, les cinq libellés tiennent grâce à un padding d’item
+    réduit sous 480 px ; tous les segmentés du classement passent à 32 px de
+    haut sous 1024 px (desktop : 24 px). Colonnes collantes : en-tête
+    « Rank »/« Rang » entier (colonne 68 px), cellule Compte portée à 140 px
+    (avatar du compte courant masqué sous 768 px pour que nom et badge
+    restent entiers), métrique en colonne fixe 112 px avec `white-space:
+    nowrap` (9 chiffres sur une ligne ; à partir de 10 chiffres, format
+    compact localisé). Le bloc collant de 208 px laisse 112 px visibles à
+    320 px, dont la colonne « Part du total » entière ; desktop et 768 px
+    restent inchangés (6 colonnes, et 7 en admin, tiennent à 768 px).
 - **Suivi de l’audit responsive — classement, cibles tactiles, historique
   (23/12/2026)** : deuxième passe sur les constats non bloquants du 22/12,
   sans nouvelle dépendance :

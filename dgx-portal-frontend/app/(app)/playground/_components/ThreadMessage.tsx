@@ -250,6 +250,70 @@ export function ThreadMessage({
                   const streamingDoc =
                     streamingThis && m.role === "assistant" && m.content.length > 0 && !isNarrow &&
                     isDocTask(messages[i - 1]?.content ?? "");
+                  // Message footer: stats when measured, Copy, and Regenerate.
+                  // It no longer hangs on `m.ts`: a reloaded conversation has
+                  // no timestamp unless the server kept one, and its Copy /
+                  // Edit / Regenerate buttons used to disappear with it. The
+                  // timestamp itself is still rendered only when known.
+                  const statsText =
+                    streamingThis && liveStats
+                      ? // During the stream: counted on the SSE deltas, hence « ~ ».
+                        // An automatic resume is announced: otherwise the answer
+                        // seems to come out of nowhere.
+                        (resume
+                          ? `${t("Reprise automatique")} ${resume}/${MAX_AUTO_RESUMES} · `
+                          : "") + `~${liveStats.tokens} tokens · ${liveStats.tps} tok/s`
+                      : [
+                          m.tokens ? `${m.tokens} tokens` : null,
+                          m.tokensPerSec ? `${m.tokensPerSec} tok/s` : null,
+                          m.ttft ? `TTFT ${m.ttft}s` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ");
+                  // A finished assistant answer keeps its controls even
+                  // without stats or a timestamp (reloaded conversation);
+                  // while streaming they still appear with the live counters.
+                  const assistantFooter =
+                    m.role === "assistant" &&
+                    (!!statsText || canRegenerateThis || (!streamingThis && !!m.content));
+                  const footer = assistantFooter ? (
+                    // Older answers keep their stats on hover only: a
+                    // « tokens · tok/s · TTFT » line under EVERY answer
+                    // was the noisiest thing in the thread.
+                    <HStack gap={1} vAlign="center"
+                      className={i === messages.length - 1 ? undefined : "msg-stats-quiet"}>
+                      {statsText ? <Text type="supporting" color="secondary">{statsText}</Text> : null}
+                      <CopyButton text={m.content} variant="ghost" size="sm" isIconOnly />
+                      {canRegenerateThis && (
+                        <Button
+                          label={t("Régénérer")}
+                          variant="ghost"
+                          size="sm"
+                          isIconOnly
+                          icon={<Icon icon={ArrowPathIcon} size="sm" />}
+                          onClick={onRegenerate}
+                        />
+                      )}
+                    </HStack>
+                  ) : m.role === "user" ? (
+                    <HStack gap={1} vAlign="center">
+                      {editingIdx === i && (
+                        <StatusDot variant="accent" isPulsing label={t("En modification")} />
+                      )}
+                      <Button
+                        label={t("Éditer")}
+                        variant="ghost"
+                        size="sm"
+                        isIconOnly
+                        icon={<Icon icon={PencilIcon} size="sm" />}
+                        onClick={() => onEditMessage(i)}
+                      />
+                      <CopyButton text={m.content} variant="ghost" size="sm" isIconOnly />
+                    </HStack>
+                  ) : undefined;
+                  // Leave the metadata row out of the DOM when it would render
+                  // nothing: ChatMessageBubble would still reserve its gap.
+                  const hasMetadata = !isThinking && (!!footer || m.ts != null || !!m.isError);
                   return (
                   <ChatMessage key={i} sender={m.role}>
                     <ChatMessageBubble
@@ -264,62 +328,11 @@ export function ThreadMessage({
                         ) : undefined
                       }
                       metadata={
-                        !isThinking && m.ts ? (
+                        hasMetadata ? (
                           <ChatMessageMetadata
-                            timestamp={<ClientTimestamp value={m.ts} format="time" />}
+                            timestamp={m.ts != null ? <ClientTimestamp value={m.ts} format="time" /> : undefined}
                             status={m.isError ? "error" : undefined}
-                            footer={
-                              m.role === "assistant" && (m.tokens || m.tokensPerSec || canRegenerateThis || (streamingThis && liveStats)) ? (
-                                // Older answers keep their stats on hover only: a
-                                // « tokens · tok/s · TTFT » line under EVERY answer
-                                // was the noisiest thing in the thread.
-                                <HStack gap={1} vAlign="center"
-                                  className={i === messages.length - 1 ? undefined : "msg-stats-quiet"}>
-                                  <Text type="supporting" color="secondary">
-                                    {streamingThis && liveStats
-                                      ? // During the stream: counted on the SSE deltas, hence « ~ ».
-                                        // An automatic resume is announced: otherwise the answer
-                                        // seems to come out of nowhere.
-                                        (resume
-                                          ? `${t("Reprise automatique")} ${resume}/${MAX_AUTO_RESUMES} · `
-                                          : "") + `~${liveStats.tokens} tokens · ${liveStats.tps} tok/s`
-                                      : [
-                                          m.tokens ? `${m.tokens} tokens` : null,
-                                          m.tokensPerSec ? `${m.tokensPerSec} tok/s` : null,
-                                          m.ttft ? `TTFT ${m.ttft}s` : null,
-                                        ]
-                                          .filter(Boolean)
-                                          .join(" · ")}
-                                  </Text>
-                                  <CopyButton text={m.content} variant="ghost" size="sm" isIconOnly />
-                                  {canRegenerateThis && (
-                                    <Button
-                                      label={t("Régénérer")}
-                                      variant="ghost"
-                                      size="sm"
-                                      isIconOnly
-                                      icon={<Icon icon={ArrowPathIcon} size="sm" />}
-                                      onClick={onRegenerate}
-                                    />
-                                  )}
-                                </HStack>
-                              ) : m.role === "user" ? (
-                                <HStack gap={1} vAlign="center">
-                                  {editingIdx === i && (
-                                    <StatusDot variant="accent" isPulsing label={t("En modification")} />
-                                  )}
-                                  <Button
-                                    label={t("Éditer")}
-                                    variant="ghost"
-                                    size="sm"
-                                    isIconOnly
-                                    icon={<Icon icon={PencilIcon} size="sm" />}
-                                    onClick={() => onEditMessage(i)}
-                                  />
-                                  <CopyButton text={m.content} variant="ghost" size="sm" isIconOnly />
-                                </HStack>
-                              ) : undefined
-                            }
+                            footer={footer}
                           />
                         ) : undefined
                       }>

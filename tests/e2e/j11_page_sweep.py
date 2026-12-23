@@ -5,7 +5,8 @@
 For each page: it loads within 15 s, something OF ITS OWN is present (an empty
 SPA also answers 200 — a page title or its service state, never a sidebar
 label), the DOM does not carry « Something went wrong » / « Application error »,
-and no React console error nor unhandled exception is reported.
+and no React console error nor unhandled exception is reported once hydration
+and the page's late API calls have settled.
 
 Two paths have no screen of their own: /memory redirects to the Memory tab of
 the settings, /keys has no page any more (removed on purpose — the key list
@@ -151,6 +152,17 @@ def main() -> int:
                 p.fail(f"page {path} ({label})", "a non-empty render",
                        f"{len(text.strip())} character(s) of text")
 
+            # Hydration and late API calls: let the network settle (bounded —
+            # a polling page never goes fully idle), then give React a short
+            # beat. The 2026-12-23 audit (D1) found an /ocr hydration error
+            # (#418, raised once the browser took over the server HTML) that
+            # arrived AFTER the old error check, which ran before the delay.
+            try:
+                page.wait_for_load_state("networkidle", timeout=3000)
+            except Exception:
+                pass
+            page.wait_for_timeout(500)          # late API calls of the page
+
             # React console errors / unhandled exceptions (known, reported
             # defects are flagged without failing the sweep).
             react = [e for e in errors if REACT_ERRORS.search(e)]
@@ -168,7 +180,6 @@ def main() -> int:
                 p.fail(f"page {path} ({label})",
                        "no React console error nor unhandled exception",
                        f"{len(remaining)} error(s): {remaining[0]!r}")
-            page.wait_for_timeout(500)          # late API calls of the page
             if broken:
                 p.fail(f"page {path} ({label})", "every API call of the page answered",
                        f"{len(broken)} broken: {broken[0]}")

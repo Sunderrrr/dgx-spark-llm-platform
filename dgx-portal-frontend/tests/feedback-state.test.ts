@@ -48,21 +48,24 @@ test("the reasoning header moves from thinking to a finished duration", () => {
     ({
       "Réflexion en cours…": "Thinking…",
       "A réfléchi {n} s": "Thought for {n} s",
+      "Réflexion terminée": "Thought",
       "Réflexion": "Thinking",
     })[msgid] ?? msgid;
 
   assert.equal(reasoningHeaderLabel(true, null, fr), "Réflexion en cours…");
   assert.equal(reasoningHeaderLabel(true, 12, fr), "Réflexion en cours… 12 s");
   assert.equal(reasoningHeaderLabel(false, 12, fr), "A réfléchi 12 s");
-  assert.equal(reasoningHeaderLabel(false, null, fr), "Réflexion");
+  // Unknown duration (a reloaded conversation saved before reasoningMs):
+  // finished wording, never the running « Thinking ».
+  assert.equal(reasoningHeaderLabel(false, null, fr), "Réflexion terminée");
   assert.equal(reasoningHeaderLabel(true, 12, en), "Thinking… 12 s");
   assert.equal(reasoningHeaderLabel(false, 12, en), "Thought for 12 s");
+  assert.equal(reasoningHeaderLabel(false, null, en), "Thought");
 
-  // The phase drives the swap; seconds ticking while streaming do not.
-  assert.equal(reasoningHeaderPhase(true, null), "streaming");
-  assert.equal(reasoningHeaderPhase(true, 12), "streaming");
-  assert.equal(reasoningHeaderPhase(false, 12), "done");
-  assert.equal(reasoningHeaderPhase(false, null), "idle");
+  // The phase drives the swap; ticking seconds or a known/unknown duration
+  // never changes it.
+  assert.equal(reasoningHeaderPhase(true), "streaming");
+  assert.equal(reasoningHeaderPhase(false), "done");
 });
 
 test("a count badge pulses only when its counter rises, never on the baseline", () => {

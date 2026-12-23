@@ -167,11 +167,11 @@ export function ActivityHeatmap() {
             </Text>
           </VStack>
           <HStack gap={2} wrap="wrap">
-            <SegmentedControl label={t("Portée")} value={scope} onChange={setScope} size="sm">
+            <SegmentedControl className="ranking-segmented" label={t("Portée")} value={scope} onChange={setScope} size="sm">
               <SegmentedControlItem value="all" label={t("Plateforme")} />
               <SegmentedControlItem value="me" label={t("Moi")} />
             </SegmentedControl>
-            <SegmentedControl label={t("Période de la carte")} value={period} onChange={setPeriod} size="sm">
+            <SegmentedControl className="ranking-segmented" label={t("Période de la carte")} value={period} onChange={setPeriod} size="sm">
               <SegmentedControlItem value="week" label={t("7 j")} />
               <SegmentedControlItem value="month" label={t("30 j")} />
               <SegmentedControlItem value="year" label={t("12 mois")} />

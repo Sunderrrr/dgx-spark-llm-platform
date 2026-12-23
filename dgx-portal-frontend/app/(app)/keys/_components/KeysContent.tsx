@@ -19,11 +19,12 @@ import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { useToast } from "@astryxdesign/core/Toast";
 import {
   PlusIcon, TrashIcon, EyeIcon, EyeSlashIcon, KeyIcon,
-  ClipboardDocumentIcon, PencilIcon,
+  PencilIcon,
 } from "@heroicons/react/24/outline";
 import { useCsrf } from "@/lib/useCsrf";
 import { authFetch, getJSON } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
+import { CopyButton } from "../../_components/CopyButton";
 import {
   INTEGRATION_TOOLS,
   buildSnippet,
@@ -154,26 +155,6 @@ export function KeysContent() {
     await actionKeys({ action: "revoke", key }, t("Clé révoquée."));
   }
 
-  /** Copies the key WITHOUT revealing it.
-   *
-   * Previously one had to display the key, select it with the mouse then
-   * copy it — three gestures, and the key stayed on the screen (in front of
-   * the desk neighbour, in a screenshot, in a window share). The
-   * « Afficher » button is for READING a key, not copying it.
-   */
-  function copyKey(key: string, alias: string) {
-    void copyText(key, () =>
-      showToast({ body: t("Copie impossible depuis ce navigateur."), type: "error" }),
-    ).then((ok) => {
-      if (ok) {
-        showToast({
-          body: t("Clé « {alias} » copiée.").replace("{alias}", alias),
-          type: "info",
-        });
-      }
-    });
-  }
-
   /** Renames a key: the alias is what makes it possible to find one's way with
    *  several of them (one per machine) — it had to be chosen once and for all. */
   async function renameKey(key: string, alias: string) {
@@ -271,13 +252,14 @@ export function KeysContent() {
               })
             }
           />
-          <Button
+          {/* Copies the key WITHOUT revealing it: « Afficher » is for reading,
+              the clipboard gets the whole secret either way. */}
+          <CopyButton
+            text={row.key}
             label={t("Copier la clé")}
             variant="ghost"
             size="sm"
             isIconOnly
-            icon={<Icon icon={ClipboardDocumentIcon} size="sm" />}
-            onClick={() => copyKey(row.key, row.key_alias)}
           />
         </HStack>
       ),

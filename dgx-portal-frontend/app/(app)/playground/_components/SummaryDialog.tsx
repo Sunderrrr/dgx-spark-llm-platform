@@ -4,14 +4,10 @@
 // app/(app)/playground/page.tsx (plain props, no behaviour change).
 
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
-import { useToast } from "@astryxdesign/core/Toast";
 import { VStack, HStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
-import { Button } from "@astryxdesign/core/Button";
-import { Icon } from "@astryxdesign/core/Icon";
-import { ClipboardDocumentIcon } from "@heroicons/react/24/outline";
 import { useT } from "@/lib/i18n";
-import { copyText } from "@/lib/clipboard";
+import { CopyButton } from "../../_components/CopyButton";
 
 export type SummaryDialogProps = {
   summaryOpen: boolean;
@@ -21,7 +17,6 @@ export type SummaryDialogProps = {
 
 export function SummaryDialog({ summaryOpen, setSummaryOpen, summary }: SummaryDialogProps) {
   const t = useT();
-  const showToast = useToast();
   return (
           <Dialog isOpen={summaryOpen} onOpenChange={(o) => { if (!o) setSummaryOpen(false); }} width={560}>
             <DialogHeader
@@ -32,14 +27,7 @@ export function SummaryDialog({ summaryOpen, setSummaryOpen, summary }: SummaryD
             <VStack padding={3} gap={3}>
               <Text type="supporting" color="secondary">{summary}</Text>
               <HStack hAlign="end" gap={2}>
-                <Button
-                  label={t("Copier")}
-                  variant="secondary"
-                  size="sm"
-                  icon={<Icon icon={ClipboardDocumentIcon} size="sm" />}
-                  onClick={() => void copyText(summary, () =>
-                    showToast({ body: t("Copie impossible depuis ce navigateur."), type: "error" }))}
-                />
+                <CopyButton text={summary} variant="secondary" size="sm" />
               </HStack>
             </VStack>
           </Dialog>

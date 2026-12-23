@@ -566,4 +566,174 @@ dialog::backdrop {
 }
 @media (prefers-reduced-motion: reduce) {
   .usage-chart-tip { animation: none; }
+/* ── Feedback UI & états IA — 2026-12-23 ─────────────────────────────────
+   The copy-to-check confirmation, the thinking/reasoning label swaps and the
+   sidebar count pop. Every new class carries the `uif-` prefix; nothing here
+   targets the composer, voice halo or border-beam rules measured above.
+   Values stay on the theme tokens / rem — no raw hex or px.
+
+   CopyButton: the resting icon and the check share ONE 1 rem grid cell (and
+   the text-only variant keeps the width of its resting label), so switching
+   them never resizes the button or nudges its neighbours. With reduced
+   motion the transitions are simply removed. */
+.uif-copy-icon {
+  display: inline-grid;
+  place-items: center;
+  width: var(--spacing-4);
+  height: var(--spacing-4);
+  pointer-events: none;
+}
+.uif-copy-icon > *,
+.uif-copy-text > * {
+  grid-area: 1 / 1;
+}
+.uif-copy-icon-layer,
+.uif-copy-text-layer {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    opacity var(--duration-fast) var(--ease-standard),
+    transform var(--duration-fast) var(--ease-standard);
+}
+.uif-copy-icon-rest,
+.uif-copy-text-rest {
+  opacity: 1;
+  transform: scale(1);
+}
+.uif-copy-icon-check,
+.uif-copy-text-check {
+  opacity: 0;
+  transform: scale(0.6);
+}
+.uif-copy-icon.is-copied .uif-copy-icon-rest,
+.uif-copy-text.is-copied .uif-copy-text-rest {
+  opacity: 0;
+  transform: scale(0.6);
+}
+.uif-copy-icon.is-copied .uif-copy-icon-check,
+.uif-copy-text.is-copied .uif-copy-text-check {
+  opacity: 1;
+  transform: scale(1);
+}
+.uif-copy-text {
+  display: inline-grid;
+  place-items: center;
+  white-space: nowrap;
+}
+
+/* SwapLabel: outgoing and incoming labels share one grid cell. A short
+   vertical slide + fade; the box height stays that of one line, and the
+   optional sizer fixes the width for the rotating thinking verbs. */
+.uif-label-swap {
+  display: inline-grid;
+  align-items: center;
+  justify-items: start;
+  white-space: nowrap;
+}
+.uif-label-swap > * {
+  grid-area: 1 / 1;
+}
+.uif-label-swap-sizer {
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+.uif-label-swap-sizer .thinking-letter {
+  animation: none;
+  opacity: 1;
+}
+.uif-label-swap-layer {
+  white-space: nowrap;
+}
+.uif-label-swap-current {
+  animation: uif-label-in var(--duration-fast) var(--ease-standard);
+}
+.uif-label-swap-leaving {
+  pointer-events: none;
+  animation: uif-label-out var(--duration-fast) var(--ease-exit) forwards;
+}
+@keyframes uif-label-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.25rem);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes uif-label-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-0.25rem);
+  }
+}
+
+/* ReasoningBlock: the pulsing dot's slot collapses in place when thinking
+   ends (width + trailing gap + opacity), so the label slides left smoothly
+   with the phrase swap instead of jumping. */
+.uif-reasoning-dot {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  width: var(--spacing-2);
+  margin-inline-end: var(--spacing-2);
+  overflow: hidden;
+  opacity: 1;
+  transition:
+    width var(--duration-fast) var(--ease-standard),
+    margin-inline-end var(--duration-fast) var(--ease-standard),
+    opacity var(--duration-fast) var(--ease-exit);
+}
+.uif-reasoning-dot.is-hidden {
+  width: 0;
+  margin-inline-end: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* SidebarBadge: a transform/opacity pop on the badge only; the icon and the
+   row keep their place. */
+@keyframes uif-badge-pop {
+  0% {
+    opacity: 0.4;
+    transform: scale(0.8);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.uif-badge-pulse {
+  transform-origin: center;
+  animation: uif-badge-pop var(--duration-fast-max) var(--ease-standard);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .uif-copy-icon-layer,
+  .uif-copy-text-layer {
+    transition: none;
+  }
+  .uif-label-swap-current,
+  .uif-label-swap-leaving {
+    animation: none;
+  }
+  .uif-label-swap-leaving {
+    opacity: 0;
+  }
+  .uif-reasoning-dot {
+    transition: none;
+  }
+  .uif-badge-pulse {
+    animation: none;
+  }
 }

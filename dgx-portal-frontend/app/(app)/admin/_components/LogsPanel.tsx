@@ -6,7 +6,7 @@
 // (the logs are big and the operator sometimes wants the rest of the tab),
 // and carries a « Copier » button that sends the logs to the clipboard —
 // operators paste them into the Support chat. The copy goes through
-// lib/copier.ts, whose fallback survives a plain-HTTP LAN (no Clipboard API).
+// lib/clipboard.ts, whose fallback survives a plain-HTTP LAN (no Clipboard API).
 
 import { useCallback, useMemo, useState } from "react";
 import { VStack, HStack } from "@astryxdesign/core/Stack";
@@ -16,16 +16,14 @@ import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/Segme
 import { Button } from "@astryxdesign/core/Button";
 import { Icon } from "@astryxdesign/core/Icon";
 import { CodeBlock } from "@astryxdesign/core/CodeBlock";
-import { useToast } from "@astryxdesign/core/Toast";
 import {
   ArrowDownIcon,
   ChevronDownIcon,
   ChevronUpIcon,
-  ClipboardDocumentIcon,
 } from "@heroicons/react/24/outline";
 import { useT } from "@/lib/i18n";
 import { useStickToBottom } from "@/lib/useStickToBottom";
-import { copyText } from "@/lib/clipboard";
+import { CopyButton } from "../../_components/CopyButton";
 
 export type LogKind = "llm" | "ocr" | "voice" | "asr" | "image" | "video";
 
@@ -38,7 +36,6 @@ export function LogsPanel({ model, logKind, onLogKindChange, logs, sidecarLogs }
   sidecarLogs: string[];
 }) {
   const t = useT();
-  const showToast = useToast();
   // Folded as a whole: the panel is tall, and the operator reads it when they
   // diagnose — otherwise it should let the rest of the tab breathe.
   const [isFolded, setIsFolded] = useState(false);
@@ -78,15 +75,6 @@ export function LogsPanel({ model, logKind, onLogKindChange, logs, sidecarLogs }
     [attachLogsScroller],
   );
 
-  function copyLogs() {
-    if (!logText) return;
-    void copyText(logText, () =>
-      showToast({ body: t("Copie impossible depuis ce navigateur."), type: "error" }))
-      .then((ok) => {
-        if (ok) showToast({ body: t("Copié."), type: "info" });
-      });
-  }
-
   return (
     <Card>
       <VStack gap={2}>
@@ -116,13 +104,11 @@ export function LogsPanel({ model, logKind, onLogKindChange, logs, sidecarLogs }
               <SegmentedControlItem value="image" label={t("Image")} />
               <SegmentedControlItem value="video" label={t("Vidéo")} />
             </SegmentedControl>
-            <Button
-              label={t("Copier")}
+            <CopyButton
+              text={logText}
               variant="secondary"
               size="sm"
-              icon={<Icon icon={ClipboardDocumentIcon} size="sm" />}
               isDisabled={!logText}
-              onClick={copyLogs}
             />
           </HStack>
         </HStack>

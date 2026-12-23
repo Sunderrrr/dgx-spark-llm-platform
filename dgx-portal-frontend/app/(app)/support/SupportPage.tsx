@@ -17,7 +17,6 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { Banner } from "@astryxdesign/core/Banner";
 import { ClientTimestamp } from "@/lib/client-timestamp";
 import {
-  ClipboardDocumentIcon,
   ArrowPathIcon,
   HandThumbUpIcon,
   HandThumbDownIcon,
@@ -66,7 +65,7 @@ import { useDictation } from "@/lib/useDictation";
 import { DictateButton } from "../_components/DictateButton";
 import { useT, tServer } from "@/lib/i18n";
 import { useBranding } from "@/lib/branding";
-import { copyText } from "@/lib/clipboard";
+import { CopyButton } from "../_components/CopyButton";
 import { noticeText } from "@/lib/notices";
 import type { DgxNotice } from "@/lib/notices";
 
@@ -780,14 +779,13 @@ export default function SupportPage({ seed }: { seed?: Seed<{ [K in keyof Suppor
                             m.role === "assistant" && (m.content || canRegenerateThis) ? (
                               <HStack gap={1} vAlign="center">
                                 {m.content && (
-                                  <Button
-                                    label={t("Copier")}
+                                  <CopyButton
+                                    text={m.content}
                                     variant="ghost"
                                     size="sm"
                                     isIconOnly
-                                    icon={<Icon icon={ClipboardDocumentIcon} size="sm" />}
-                                    onClick={() => void copyText(m.content, () =>
-                                      setUiError(t("Copie impossible depuis ce navigateur.")))}
+                                    onFailure={() =>
+                                      setUiError(t("Copie impossible depuis ce navigateur."))}
                                   />
                                 )}
                                 {canRegenerateThis && (

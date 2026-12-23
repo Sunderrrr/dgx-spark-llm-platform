@@ -7,7 +7,6 @@
 // exactly as it did inline in the map.
 
 import { Icon } from "@astryxdesign/core/Icon";
-import { useToast } from "@astryxdesign/core/Toast";
 import { VStack, HStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { Button } from "@astryxdesign/core/Button";
@@ -23,7 +22,6 @@ import {
   ChatMessageMetadata,
 } from "@astryxdesign/core/Chat";
 import {
-  ClipboardDocumentIcon,
   ArrowPathIcon,
   PencilIcon,
   DocumentTextIcon,
@@ -31,7 +29,7 @@ import {
 // Wrapper that closes over the dependency's URL filter (see lib/markdown.tsx).
 import { SafeMarkdown as Markdown } from "@/lib/markdown";
 import { useT } from "@/lib/i18n";
-import { copyText } from "@/lib/clipboard";
+import { CopyButton } from "../../_components/CopyButton";
 import { ReasoningBlock } from "../../_components/ReasoningBlock";
 import { ThinkingIndicator } from "../../_components/ThinkingIndicator";
 import { GenerationPlaceholder } from "../../_components/GenerationPlaceholder";
@@ -119,7 +117,6 @@ export function ThreadMessage({
   onOpenLiveDoc,
 }: ThreadMessageProps) {
   const t = useT();
-  const showToast = useToast();
                   // Hidden messages (e.g. answers submitted from a question card)
                   // are sent to the model but never shown in the chat.
                   if (m.hidden) return null;
@@ -294,15 +291,7 @@ export function ThreadMessage({
                                           .filter(Boolean)
                                           .join(" · ")}
                                   </Text>
-                                  <Button
-                                    label={t("Copier")}
-                                    variant="ghost"
-                                    size="sm"
-                                    isIconOnly
-                                    icon={<Icon icon={ClipboardDocumentIcon} size="sm" />}
-                                    onClick={() => void copyText(m.content, () =>
-                                      showToast({ body: t("Copie impossible depuis ce navigateur."), type: "error" }))}
-                                  />
+                                  <CopyButton text={m.content} variant="ghost" size="sm" isIconOnly />
                                   {canRegenerateThis && (
                                     <Button
                                       label={t("Régénérer")}
@@ -327,15 +316,7 @@ export function ThreadMessage({
                                     icon={<Icon icon={PencilIcon} size="sm" />}
                                     onClick={() => onEditMessage(i)}
                                   />
-                                  <Button
-                                    label={t("Copier")}
-                                    variant="ghost"
-                                    size="sm"
-                                    isIconOnly
-                                    icon={<Icon icon={ClipboardDocumentIcon} size="sm" />}
-                                    onClick={() => void copyText(m.content, () =>
-                                      showToast({ body: t("Copie impossible depuis ce navigateur."), type: "error" }))}
-                                  />
+                                  <CopyButton text={m.content} variant="ghost" size="sm" isIconOnly />
                                 </HStack>
                               ) : undefined
                             }

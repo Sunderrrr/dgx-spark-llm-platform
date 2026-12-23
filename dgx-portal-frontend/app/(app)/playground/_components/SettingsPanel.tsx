@@ -76,6 +76,7 @@ export function SettingsPanel({
         <Selector
           label={t("Persona")}
           size="sm"
+          controlClassName="touch-target-selector"
           placeholder={t("Aucun — conversation à nu")}
           options={options}
           value={personaValue}

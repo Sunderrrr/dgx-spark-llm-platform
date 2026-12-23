@@ -8,6 +8,7 @@ import { Button } from "@astryxdesign/core/Button";
 import { Icon } from "@astryxdesign/core/Icon";
 import { PlusIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import { useT } from "@/lib/i18n";
+import { useIsNarrow } from "@/lib/useIsNarrow";
 import type { Tab } from "@/lib/playground-thread";
 
 export type ThreadTabsProps = {
@@ -21,6 +22,7 @@ export type ThreadTabsProps = {
 
 export function ThreadTabs({ tabs, activeTabId, streaming, switchTab, closeTab, newTab }: ThreadTabsProps) {
   const t = useT();
+  const isNarrow = useIsNarrow();
   return (
     <>
           {/* Tabs: several open conversations. Switching is disabled during a
@@ -33,14 +35,14 @@ export function ThreadTabs({ tabs, activeTabId, streaming, switchTab, closeTab, 
                     <Button
                       label={tb.title || t("Nouvelle conversation")}
                       variant={tb.id === activeTabId ? "secondary" : "ghost"}
-                      size="sm"
+                      size={isNarrow ? "md" : "sm"}
                       className="thread-tab"
                       onClick={() => switchTab(tb.id)}
                     />
                     <Button
                       label={t("Fermer")}
                       variant="ghost"
-                      size="sm"
+                      size={isNarrow ? "lg" : "sm"}
                       // Closing a tab mid-generation was refused
                       // silently by `closeTab`: we show it.
                       isDisabled={streaming}
@@ -53,7 +55,7 @@ export function ThreadTabs({ tabs, activeTabId, streaming, switchTab, closeTab, 
                 <Button
                   label={t("Nouvel onglet")}
                   variant="ghost"
-                  size="sm"
+                  size={isNarrow ? "md" : "sm"}
                   icon={<Icon icon={PlusIcon} size="sm" />}
                   isDisabled={streaming}
                   onClick={newTab}

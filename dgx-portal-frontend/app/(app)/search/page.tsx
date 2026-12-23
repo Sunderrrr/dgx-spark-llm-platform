@@ -158,6 +158,7 @@ export default function SearchPage() {
               <Selector
                 label={t("Tâche")}
                 isLabelHidden
+                controlClassName="touch-target-selector"
                 value={task || null}
                 onChange={(v) => setTask(v ?? "")}
                 placeholder={t("Toutes les tâches")}

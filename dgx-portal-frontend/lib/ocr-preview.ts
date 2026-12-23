@@ -323,11 +323,23 @@ export function extractChandraBlockTexts(html: string): string[] {
     }
 
     // A tag needs a closing ">" outside quotes, within MAX_TAG_LENGTH; if
-    // there is none, the rest is malformed text — append it once and stop.
-    const gt = findTagEnd(html, lt);
+    // there is none, fall back to the next ">" (a literal "< 5" never enters,
+    // because it does not start a tag) so a stray quote cannot abort the rest.
+    const nextChar = html[lt + 1] ?? "";
+    if (!/[a-zA-Z/!?]/.test(nextChar)) {
+      // A lone "<" (e.g. "prix < 5 € l'unité") is text, not a tag.
+      appendText("<");
+      i = lt + 1;
+      continue;
+    }
+    let gt = findTagEnd(html, lt);
     if (gt < 0) {
-      appendText(html.slice(lt));
-      break;
+      const fallback = html.indexOf(">", lt + 1);
+      if (fallback < 0) {
+        appendText(html.slice(lt));
+        break;
+      }
+      gt = fallback;
     }
 
     HTML_TAG_RE.lastIndex = lt;
@@ -426,7 +438,12 @@ export function isChandraHtml(raw: string): boolean {
     if (gt < 0) {
       // A stream truncated before the closing ">" can still be a Chandra
       // block: classify it as such so the raw HTML never leaks as a preview.
-      return /\bdata-bbox\b/i.test(raw.slice(lt, lt + MAX_TAG_LENGTH + 1));
+      const windowEnd = Math.min(raw.length, lt + MAX_TAG_LENGTH + 1);
+      if (/\bdata-bbox\b/i.test(raw.slice(lt, windowEnd))) return true;
+      // A malformed leading tag must not hide a later valid block.
+      if (windowEnd >= raw.length) return false;
+      from = windowEnd;
+      continue;
     }
     if (/\bdata-bbox\b/i.test(raw.slice(lt, gt + 1))) return true;
     from = gt + 1;

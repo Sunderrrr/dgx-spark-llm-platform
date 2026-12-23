@@ -3,8 +3,8 @@
 /**
  * ReasoningBlock — the reasoning block, rendered LM Studio-style.
  *
- * The target rendering (reference screenshots in ~/Images) comes
- * in two states, and the DIFFERENCE between the two is what makes the
+ * The target rendering (reference screenshots kept outside the repository)
+ * comes in two states, and the DIFFERENCE between the two is what makes the
  * style:
  *
  *   - collapsed: a single line laid on the page background — chevron,

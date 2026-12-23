@@ -70,6 +70,27 @@ pub(crate) async fn update_envelope(username: &str, amount: f64, duration: &str)
     super::key_routes::litellm_post("/user/update", payload, 5).await.is_some_and(|r| r.status().is_success())
 }
 
+/// Clears the account's LiteLLM cap: `max_budget: null` is LiteLLM's
+/// « unlimited » (the admin list reads it as `unlimited: true`). Idempotent:
+/// an account LiteLLM does not know, or one already uncapped, succeeds
+/// without a call. Admins are uncapped by definition (docs/Home/Settings), so
+/// their envelope must not keep a default or group cap.
+pub(crate) async fn clear_envelope(username: &str) -> bool {
+    match crate::keys::account_info_checked(username).await {
+        Ok(None) => return true,               // LiteLLM confirmed there is no user
+        Err(()) => return false,               // lookup failed: do not claim success
+        Ok(Some(info)) if info.max_budget.is_none() => return true,
+        Ok(Some(_)) => {}
+    }
+    super::key_routes::litellm_post(
+        "/user/update",
+        json!({"user_id": username, "max_budget": null}),
+        5,
+    )
+    .await
+    .is_some_and(|r| r.status().is_success())
+}
+
 /// `runner_logs(n)`: the runner's buffer without the probe noise, last `n` lines.
 pub(crate) async fn runner_logs(n: usize) -> Vec<Value> {
     static NOISE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();

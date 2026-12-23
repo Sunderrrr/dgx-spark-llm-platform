@@ -44,35 +44,42 @@ pub fn http_date(dt: &NaiveDateTime) -> String {
 
 /// `_litellm_user_info`: the account envelope, read from LiteLLM's `/user/info`.
 pub async fn account_info(username: &str) -> AccountInfo {
+    account_info_checked(username).await.ok().flatten().unwrap_or_default()
+}
+
+/// Same read as [`account_info`], but keeps the failure modes apart:
+/// `Ok(None)` is a confirmed absent user (LiteLLM 404), `Err(())` is a failed
+/// lookup (timeout, transport error, 5xx, invalid JSON). Callers that must
+/// not mistake an outage for « already uncapped » use this one.
+pub async fn account_info_checked(username: &str) -> Result<Option<AccountInfo>, ()> {
     let base = std::env::var("LITELLM_URL").unwrap_or_else(|_| "http://litellm:4001".to_string());
     let key = std::env::var("LITELLM_MASTER_KEY").unwrap_or_default();
-    let fetched = async {
-        let r = crate::sidecars::http()
-            .get(format!("{}/user/info", base.trim_end_matches('/')))
-            .timeout(std::time::Duration::from_secs(5))
-            .bearer_auth(key)
-            .query(&[("user_id", username)])
-            .send()
-            .await
-            .ok()?;
-        if !r.status().is_success() {
-            return None;
-        }
-        r.json::<Value>().await.ok()
+    let r = crate::sidecars::http()
+        .get(format!("{}/user/info", base.trim_end_matches('/')))
+        .timeout(std::time::Duration::from_secs(5))
+        .bearer_auth(key)
+        .query(&[("user_id", username)])
+        .send()
+        .await
+        .map_err(|_| ())?;
+    if r.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
     }
-    .await;
-    let Some(d) = fetched else { return AccountInfo::default() };
+    if !r.status().is_success() {
+        return Err(());
+    }
+    let d = r.json::<Value>().await.map_err(|_| ())?;
     // Python: `d.get('user_info') or d`
     let ui = d.get("user_info").filter(|v| truthy(v)).cloned().unwrap_or(d);
     if !truthy(&ui) {
-        return AccountInfo::default();
+        return Ok(None);
     }
-    AccountInfo {
+    Ok(Some(AccountInfo {
         exists: true,
         spend: ui.get("spend").and_then(Value::as_f64).unwrap_or(0.0),
         max_budget: ui.get("max_budget").and_then(Value::as_f64),
         budget_reset_at: ui.get("budget_reset_at").and_then(Value::as_str).unwrap_or_default().to_string(),
-    }
+    }))
 }
 
 /// Python truthiness of a JSON value (for `x or y`).

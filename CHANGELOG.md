@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+- **Budget illimité des administrateurs (23/12/2026)** : un compte admin
+  (propriétaire ou groupe d’administration) affichait « Illimitée (admin) »
+  sur l’Accueil et dans les Réglages, mais gardait l’enveloppe LiteLLM par
+  défaut (200 M tokens / 7 j, issue du groupe `default_right`) et le contrôle
+  de quota ne l’exemptait pas : un admin dépassant 200 M tokens sur 7 jours
+  recevait « Quota dépassé » avec la date de reset. Correctif : le contrôle
+  de quota ignore les admins ; leur enveloppe LiteLLM est remise à
+  `max_budget: null` (illimité) au login et à la synchronisation des groupes,
+  sans appliquer le quota par défaut ou de groupe ; un grant expiré ne
+  restaure plus de plafond sur un admin ; la page Admin refuse de fixer un
+  plafond à un compte admin (retirer le rôle admin d’abord). Promouvoir un
+  compte admin efface aussi un plafond manuel et un grant actif ; le
+  rétrograder (ou retirer le droit admin du groupe) resynchronise tous les
+  membres, y compris ceux qui portent un plafond personnel, vers leur quota
+  propre/groupe/défaut. L’enveloppe n’est réputée libérée que si LiteLLM a
+  confirmé l’absence d’utilisateur ou répondu OK (une panne de la lecture ne
+  passe plus pour un succès).
 - **Suite de l’audit final — OCR, messages rechargés, classement (23/12/2026)** :
   - **OCR — fin de l’erreur d’hydratation React sur `/ocr`** : l’aperçu des
     entrées de l’historique est extrait par un parseur HTML pur et sans DOM

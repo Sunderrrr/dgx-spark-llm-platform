@@ -81,6 +81,8 @@ export const dictServer: Record<string, string> = {
   // Budget / model requests
   "Montant irréaliste (> 1e12 tokens) — vérifie la saisie.":
     "Unrealistic amount (> 1e12 tokens) — check what you typed.",
+  "Ce compte est administrateur : son budget est illimité. Retire-lui d'abord le rôle admin pour lui appliquer un plafond.":
+    "This account is an administrator: its budget is unlimited. Remove the admin role first to apply a cap.",
   "Budget : nombre strictement positif attendu (tokens). Pour couper l'accès d'un compte, utilise le blocage du compte — réversible et tracé ; un budget de 0 le plafonne réellement à zéro token.":
     "Budget: a strictly positive number is expected (tokens). To cut an account's access, use account blocking — reversible and logged; a budget of 0 really caps it at zero tokens.",
   "Demande introuvable ou déjà traitée.": "Request not found or already handled.",

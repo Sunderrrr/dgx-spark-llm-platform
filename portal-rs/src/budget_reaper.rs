@@ -63,6 +63,21 @@ pub async fn revert_expired(state: &AppState) -> Result<usize, sqlx::Error> {
     let grant_duration = key_duration(state).await;
     let mut brought_back = 0;
     for (id, username, base_budget, granted_current) in rows {
+        if crate::handlers::internal::is_admin_username(pool, &username).await {
+            // Admins are uncapped: an expired grant must not restore a cap.
+            if !crate::handlers::admin_routes::clear_envelope(&username).await {
+                crate::sessions::log_audit(
+                    pool,
+                    "reaper",
+                    "budget.grant_revert_echec",
+                    &format!("{username} : budget administrateur non libéré (LiteLLM injoignable ?), nouvelle tentative au prochain passage"),
+                )
+                .await;
+                continue;
+            }
+            sqlx::query("DELETE FROM budget_grants WHERE id=?").bind(id).execute(pool).await?;
+            continue;
+        }
         let info = keys::account_info(&username).await;
         if cap_untouched(info.max_budget, granted_current) {
             if !update_envelope(&username, base_budget, &grant_duration).await {

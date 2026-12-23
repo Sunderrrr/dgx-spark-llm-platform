@@ -103,6 +103,11 @@ static QUOTA: Mutex<Option<HashMap<String, (Instant, Option<String>)>>> = Mutex:
 /// `quota_exceeded_reset`: the next reset date when the account has used its
 /// envelope (SpendLogs, the reliable accounting), else None. Never blocks on a failure.
 pub async fn quota_exceeded_reset(db: &Database, spend: Option<&sqlx::PgPool>, username: &str) -> Option<String> {
+    // Admins are uncapped (docs, Home and Settings): the envelope they may
+    // still carry from a group/default quota must never block them.
+    if crate::handlers::internal::is_admin_username(db.pool(), username).await {
+        return None;
+    }
     if let Some((at, v)) = QUOTA.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(username)) {
         if at.elapsed() < QUOTA_CACHE_TTL {
             return v.clone();

@@ -23,6 +23,7 @@
 import { useEffect, useReducer, useRef, type MouseEvent, type ReactNode } from "react";
 import { Button, type ButtonProps } from "@astryxdesign/core/Button";
 import { Icon, type IconType } from "@astryxdesign/core/Icon";
+import { Text } from "@astryxdesign/core/Text";
 import { VisuallyHidden } from "@astryxdesign/core/VisuallyHidden";
 import { useToast } from "@astryxdesign/core/Toast";
 import { CheckIcon, ClipboardDocumentIcon } from "@heroicons/react/24/outline";
@@ -120,25 +121,25 @@ export function CopyButton({
   // Two stacked layers in the same grid cell: swapping their opacity/scale
   // cannot move the icon box or the button's width.
   const iconSwap = (
-    <span className={`uif-copy-icon${copied ? " is-copied" : ""}`} aria-hidden="true">
-      <span className="uif-copy-icon-layer uif-copy-icon-rest">
+    <Text as="span" type="inherit" className={`uif-copy-icon${copied ? " is-copied" : ""}`} aria-hidden="true">
+      <Text as="span" type="inherit" className="uif-copy-icon-layer uif-copy-icon-rest">
         <Icon icon={icon} size="sm" />
-      </span>
-      <span className="uif-copy-icon-layer uif-copy-icon-check">
+      </Text>
+      <Text as="span" type="inherit" className="uif-copy-icon-layer uif-copy-icon-check">
         <Icon icon={CheckIcon} size="sm" />
-      </span>
-    </span>
+      </Text>
+    </Text>
   );
 
   // Text-only variant: the invisible rest label sizes the slot so the check
   // fits where « Copier » was, without nudging the neighbours.
   const textSwap = (
-    <span className={`uif-copy-text${copied ? " is-copied" : ""}`} aria-hidden="true">
-      <span className="uif-copy-text-layer uif-copy-text-rest">{restLabel}</span>
-      <span className="uif-copy-text-layer uif-copy-text-check">
+    <Text as="span" type="inherit" className={`uif-copy-text${copied ? " is-copied" : ""}`} aria-hidden="true">
+      <Text as="span" type="inherit" className="uif-copy-text-layer uif-copy-text-rest">{restLabel}</Text>
+      <Text as="span" type="inherit" className="uif-copy-text-layer uif-copy-text-check">
         <Icon icon={CheckIcon} size="sm" />
-      </span>
-    </span>
+      </Text>
+    </Text>
   );
 
   const common = {

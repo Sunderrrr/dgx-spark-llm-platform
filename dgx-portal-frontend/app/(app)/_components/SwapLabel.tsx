@@ -77,7 +77,7 @@ export function SwapLabel({
 
   const swapping = state.previous !== null;
   return (
-    <span className={className ? `uif-label-swap ${className}` : "uif-label-swap"}>
+    <Text as="span" type="inherit" className={className ? `uif-label-swap ${className}` : "uif-label-swap"}>
       {sizer ? (
         <Text
           type="supporting"
@@ -110,6 +110,6 @@ export function SwapLabel({
       >
         {render ? render(state.current) : state.current}
       </Text>
-    </span>
+    </Text>
   );
 }

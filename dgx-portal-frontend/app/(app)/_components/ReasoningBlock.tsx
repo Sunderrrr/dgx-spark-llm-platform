@@ -24,6 +24,7 @@ import { useEffect, useRef, useState } from "react";
 import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { HStack } from "@astryxdesign/core/HStack";
 import { VStack } from "@astryxdesign/core/VStack";
+import { Text } from "@astryxdesign/core/Text";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Button } from "@astryxdesign/core/Button";
 import { SafeMarkdown as Markdown } from "@/lib/markdown";
@@ -91,12 +92,14 @@ export function ReasoningBlock({
               when thinking ends, so the label slides left with the swap
               instead of jumping. Kept in the DOM, hidden from the a11y tree
               and not pulsing, once the phase is over. */}
-          <span
+          <Text
+            as="span"
+            type="inherit"
             className={`uif-reasoning-dot${isStreaming ? "" : " is-hidden"}`}
             aria-hidden={isStreaming ? undefined : true}
           >
             <StatusDot variant="accent" isPulsing={isStreaming} label={t("Réflexion en cours…")} />
-          </span>
+          </Text>
           {/* One phrase, not two labels side by side (« Réflexion  pensé 14 s »
               read as a stutter). The swap animates only when the phrase changes;
               the ticking seconds update in place. */}

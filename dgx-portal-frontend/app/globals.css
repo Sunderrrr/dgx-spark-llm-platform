@@ -569,6 +569,8 @@ dialog::backdrop {
 }
 @media (prefers-reduced-motion: reduce) {
   .usage-chart-tip { animation: none; }
+}
+
 /* ── Feedback UI & états IA — 2026-12-23 ─────────────────────────────────
    The copy-to-check confirmation, the thinking/reasoning label swaps and the
    sidebar count pop. Every new class carries the `uif-` prefix; nothing here

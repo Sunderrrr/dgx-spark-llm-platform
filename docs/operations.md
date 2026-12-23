@@ -402,9 +402,10 @@ The advertised contract is **per session**: `input = --ctx-size − --n-predict`
 **Current configuration (2026-12-23, `nemochonk-nano-95b-a7b-unc-q4km`)**:
 `--ctx-size 2097152 --parallel 4 --n-predict 131072` → **4 private sessions of
 524 288**, 393 216 in / 131 072 out each, f16 KV cache, vision enabled, ~10 GiB
-free. The image sidecar can still start on demand (the validation image journey
-does it); the heavier OCR/video/voice backends need their memory and are not
-started alongside the chat model.
+free. That is below every media memory threshold (image 40 GiB, video 28, OCR
+20, voice 15, ASR 5): no media sidecar can start while the chat model holds the
+card, and the validation image journey reports NOT VALIDATED until memory is
+freed (stop the chat model or its sidecars first).
 
 Historical measurement — **qwen38-40b, 2026-11-14**: `--ctx-size 1572864
 --parallel 6 --kv-unified --kv-unified-per-slot 262144 --cache-type-k q4_0
@@ -418,9 +419,10 @@ that 40B it did not. Re-measure before copying either choice to another model.
 sidecars did not fit together on 121.6 GiB; with `--parallel 3` the FLUX sidecar
 (~15 GB) drove the driver into `NV_ERR_NO_MEMORY` and killed the served model.
 The memory guard now refuses to start a sidecar rather than let that happen, and
-the portal answers `image_service_off` with the free memory. With today's
-4×512k NemoChonk, the image sidecar fits; heavier media backends still require
-stopping the chat model (a maintenance window, never silent).
+the portal answers `image_service_off` with the free memory. At today's 4×512k
+NemoChonk (~10 GiB free), that guard refuses **every** media backend (image
+needs 40 GiB, video 28, OCR 20, voice 15, ASR 5); starting one requires freeing
+memory first, and stopping the chat model is a maintenance window, never silent.
 
 ## Media sidecars
 

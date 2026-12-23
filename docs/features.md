@@ -198,9 +198,11 @@ graph, admins included.
 
 All media pages show a clear empty state when their backend is not running,
 instead of letting you submit into a dead end — including the reason when it is
-memory: with NemoChonk at 4 × 512k, ~10 GiB are free, so the image sidecar can
-start on demand while the heavier OCR/video/voice backends are refused with the
-free memory instead of launching a load that would take the box down.
+memory: with NemoChonk at 4 × 512k, ~10 GiB are free, below every media memory
+threshold (image 40 GiB, video 28, OCR 20, voice 15, ASR 5), so no media sidecar
+can start until memory is freed. The page says so with the free memory instead
+of launching a load that would take the box down; the validation image journey
+stays NOT VALIDATED while that refusal is the honest answer.
 
 **The media API models** are `image`, `dictation`, `voice`, and since 2026-10-29
 `video`, behind the user's own key (see [api.md](api.md)); `video` speaks

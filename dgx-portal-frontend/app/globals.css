@@ -511,3 +511,59 @@ dialog::backdrop {
   .file-card-actions { width: 100%; justify-content: flex-end; }
   .mcp-intro { flex-basis: 100%; width: 100%; }
 }
+
+/* ── Usage chart (home) — pointer + keyboard accessibility ─────────────────
+   The plot stays the same SVG at rest; a crosshair and an HTML tooltip follow
+   it on hover/touch and with the arrow keys. The tooltip is HTML because
+   Astryx Tooltip inserts HTML, which an <svg> strips. Its position comes from
+   --usage-tip-x/y (percent of the SVG box), so no coordinate is duplicated
+   here; the one-third alignment bands keep the 10 rem tooltip inside a 320 px
+   viewport. Motion is one short fade on appearance, disabled when the user
+   prefers reduced motion. */
+.usage-chart {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+.usage-chart-svg {
+  cursor: crosshair;
+  touch-action: pan-y; /* keep vertical page scroll, drive the cursor sideways */
+}
+.usage-chart-svg:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+  border-radius: var(--radius-element);
+}
+@keyframes usage-tip-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.usage-chart-tip {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+  width: max-content;
+  max-width: min(10rem, calc(100% - var(--spacing-4)));
+  left: var(--usage-tip-x, 50%);
+  top: var(--usage-tip-y, 0%);
+  transform: translate(-50%, calc(-100% - var(--spacing-2)));
+  animation: usage-tip-in var(--duration-fast) var(--ease-entrance);
+}
+.usage-chart-tip[data-align="start"] {
+  transform: translate(0, calc(-100% - var(--spacing-2)));
+}
+.usage-chart-tip[data-align="end"] {
+  transform: translate(-100%, calc(-100% - var(--spacing-2)));
+}
+.usage-chart-tip[data-side="below"] {
+  transform: translate(-50%, var(--spacing-2));
+}
+.usage-chart-tip[data-side="below"][data-align="start"] {
+  transform: translate(0, var(--spacing-2));
+}
+.usage-chart-tip[data-side="below"][data-align="end"] {
+  transform: translate(-100%, var(--spacing-2));
+}
+@media (prefers-reduced-motion: reduce) {
+  .usage-chart-tip { animation: none; }
+}

@@ -49,6 +49,7 @@ import { OnboardingDialog } from "./_components/OnboardingDialog";
 import { SidebarBadge } from "./_components/SidebarBadge";
 import { useBadgePulse } from "@/lib/use-badge-pulse";
 import { useT } from "@/lib/i18n";
+import { useIsNarrow } from "@/lib/useIsNarrow";
 import { SettingsDialogContext, type SettingsSection } from "@/lib/settings-dialog";
 /* The logo, imported instead of pointed at by URL. `import` puts the file
    through the asset pipeline: the browser gets a
@@ -129,6 +130,7 @@ export default function AppLayout({
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>(undefined);
   const t = useT();
+  const isNarrow = useIsNarrow();
   const brand = useBranding();
   const router = useRouter();
   // Command palette (Ctrl/Cmd+K): navigation and quick actions.
@@ -369,7 +371,7 @@ export default function AppLayout({
                 <Button
                   label={t("Recherche rapide")}
                   variant="ghost"
-                  size="sm"
+                  size={isNarrow ? "lg" : "sm"}
                   isIconOnly
                   icon={<Icon icon={MagnifyingGlassIcon} size="sm" />}
                   onClick={() => { setMobileNavOpen(false); setPaletteOpen(true); }}
@@ -377,7 +379,7 @@ export default function AppLayout({
                 <Button
                   label={t("Notifications")}
                   variant="ghost"
-                  size="sm"
+                  size={isNarrow ? "lg" : "sm"}
                   isIconOnly
                   icon={<Icon icon={BellIcon} size="sm" />}
                   onClick={() => { setMobileNavOpen(false); setNotifOpen(true); loadNotifs(true); }}
@@ -386,7 +388,7 @@ export default function AppLayout({
                 <Button
                   label={t("Réglages")}
                   variant="ghost"
-                  size="sm"
+                  size={isNarrow ? "lg" : "sm"}
                   isIconOnly
                   icon={<Icon icon={Cog6ToothIcon} size="sm" />}
                   onClick={() => openSettings()}
@@ -394,7 +396,7 @@ export default function AppLayout({
                 <Button
                   label={t("Déconnexion")}
                   variant="ghost"
-                  size="sm"
+                  size={isNarrow ? "lg" : "sm"}
                   isIconOnly
                   icon={<Icon icon={ArrowRightOnRectangleIcon} size="sm" />}
                   onClick={logout}

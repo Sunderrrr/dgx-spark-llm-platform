@@ -11,6 +11,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { Button } from "@astryxdesign/core/Button";
 import { XMarkIcon } from "@heroicons/react/24/outline";
 import { useT } from "@/lib/i18n";
+import { useIsNarrow } from "@/lib/useIsNarrow";
 import type { Settings } from "@/lib/types";
 import { SettingsPanel } from "./SettingsPanel";
 
@@ -34,6 +35,7 @@ export function SettingsOverlay({
   setSystemProvenance,
 }: SettingsOverlayProps) {
   const t = useT();
+  const isNarrow = useIsNarrow();
   return (
             <HStack
               className="playground-settings-panel"
@@ -49,7 +51,7 @@ export function SettingsOverlay({
                     <Button
                       label={t("Fermer")}
                       variant="ghost"
-                      size="sm"
+                      size={isNarrow ? "lg" : "sm"}
                       isIconOnly
                       icon={<Icon icon={XMarkIcon} size="sm" />}
                       onClick={() => setIsSettingsOpen(false)}

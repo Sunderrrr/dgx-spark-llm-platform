@@ -414,7 +414,7 @@ export function SettingsDialog({
                     <Button
                       label={t("Retour")}
                       variant="ghost"
-                      size="sm"
+                      size={isNarrow ? "lg" : "sm"}
                       isIconOnly
                       icon={<Icon icon={ArrowLeftIcon} size="sm" />}
                       onClick={leaveForm}
@@ -426,6 +426,7 @@ export function SettingsDialog({
                       label={t("Section")}
                       isLabelHidden
                       size="sm"
+                      controlClassName="touch-target-selector"
                       value={section}
                       onChange={(v) => { if (v) { setSection(v as Section); leaveForm(); } }}
                       options={SECTIONS.flatMap((g) => g.items).map((it) => ({ label: t(it.label), value: it.id }))}
@@ -437,7 +438,7 @@ export function SettingsDialog({
                 <Button
                   label={t("Fermer")}
                   variant="ghost"
-                  size="sm"
+                  size={isNarrow ? "lg" : "sm"}
                   isIconOnly
                   icon={<Icon icon={XMarkIcon} size="sm" />}
                   onClick={closeAll}

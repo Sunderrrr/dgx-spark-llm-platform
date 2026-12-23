@@ -1,16 +1,18 @@
 "use client";
 // The leaderboard rows. Edge-to-edge table, no Card: dense data reads in rows.
+import { useEffect, useRef, useState } from "react";
 import { VStack, HStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { ProgressBar } from "@astryxdesign/core/ProgressBar";
-import { Table, proportional, pixel } from "@astryxdesign/core/Table";
+import { Table, proportional, pixel, useTableStickyColumns } from "@astryxdesign/core/Table";
 import type { TableColumn } from "@astryxdesign/core/Table";
 import { UserGroupIcon } from "@heroicons/react/24/outline";
 import { Icon } from "@astryxdesign/core/Icon";
 import { UserAvatar } from "@/lib/user-avatar";
 import { useT, useLocale } from "@/lib/i18n";
+import { useIsNarrow } from "@/lib/useIsNarrow";
 import { Trend } from "./Trend";
 import { money, num, pct, type RankingData, type RankRow } from "./types";
 
@@ -31,8 +33,45 @@ type Props = {
 export function RankingTable({ data, rows, onOpen }: Props) {
   const t = useT();
   const locale = useLocale();
+  const isNarrow = useIsNarrow();
   const isGroup = data.by === "group";
   const perRequest = data.metric === "per_request";
+
+  // Below 1024 px the table scrolls horizontally (six or seven columns do not
+  // fit a phone): pin Rank and Account so each row keeps its identity while the
+  // other columns scroll under them. Astryx's sticky-columns plugin derives
+  // the offsets from the real column widths, pins the header cells too, keeps
+  // the hover overlay and row dividers on the pinned cells and adds a shadow
+  // only while hidden columns remain to the right. Desktop keeps the plain
+  // table: the plugin is a no-op when `startKeys` is undefined.
+  const stickyColumns = useTableStickyColumns<RankRow>({
+    startKeys: isNarrow ? ["rank", "username"] : undefined,
+  });
+
+  // The scroll hint is only rendered when the table really overflows: at
+  // 768 px all six columns still fit, and announcing a scroll there would be
+  // wrong. The Astryx scroll wrapper is the only box that exposes the
+  // comparison; observing it (and the table) covers viewport resizes and
+  // column changes without reading layout on every render.
+  const tableWrapRef = useRef<HTMLDivElement | null>(null);
+  const [hasOverflow, setHasOverflow] = useState(false);
+  useEffect(() => {
+    // Nothing to observe on desktop: the previous narrow width's value stays
+    // but `isNarrow && hasOverflow` hides it, and the next narrow pass
+    // measures again. Avoids a synchronous setState in the effect body.
+    if (!isNarrow) return;
+    const scroller = tableWrapRef.current?.querySelector<HTMLElement>(".astryx-table-scroll-wrapper");
+    if (!scroller) return;
+    const measure = () => setHasOverflow(scroller.scrollWidth > scroller.clientWidth + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(scroller);
+    // The inner wrapper fills the viewport; the table is the box whose width
+    // follows the columns, so observe it too.
+    const table = scroller.querySelector("table");
+    if (table) observer.observe(table);
+    return () => observer.disconnect();
+  }, [isNarrow, rows.length, data.metric, data.by, data.is_admin, data.model]);
 
   const name = (r: RankRow) => {
     if (r.username === null) return t(isGroup ? "Groupe masqué" : "Compte anonyme");
@@ -153,7 +192,14 @@ export function RankingTable({ data, rows, onOpen }: Props) {
     });
   }
   return (
-    <Table data={rows} columns={columns} idKey={(r) => r.username ?? r.anon_id ?? String(r.rank)}
-      density="compact" hasHover verticalAlign="middle" />
+    <VStack gap={1} ref={tableWrapRef}>
+      {isNarrow && hasOverflow && (
+        <Text type="supporting" color="secondary">
+          {t("Faites défiler le tableau horizontalement pour voir toutes les colonnes.")}
+        </Text>
+      )}
+      <Table data={rows} columns={columns} idKey={(r) => r.username ?? r.anon_id ?? String(r.rank)}
+        density="compact" hasHover verticalAlign="middle" plugins={{ stickyColumns }} />
+    </VStack>
   );
 }

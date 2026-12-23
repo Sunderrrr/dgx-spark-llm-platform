@@ -221,6 +221,7 @@ export default function RankingPage({ seed }: { seed?: Seed<{ ranking: RankingDa
                     label={t("Métrique")}
                     isLabelHidden
                     size="sm"
+                    controlClassName="touch-target-selector"
                     value={metric}
                     onChange={(v) => { if (v) setMetric(v); }}
                     options={METRICS.map((m) => ({ value: m, label: t(metricLabel(m)) }))}
@@ -235,7 +236,7 @@ export default function RankingPage({ seed }: { seed?: Seed<{ ranking: RankingDa
                   <SegmentedControlItem value="group" label={t("Groupes")} />
                 </SegmentedControl>
                 {data && data.models.length > 1 && (
-                  <Selector label={t("Modèle")} isLabelHidden size="sm" value={model}
+                  <Selector label={t("Modèle")} isLabelHidden size="sm" controlClassName="touch-target-selector" value={model}
                     onChange={(v) => setModel(v ?? ALL_MODELS)}
                     options={[{ value: ALL_MODELS, label: t("Tous les modèles") },
                       ...data.models.map((m) => ({ value: m.model, label: m.model }))]} />

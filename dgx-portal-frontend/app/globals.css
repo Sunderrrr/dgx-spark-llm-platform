@@ -742,3 +742,41 @@ dialog::backdrop {
     animation: none;
   }
 }
+/* ── Responsive audit follow-up — 2026-12-23 ───────────────────────────────
+   Second pass on the 22/12 audit: touch targets below 1024 px and the history
+   dialog in landscape. The ranking table's sticky columns come from Astryx's
+   sticky-columns plugin (RankingTable), so nothing here overrides the table.
+   Measured on the running 390/360/320/844 layouts; desktop (> 1024 px) keeps
+   every previous size. Tokens only. */
+@media (width < 1024px) {
+  /* Sticky ranking cells paint over the table surface, which is
+     `--color-background-surface` (the LayoutContent area), not the card
+     token the plugin falls back to: in dark mode those differ (#262626 vs
+     #1b1b1b), so without this the pinned columns would be a visible patch. */
+  .ranking-table { --table-sticky-background: var(--color-background-surface); }
+  /* A Selector trigger is the 20 px value line inside a 28/32 px box: the
+     audit measured that 20 px line as the tap target. The selectors marked
+     `touch-target-selector` (composer model, ranking metric/model, settings
+     section, playground persona, search task) get a 32 px trigger; the wrapper
+     grows around it (40 px, or 44 px for the default-size search selector)
+     and stays a single row. The inner trigger is the first button child (the
+     clear button, when present, comes after it). */
+  .touch-target-selector > button:first-of-type { min-height: var(--size-element-md); }
+  /* Composer row at phone portrait widths: the send-actions block used to
+     keep its natural width, so the 36 px attach button ended 7 px under the
+     model selector at 320 px. Let that block take the row's remaining space
+     instead — the selector truncates the model name (66 px at 320 px) and the
+     row keeps an 8 px gap. Stops at 480 px: above it the block keeps its
+     natural width and its right-aligned desktop/tablet position. */
+  @media (width < 480px) {
+    .astryx-chat-composer div:has(> .composer-model-select) { flex: 1 1 0; min-width: 0; }
+  }
+}
+/* Conversation history in fullscreen: HistoryDialog switches the Astryx
+   Dialog to variant="fullscreen" on phones/tablets (< 1024 px) and on short
+   viewports (< 500 px). The header and search field keep their height and the
+   list fills what remains, so the 844×390 landscape dialog shows ~232 px of
+   rows instead of the 133 px the 75dvh cap left. Desktop keeps the 560 px
+   dialog and its existing .history-list height. */
+.history-dialog-full .history-dialog-body { flex: 1 1 auto; min-height: 0; }
+.history-dialog-full .history-list { flex: 1 1 auto; min-height: 0; height: auto; }

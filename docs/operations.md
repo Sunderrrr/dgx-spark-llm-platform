@@ -480,12 +480,16 @@ in one readable batch per ecosystem:
 - **Rust** (`portal-rs`, `vllm-runner-rs`): `cargo update --dry-run`, then
   `cargo update`, `cargo test --locked`, `cargo clippy --locked --all-targets`.
   The Dependabot alerts (and `cargo audit` in the dependency-audit CI job) decide
-  what must not wait for the next batch. The open medium `rsa` 0.9.10 alert
-  (RUSTSEC-2023-0071, Marvin attack) is a lockfile transitive through
-  `jsonwebtoken`'s `rust_crypto` backend and the unused optional `sqlx-mysql`;
-  the advisory needs private-key decryption, and `check-deps.py` keeps it as a
-  documented ignore until `jsonwebtoken` moves to `aws_lc_rs`/12 or `sqlx` to a
-  release whose MySQL feature no longer pins `rsa` 0.9.
+  what must not wait for the next batch. The `rsa` 0.9.10 alert
+  (RUSTSEC-2023-0071) closed on 2026-12-23: it required **both** `sqlx` 0.9.1
+  (its optional MySQL feature no longer pins `rsa` 0.9) and `jsonwebtoken` 12
+  with `rust_crypto` (`rsa` 0.10); neither alone removed it from the lockfile.
+  `sqlx` 0.9.1 also moved `libsqlite3-sys` to 0.40.0, closing RUSTSEC-2026-0459.
+  The documented ignores left are WebAuthn's direct `p256 0.13`
+  (crypto-bigint 0.5.5, RUSTSEC-2026-0387) and `ed25519-dalek` 2
+  (curve25519-dalek 4.1.3, RUSTSEC-2026-0620 — AVX-512 only, unreachable on
+  aarch64); both lift when WebAuthn's stack moves. `chrono`/`chrono-tz` stay
+  reported as unmaintained, not blocking.
 - **Static-analysis tools**: the pins in `scripts/check-tools.sh` (ruff,
   shellcheck-py, pip-audit, bandit); a new shellcheck can introduce warnings —
   they are fixed in the same batch because CI treats warnings as errors.

@@ -65,13 +65,15 @@ checked; what ships as *behaviour* is checked where it runs.
 - **Rust advisories: a gate with a justified ignore list.** Measured on
   2026-10-28: `cargo-audit` found 7 in `portal-rs`. Two were fixed outright
   (`rustls-webpki 0.103.16`, `webpki-roots 1.0.11` — both patch-level, tests
-  green). Three cannot be fixed in this tree today, and each says why in
+  green). Two more closed on 2026-12-23, removing their ignores: `rsa` 0.9.10
+  (RUSTSEC-2023-0071, via `jsonwebtoken` 12 + `sqlx` 0.9.1) and
+  `libsqlite3-sys` 0.30.1 (RUSTSEC-2026-0459, `sqlx` 0.9.1 now admits 0.40.0).
+  Two still cannot be fixed in this tree today, and each says why in
   `check-deps.py`'s `IGNORES`:
-  - `crypto-bigint` needs `p256 >=0.14`, i.e. a major bump of the JWT stack.
-  - `rsa` has no fixed release upstream (and is used for signature
-    verification, not decryption).
-  - `libsqlite3-sys`: `sqlx-sqlite` caps it at `<0.38` while the advisory wants
-    `>=0.39` — no released `sqlx` allows it.
+  - `crypto-bigint` 0.5.5 is pinned by the direct WebAuthn `p256 0.13`;
+    `jsonwebtoken` 12 already uses `p256 0.14` / `crypto-bigint` 0.7.
+  - `curve25519-dalek` 4.1.3: AVX-512 backend only, unreachable on aarch64,
+    pinned by the direct WebAuthn `ed25519-dalek` 2.
   The gate **fails on any advisory that is not in that list and has a patch**,
   and **also fails when an ignored advisory disappears** (a stale entry must be
   removed) — the list cannot rot silently.

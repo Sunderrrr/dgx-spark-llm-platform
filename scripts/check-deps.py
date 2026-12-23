@@ -15,8 +15,10 @@ Covers what ships:
 
 The Rust side was a documented blind spot until 2026-10-28: portal-rs carried
 7 advisories (zip, rsa, rustls-webpki, webpki-roots, crypto-bigint) that nothing
-looked at, in CI or on the box. All of them have no fix today, so they are
-reported — but the day one gets a patched version, this gate reddens.
+looked at, in CI or on the box. They were reported while unfixable; the fixable
+ones later closed (rsa 0.9.10 and libsqlite3-sys 0.30.1 on 2026-12-23, via
+jsonwebtoken 12 and sqlx 0.9.1), and the day another patched range appears this
+gate reddens.
 
 Two things this file learned the hard way (2026-10-28), both worth keeping:
 
@@ -52,24 +54,16 @@ CRATES = ('portal-rs', 'vllm-runner-rs')
 # Advisories that CANNOT be fixed in this tree today, each with the reason and
 # what would lift it. Anything not listed here fails when a patch exists.
 IGNORES = {
-    'RUSTSEC-2026-0387': "crypto-bigint >=0.7.6 needs p256 >=0.14 / elliptic-curve >=0.14 "
-                        "(jsonwebtoken stack); re-check when those bump",
-    'RUSTSEC-2023-0071': "rsa 0.9.10 (Marvin attack, needs private-key decryption): pulled by "
-                         "jsonwebtoken's rust_crypto backend and the unused optional sqlx-mysql; "
-                         "jsonwebtoken 12/aws_lc_rs or sqlx >=0.9 needed",
-    # Checked 2026-11-14 against the registry, not assumed: the advisory wants
-    # libsqlite3-sys >= 0.39, and sqlx-sqlite 0.9.0 (the latest release) declares
-    # `libsqlite3-sys = ">=0.30.1, <0.38.0"`. No released sqlx can reach the
-    # patched version, so upgrading sqlx does NOT fix this — measured by trying
-    # 0.9, which pulled 0.30.1 again. Lifts when sqlx raises that bound.
+    'RUSTSEC-2026-0387': "crypto-bigint 0.5.5: needs p256 >=0.14 / elliptic-curve >=0.14, "
+                        "still pinned by the direct WebAuthn p256 0.13 (jsonwebtoken 12 already "
+                        "uses p256 0.14 + crypto-bigint 0.7); re-check when WebAuthn bumps p256",
     # The AVX-512 backend of curve25519-dalek; this platform is aarch64, where that
     # backend is not compiled at all, so the faulty code is not in the binary. The
-    # patch is a major bump (>=5.1.0) and `ed25519-dalek` 2 / `jsonwebtoken` 10 pin
-    # `^4`: re-check when they move to 5, and drop this entry then.
-    'RUSTSEC-2026-0620': "curve25519-dalek: AVX-512 backend only, unreachable on aarch64; "
-                         "fixed upstream in >=5.1.0, which the OIDC stack cannot take yet",
-    'RUSTSEC-2026-0459': "libsqlite3-sys: sqlx-sqlite caps it at <0.38 (advisory wants >=0.39); "
-                        "no released sqlx allows it",
+    # patch is a major bump (>=5.1.0); jsonwebtoken 12's ed25519-dalek 3 already uses
+    # 5.1.0, while the direct WebAuthn `ed25519-dalek` 2 still pins `^4`: re-check
+    # when that direct dependency moves, and drop this entry then.
+    'RUSTSEC-2026-0620': "curve25519-dalek 4.1.3: AVX-512 backend only, unreachable on aarch64; "
+                         "pulled by the direct WebAuthn ed25519-dalek 2 (jsonwebtoken 12 uses 5.1.0)",
 }
 seen_ignores = set()
 

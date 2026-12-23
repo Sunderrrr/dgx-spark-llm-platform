@@ -141,8 +141,10 @@ drained by accident before someone sets the real policy. Admins are uncapped:
 the quota guard skips them and their LiteLLM envelope is kept at
 `max_budget: null` (the admin list's `unlimited` state), never the
 default/rights-group quota, even when the admin also belongs to a quota group
-(the owner and directory admins usually belong to `default_right`). The budget
-page refuses to set a cap on an admin — remove the admin role first. Over
+(the owner and directory admins usually belong to `default_right`). Promoting
+an account to admin clears a manual cap and any active grant as well; demoting
+it resyncs the member through the normal quota path. The budget page refuses to
+set a cap on an admin — remove the admin role first. Over
 budget, LiteLLM answers **HTTP 429** and the playground turns it into a
 `quota_exceeded` notice. The portal shows a banner once an account passes 85%.
 Approving a token request grants a preset or custom amount as a time-limited boost

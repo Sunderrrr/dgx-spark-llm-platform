@@ -289,7 +289,11 @@ pub async fn admin_users_update(State(state): State<AppState>, Path(uid): Path<S
         revoked = revoked.max(n);
     }
     // The quota is rewritten only when it may have changed: a resync would erase a running grant.
-    let quota_ok = if form.contains_key("group") || form.contains_key("max_budget") || truthy_flag(form.get("enabled")) {
+    let quota_ok = if form.contains_key("group")
+        || form.contains_key("max_budget")
+        || form.contains_key("is_admin")
+        || truthy_flag(form.get("enabled"))
+    {
         sync_local_budget(&state, &updated).await
     } else {
         true

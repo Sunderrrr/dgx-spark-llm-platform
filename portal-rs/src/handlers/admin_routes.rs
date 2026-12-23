@@ -76,9 +76,11 @@ pub(crate) async fn update_envelope(username: &str, amount: f64, duration: &str)
 /// without a call. Admins are uncapped by definition (docs/Home/Settings), so
 /// their envelope must not keep a default or group cap.
 pub(crate) async fn clear_envelope(username: &str) -> bool {
-    let info = crate::keys::account_info(username).await;
-    if !info.exists || info.max_budget.is_none() {
-        return true;
+    match crate::keys::account_info_checked(username).await {
+        Ok(None) => return true,               // LiteLLM confirmed there is no user
+        Err(()) => return false,               // lookup failed: do not claim success
+        Ok(Some(info)) if info.max_budget.is_none() => return true,
+        Ok(Some(_)) => {}
     }
     super::key_routes::litellm_post(
         "/user/update",

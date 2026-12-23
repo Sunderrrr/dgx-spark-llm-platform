@@ -63,8 +63,8 @@ pub(crate) async fn default_budget(state: &AppState) -> f64 {
 pub(crate) async fn sync_local_budget(state: &AppState, row: &Local) -> bool {
     let pool = state.db.pool();
     // Admins are uncapped: never write the default/group quota onto them.
-    if local_is_admin(pool, row).await {
-        return super::admin_routes::clear_envelope(&row.username).await;
+    if crate::handlers::internal::is_admin_username(pool, &row.username).await {
+        return clear_admin_quota(pool, &row.username).await;
     }
     let eff = match row.max_budget {
         Some(b) => b,
@@ -111,26 +111,21 @@ pub(crate) async fn apply_group_quota(state: &AppState, username: &str) {
     let rs: Option<(Option<i64>, Option<f64>)> =
         sqlx::query_as("SELECT budget_manual, CAST(budget_auto AS REAL) FROM user_sources WHERE username=?").bind(username).fetch_optional(pool).await.ok().flatten();
     let Some((manual, previous)) = rs else { return };
+    let (group_admin, quota) = rights_from_groups(state, username).await;
+    // Admins are uncapped (docs, Home and Settings say so): clear any envelope
+    // inherited from the default/rights group or a manual cap, and stop
+    // tracking automatic quotas. This runs BEFORE the manual/grant guards so
+    // an account capped by hand before becoming admin is freed too. Removing
+    // the admin right later re-applies the group/default quota.
+    if group_admin || crate::handlers::internal::is_admin_username(pool, username).await {
+        clear_admin_quota(pool, username).await;
+        return;
+    }
     if manual.unwrap_or(0) != 0 {
         return;
     }
     let now = keys::iso(&chrono::Utc::now().naive_utc());
     if sqlx::query_scalar::<_, i64>("SELECT 1 FROM budget_grants WHERE username=? AND expires_at > ?").bind(username).bind(now).fetch_optional(pool).await.ok().flatten().is_some() {
-        return;
-    }
-    let (is_admin, quota) = rights_from_groups(state, username).await;
-    if is_admin {
-        // Admins are uncapped (docs, Home and Settings say so): clear any
-        // envelope inherited from the default/rights group and stop tracking
-        // an automatic quota. Removing the admin right later re-applies the
-        // group/default quota because `budget_auto` is NULL again.
-        if !super::admin_routes::clear_envelope(username).await {
-            return;
-        }
-        let _ = sqlx::query("UPDATE user_sources SET budget_auto=NULL WHERE username=?")
-            .bind(username)
-            .execute(pool)
-            .await;
         return;
     }
     let target = match (quota, previous) {
@@ -147,6 +142,34 @@ pub(crate) async fn apply_group_quota(state: &AppState, username: &str) {
         return;
     }
     let _ = sqlx::query("UPDATE user_sources SET budget_auto=? WHERE username=?").bind(quota.map(|_| target)).bind(username).execute(pool).await;
+}
+
+/// Admins are uncapped: clear their LiteLLM envelope and every portal quota
+/// override (manual cap, automatic quota, active grant). `false` means the
+/// envelope was not cleared (LiteLLM unreachable) — callers keep their state
+/// and retry on the next pass instead of pretending success.
+async fn clear_admin_quota(pool: &SqlitePool, username: &str) -> bool {
+    if !super::admin_routes::clear_envelope(username).await {
+        return false;
+    }
+    let _ = sqlx::query("UPDATE user_sources SET budget_manual=0, budget_auto=NULL WHERE username=?")
+        .bind(username)
+        .execute(pool)
+        .await;
+    let _ = sqlx::query("DELETE FROM budget_grants WHERE username=?").bind(username).execute(pool).await;
+    true
+}
+
+/// Local members to resync after a group edit: when the group's admin flag
+/// changed, every member (personal `max_budget` override included) must go
+/// through `sync_local_budget` (promotion clears the envelope, demotion
+/// restores their own/group/default cap); a quota-only edit keeps overrides.
+fn local_members_filter(admin_changed: bool) -> &'static str {
+    if admin_changed {
+        "WHERE group_name=?"
+    } else {
+        "WHERE group_name=? AND max_budget IS NULL"
+    }
 }
 
 /// `recompute_members(group)`: its directory members' right and quota follow now.
@@ -222,8 +245,9 @@ pub async fn admin_groups_create(State(state): State<AppState>, headers: HeaderM
     if let Some(existing) = sqlx::query_scalar::<_, String>("SELECT name FROM user_groups WHERE lower(name)=lower(?)").bind(&name).fetch_optional(pool).await.ok().flatten() {
         name = existing;
     }
+    let was_admin = local_group(pool, Some(&name)).await.is_some_and(|g| g.2);
     // Withdrawing the group's admin right must not leave the portal without a local admin.
-    if local_group(pool, Some(&name)).await.is_some_and(|g| g.2) && !is_admin {
+    if was_admin && !is_admin {
         let members = locals(pool, "WHERE group_name=?", Some(&name)).await;
         let mut any_admin = false;
         for m in &members {
@@ -247,8 +271,10 @@ pub async fn admin_groups_create(State(state): State<AppState>, headers: HeaderM
     .bind(keys::iso(&chrono::Local::now().naive_local()))
     .execute(pool)
     .await;
-    // The group's new quota reaches its local members without an override…
-    for u in locals(pool, "WHERE group_name=? AND max_budget IS NULL", Some(&name)).await {
+    // A change of the admin flag reaches every local member (personal override
+    // included: promotion frees them, demotion restores their own cap); a
+    // quota-only edit leaves overrides alone.
+    for u in locals(pool, local_members_filter(was_admin != is_admin), Some(&name)).await {
         sync_local_budget(&state, &u).await;
     }
     // …and its directory members, admin right included.
@@ -265,7 +291,8 @@ pub async fn admin_groups_delete(State(state): State<AppState>, Path(name): Path
     };
     let pool = state.db.pool();
     let members = locals(pool, "WHERE group_name=?", Some(&name)).await;
-    if local_group(pool, Some(&name)).await.is_some_and(|g| g.2) {
+    let was_admin = local_group(pool, Some(&name)).await.is_some_and(|g| g.2);
+    if was_admin {
         let mut any_admin = false;
         for m in &members {
             any_admin |= local_is_admin(pool, m).await;
@@ -284,7 +311,7 @@ pub async fn admin_groups_delete(State(state): State<AppState>, Path(name): Path
     // The members lose the group's quota: their new effective cap goes to LiteLLM.
     let mut failures = Vec::new();
     for m in &members {
-        if m.max_budget.is_some() {
+        if m.max_budget.is_some() && !was_admin {
             continue;
         }
         let fresh = locals(pool, "WHERE username=?", Some(&m.username)).await;
@@ -393,6 +420,12 @@ mod tests {
         assert_eq!(parse_budget(Some("inf")), Err("Quota invalide."));
         assert_eq!(parse_budget(Some("nan")), Err("Quota invalide."));
         assert!(parse_budget(Some("2e12")).is_err());
+    }
+
+    #[test]
+    fn admin_flag_change_resyncs_members_with_overrides() {
+        assert_eq!(local_members_filter(true), "WHERE group_name=?");
+        assert_eq!(local_members_filter(false), "WHERE group_name=? AND max_budget IS NULL");
     }
 
     #[test]

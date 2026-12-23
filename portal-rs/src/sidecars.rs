@@ -195,6 +195,8 @@ pub async fn metrics(db: &Database, kind: &str) -> Value {
     if let Some(v) = cached(&METRICS, kind, Duration::from_secs(3)) {
         return v;
     }
+    // `table` and `cols` below come from these fixed matches, never from input;
+    // every value is bound.
     let table = match kind {
         "ocr" => "ocr_jobs",
         "video" => "video_jobs",
@@ -204,13 +206,13 @@ pub async fn metrics(db: &Database, kind: &str) -> Value {
     // datetime.now() in the portal container, which runs in UTC.
     let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
     let pool = db.pool();
-    let count_today: i64 = sqlx::query_as::<_, (i64,)>(&format!("SELECT COUNT(*) FROM {table} WHERE created_at >= ?"))
+    let count_today: i64 = sqlx::query_as::<_, (i64,)>(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table} WHERE created_at >= ?")))
         .bind(&today)
         .fetch_one(pool)
         .await
         .map(|r| r.0)
         .unwrap_or(0);
-    let total: i64 = sqlx::query_as::<_, (i64,)>(&format!("SELECT COUNT(*) FROM {table}"))
+    let total: i64 = sqlx::query_as::<_, (i64,)>(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
         .fetch_one(pool)
         .await
         .map(|r| r.0)
@@ -221,9 +223,9 @@ pub async fn metrics(db: &Database, kind: &str) -> Value {
         "voice" => "duration_ms, text, audio_ms, NULL",
         _ => "duration_ms, NULL, NULL, req_duration_s",
     };
-    let recent: Vec<(Option<i64>, Option<String>, Option<i64>, Option<i64>)> = sqlx::query_as(&format!(
+    let recent: Vec<(Option<i64>, Option<String>, Option<i64>, Option<i64>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {cols} FROM {table} WHERE duration_ms IS NOT NULL ORDER BY id DESC LIMIT 20"
-    ))
+    )))
     .fetch_all(pool)
     .await
     .unwrap_or_default();
@@ -263,18 +265,18 @@ pub async fn metrics(db: &Database, kind: &str) -> Value {
         m["rtf"] = rtf.filter(|v| *v != 0.0).map(py_round1).into();
     }
     if kind == "video" {
-        let ends: Vec<(String, i64)> = sqlx::query_as(&format!(
+        let ends: Vec<(String, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT status, COUNT(*) FROM {table} WHERE status IN ('done','error') GROUP BY status"
-        ))
+        )))
         .fetch_all(pool)
         .await
         .unwrap_or_default();
         let get = |s: &str| ends.iter().find(|(k, _)| k == s).map_or(0, |(_, n)| *n);
         let finished = get("done") + get("error");
         m["success_rate"] = if finished != 0 { json!(py_round0(100.0 * get("done") as f64 / finished as f64)) } else { Value::Null };
-        let secs: Option<i64> = sqlx::query_as::<_, (Option<i64>,)>(&format!(
+        let secs: Option<i64> = sqlx::query_as::<_, (Option<i64>,)>(sqlx::AssertSqlSafe(format!(
             "SELECT SUM(req_duration_s) FROM {table} WHERE created_at >= ? AND req_duration_s IS NOT NULL"
-        ))
+        )))
         .bind(&today)
         .fetch_one(pool)
         .await

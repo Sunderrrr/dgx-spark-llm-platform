@@ -178,6 +178,8 @@ pub(super) async fn window(pool: &PgPool, period: &str, tz: &str) -> Result<Wind
          (SELECT MAX(\"startTime\") FROM @S@\"LiteLLM_SpendLogs\")::text FROM w"
     )
     .replace("@S@", &sp);
+    // `cur`/`prev` come from the fixed `period` match above and `sp` is a quoted
+    // schema resolved from the catalog; the display zone is bound.
     let (cur_utc, prev_utc, today, cur_date, now_utc, max_start): (
         String,
         String,
@@ -185,7 +187,7 @@ pub(super) async fn window(pool: &PgPool, period: &str, tz: &str) -> Result<Wind
         String,
         String,
         Option<String>,
-    ) = sqlx::query_as(&sql).bind(tz).fetch_one(&mut *conn).await?;
+    ) = sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(tz).fetch_one(&mut *conn).await?;
 
     // Check the display zone across every UTC hour this request can read from
     // the rollup (current + previous period, up to the newest stored row) and

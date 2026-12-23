@@ -13,7 +13,9 @@ tokio = { version = "1", features = ["full"] }
 tokio-util = { version = "0.7", features = ["io"] }
 tokio-stream = "0.1"
 serde_json = { version = "1.0", features = ["preserve_order"] }
-sqlx = { version = "0.8", features = ["runtime-tokio", "tls-rustls", "sqlite", "postgres", "chrono"] }
+# 0.9.1: first release admitting libsqlite3-sys 0.40 (RUSTSEC-2026-0459); 0.9's
+# optional MySQL `rsa` feature no longer pins rsa 0.9 (RUSTSEC-2023-0071).
+sqlx = { version = "0.9.1", features = ["runtime-tokio", "tls-rustls", "sqlite", "postgres", "chrono"] }
 tracing = "0.1"
 tracing-subscriber = "0.3"
 reqwest = { version = "0.12", features = ["json", "stream", "multipart"] }
@@ -21,7 +23,9 @@ reqwest = { version = "0.12", features = ["json", "stream", "multipart"] }
 lettre = { version = "0.11.26", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-native-tls", "hostname"] }
 libc = "0.2"
 ldap3 = { version = "0.11", default-features = false, features = ["tls-native"] }
-jsonwebtoken = { version = "10", features = ["rust_crypto"] }
+# 12 with rust_crypto pulls rsa 0.10 (RUSTSEC-2023-0071); verification API
+# (decode/decode_header/DecodingKey::from_jwk) and the algorithm allowlist stay.
+jsonwebtoken = { version = "12", features = ["rust_crypto"] }
 p256 = { version = "0.13", features = ["ecdsa"] }
 ed25519-dalek = "2"
 rsa = { version = "0.10", features = ["pkcs1v15"] }

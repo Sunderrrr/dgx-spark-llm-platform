@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+- **Dépendances — sortie de `rsa` 0.9.10, alerte Dependabot #19 close
+  (23/12/2026)** : l’alerte RUSTSEC-2023-0071 exigeait **deux** montées pour
+  vider le `Cargo.lock` — `sqlx` 0.8.6 → **0.9.1** et `jsonwebtoken` 10.4.0 →
+  **12.0.0** (feature `rust_crypto`) ; seule, aucune des deux ne retire
+  `rsa` 0.9.10. `jsonwebtoken` 12 vérifie RS/ES/PS avec `rsa` 0.10 (désormais
+  unique, partagé avec WebAuthn) sans changer l’API ni la sémantique de
+  `sso.rs` (allowlist RS256/384/512, ES256/384, PS256 ; JWKS, rotation de clé,
+  nonce, audience, issuer, leeway) ; un test vérifie RS256/384/512 et PS256, et
+  refuse PS384 et HS256 avant toute lecture du JWKS. Côté `sqlx`, les requêtes
+  dynamiques passent par `QueryBuilder` pour les listes de paramètres (compteurs
+  de connexion, réglages SSO/LDAP, SMTP du moniteur) et par `AssertSqlSafe`
+  après audit pour les seuls identifiants internes fixes (tables/colonnes
+  littérales, schéma du classement, DDL) ; aucune entrée utilisateur n’est
+  interpolée, aucune migration SQL ni changement de schéma. Au passage
+  `libsqlite3-sys` 0.30.1 → **0.40.0** ferme RUSTSEC-2026-0459. `check-deps.py`
+  et `docs/operations.md` ne gardent que les ignores WebAuthn (`crypto-bigint`
+  0387, `curve25519-dalek` 0620) et les avertissements `chrono`.
 - **Budget illimité des administrateurs (23/12/2026)** : un compte admin
   (propriétaire ou groupe d’administration) affichait « Illimitée (admin) »
   sur l’Accueil et dans les Réglages, mais gardait l’enveloppe LiteLLM par

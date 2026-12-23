@@ -331,7 +331,8 @@ mod tests {
         let fx: Value = serde_json::from_str(include_str!("../../../tests/fixtures/chat_library.json")).unwrap();
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
         for ddl in fx["schema"].as_array().unwrap() {
-            sqlx::query(ddl.as_str().unwrap()).execute(&pool).await.unwrap();
+            // DDL from the tracked test fixture, never request data.
+            sqlx::query(sqlx::AssertSqlSafe(ddl.as_str().unwrap().to_string())).execute(&pool).await.unwrap();
         }
         for (i, c) in fx["conversations"].as_array().unwrap().iter().enumerate() {
             sqlx::query("INSERT INTO conversations (username, client_id, title, messages, updated_at) VALUES ('u', ?, ?, ?, ?)")

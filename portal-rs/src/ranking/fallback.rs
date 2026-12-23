@@ -17,6 +17,8 @@ pub(super) async fn fetch(
     tz: &str,
     model: Option<&str>,
 ) -> Result<Fetched, sqlx::Error> {
+    // Every interpolated fragment is compile-time SQL or a quoted identifier
+    // resolved from the catalog; all values are bound.
     let model_sql = if model.is_some() { " AND model_group = $3" } else { "" };
     let (cache_read_sql, cache_creation_sql) = spend_cache_sql();
     let logs = qualified(&w.schema, "LiteLLM_SpendLogs");
@@ -49,7 +51,7 @@ pub(super) async fn fetch(
         creation = cache_creation_sql,
         logs = logs,
     );
-    let mut q = sqlx::query_as::<_, RankingRow>(&sql).bind(tz).bind(&w.cur_utc);
+    let mut q = sqlx::query_as::<_, RankingRow>(sqlx::AssertSqlSafe(sql)).bind(tz).bind(&w.cur_utc);
     if let Some(m) = model {
         q = q.bind(m);
     }
@@ -65,7 +67,7 @@ pub(super) async fn fetch(
             if model.is_some() { " AND model_group = $3" } else { "" },
             logs = &logs,
         );
-        let mut q = sqlx::query_as::<_, PrevRow>(&sql).bind(&w.prev_utc).bind(&w.cur_utc);
+        let mut q = sqlx::query_as::<_, PrevRow>(sqlx::AssertSqlSafe(sql)).bind(&w.prev_utc).bind(&w.cur_utc);
         if let Some(m) = model {
             q = q.bind(m);
         }
@@ -73,12 +75,12 @@ pub(super) async fn fetch(
     }
 
     // Models seen over the period, for the filter (never filtered itself).
-    let models: Vec<ModelRow> = sqlx::query_as(&format!(
+    let models: Vec<ModelRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT model_group, COUNT(*) FILTER (WHERE status = 'success'), \
          SUM(COALESCE(prompt_tokens,0) + COALESCE(completion_tokens,0))::bigint FROM {logs} \
          WHERE \"startTime\" >= $1::timestamp AND model_group IS NOT NULL AND model_group != '' \
          GROUP BY model_group ORDER BY model_group"
-    ))
+    )))
     .bind(&w.cur_utc)
     .fetch_all(pool)
     .await?;

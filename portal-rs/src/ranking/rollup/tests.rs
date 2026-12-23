@@ -264,9 +264,10 @@ fn probe_schema(suffix: &str) -> String {
 /// schema looks like to the connection.
 async fn create_probe(dsn: &str, schema: &str) -> (PgPool, PgPool) {
     let admin = PgPool::connect(dsn).await.expect("connect Postgres admin");
+    // Test-only schema name from this process and a suffix, quoted as an identifier.
     let q = sql::quote_ident(schema);
-    sqlx::query(&format!("DROP SCHEMA IF EXISTS {q} CASCADE")).execute(&admin).await.unwrap();
-    sqlx::query(&format!("CREATE SCHEMA {q}")).execute(&admin).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA IF EXISTS {q} CASCADE"))).execute(&admin).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {q}"))).execute(&admin).await.unwrap();
     let ddl = [
         format!(
             r#"CREATE TABLE {q}."LiteLLM_SpendLogs" (
@@ -296,7 +297,7 @@ async fn create_probe(dsn: &str, schema: &str) -> (PgPool, PgPool) {
         ),
     ];
     for stmt in ddl {
-        sqlx::query(&stmt).execute(&admin).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(stmt)).execute(&admin).await.unwrap();
     }
     let opts = PgConnectOptions::from_str(dsn)
         .unwrap()
@@ -307,8 +308,9 @@ async fn create_probe(dsn: &str, schema: &str) -> (PgPool, PgPool) {
 
 async fn drop_probe(admin: &PgPool, pool: PgPool, schema: &str) {
     pool.close().await;
+    // Same quoted test-only identifier as `create_probe`.
     let q = sql::quote_ident(schema);
-    sqlx::query(&format!("DROP SCHEMA IF EXISTS {q} CASCADE")).execute(admin).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA IF EXISTS {q} CASCADE"))).execute(admin).await.unwrap();
 }
 
 async fn insert_token(pool: &PgPool, token: &str, user: &str) {
@@ -333,7 +335,12 @@ async fn ensure_probe_objects(pool: &PgPool, ready: bool) -> Ctx {
 }
 
 async fn count_rows(pool: &PgPool, table: &str) -> i64 {
-    sqlx::query_scalar(&format!("SELECT count(*) FROM \"{table}\"")).fetch_one(pool).await.unwrap()
+    let sql = match table {
+        "ranking_events" => "SELECT count(*) FROM ranking_events",
+        "ranking_rollup" => "SELECT count(*) FROM ranking_rollup",
+        _ => panic!("unexpected rollup table {table}"),
+    };
+    sqlx::query_scalar(sql).fetch_one(pool).await.unwrap()
 }
 
 fn ts(base: NaiveDateTime, hours: i64, minutes: i64) -> String {
@@ -738,9 +745,9 @@ async fn probe_backfill_pause_resume_and_concurrent_inserts() {
     //    the first two hours manually, then resume and count the chunks left.
     let mut conn = pool.acquire().await.unwrap();
     let clear = format!("TRUNCATE {}, {}", ctx.q("ranking_events"), ctx.q("ranking_rollup"));
-    sqlx::query(&clear).execute(&mut *conn).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(clear.clone())).execute(&mut *conn).await.unwrap();
     set_meta(&mut conn, &ctx, "ready", "0").await.unwrap();
-    sqlx::query(&ctx.render(ddl::SQL_CLEAR_CURSOR)).execute(&mut *conn).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(ctx.render(ddl::SQL_CLEAR_CURSOR))).execute(&mut *conn).await.unwrap();
     let (min_s, max_s): (String, String) = sqlx::query_as(
         "SELECT date_trunc('hour', MIN(\"startTime\"))::text, date_trunc('hour', MAX(\"startTime\"))::text FROM \"LiteLLM_SpendLogs\"",
     )
@@ -766,9 +773,9 @@ async fn probe_backfill_pause_resume_and_concurrent_inserts() {
     // 4. Concurrent inserts and an in-flight write while a fresh backfill runs:
     //    trigger writes and chunk rebuilds must compose without gaps or double
     //    counts.
-    sqlx::query(&clear).execute(&mut *conn).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(clear)).execute(&mut *conn).await.unwrap();
     set_meta(&mut conn, &ctx, "ready", "0").await.unwrap();
-    sqlx::query(&ctx.render(ddl::SQL_CLEAR_CURSOR)).execute(&mut *conn).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(ctx.render(ddl::SQL_CLEAR_CURSOR))).execute(&mut *conn).await.unwrap();
     drop(conn);
     let producer = {
         let pool = pool.clone();

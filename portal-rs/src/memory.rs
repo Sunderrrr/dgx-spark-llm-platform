@@ -82,13 +82,16 @@ pub async fn settings(db: &SqlitePool, username: &str) -> (bool, bool) {
 
 /// `_mem_set_setting` / `_mem_set_enabled`: one user_prefs column, upserted.
 pub async fn set_pref(db: &SqlitePool, username: &str, column: &str, on: bool) -> Result<(), sqlx::Error> {
-    let column = match column {
-        "memory_search_chats" | "memory_sensitive" | "memory_enabled" => column,
+    // Only these three literal column names may be interpolated; the values are bound.
+    let column: &'static str = match column {
+        "memory_search_chats" => "memory_search_chats",
+        "memory_sensitive" => "memory_sensitive",
+        "memory_enabled" => "memory_enabled",
         _ => return Err(sqlx::Error::Protocol("unknown memory setting".into())),
     };
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO user_prefs (username, {column}) VALUES (?, ?) ON CONFLICT(username) DO UPDATE SET {column} = excluded.{column}"
-    ))
+    )))
     .bind(username)
     .bind(on as i64)
     .execute(db)
@@ -116,12 +119,13 @@ fn row_json(r: &sqlx::sqlite::SqliteRow, cols: &[&str]) -> Value {
 /// `_mem_graph`: every node and edge of the account (live facts unless `expired`).
 pub async fn graph(db: &SqlitePool, username: &str, include_expired: bool) -> Result<(Vec<Value>, Vec<Value>), sqlx::Error> {
     let where_ = if include_expired { "" } else { " AND valid_until IS NULL" };
-    let edges = sqlx::query(&format!(
+    // `where_` is one of two compile-time fragments; the username is bound.
+    let edges = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT e.id, e.relation, e.fact, e.source, e.created_at, e.valid_until, e.src_id, e.dst_id, \
          s.name AS subject, d.name AS object FROM memory_edges e \
          JOIN memory_nodes s ON s.id = e.src_id LEFT JOIN memory_nodes d ON d.id = e.dst_id \
          WHERE e.username = ?{where_} ORDER BY e.created_at DESC"
-    ))
+    )))
     .bind(username)
     .fetch_all(db)
     .await?;
@@ -321,8 +325,9 @@ pub async fn purge(db: &SqlitePool, username: &str) -> Result<i64, sqlx::Error> 
         .bind(username)
         .fetch_one(db)
         .await?;
+    // Literal table names only; the username is bound.
     for table in ["memory_edges", "memory_aliases", "memory_nodes"] {
-        sqlx::query(&format!("DELETE FROM {table} WHERE username = ?")).bind(username).execute(db).await?;
+        sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {table} WHERE username = ?"))).bind(username).execute(db).await?;
     }
     Ok(n)
 }

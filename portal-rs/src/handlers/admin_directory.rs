@@ -45,9 +45,11 @@ fn local_admin(row: &LocalRow, groups: &HashMap<String, GroupRow>) -> bool {
     row.is_admin != 0 || row.group.as_ref().and_then(|g| groups.get(g)).is_some_and(|g| g.2 != 0)
 }
 
-async fn locals(pool: &sqlx::SqlitePool, filter: &str, arg: Option<&str>) -> Vec<(String, LocalRow)> {
+async fn locals(pool: &sqlx::SqlitePool, filter: &'static str, arg: Option<&str>) -> Vec<(String, LocalRow)> {
+    // `filter` is a compile-time SQL fragment from the two call sites below;
+    // `arg` is bound.
     let sql = format!("SELECT id, username, fullname, COALESCE(is_admin, 0), group_name, CAST(max_budget AS REAL), COALESCE(enabled, 0) FROM local_users {filter}");
-    let mut q = sqlx::query_as::<_, (i64, String, Option<String>, i64, Option<String>, Option<f64>, i64)>(&sql);
+    let mut q = sqlx::query_as::<_, (i64, String, Option<String>, i64, Option<String>, Option<f64>, i64)>(sqlx::AssertSqlSafe(sql));
     if let Some(a) = arg {
         q = q.bind(a);
     }
@@ -277,7 +279,8 @@ pub async fn admin_user_detail(State(state): State<AppState>, Path(username): Pa
     let default = super::admin_groups::default_budget(&state).await;
     let mut media = serde_json::Map::new();
     for (k, t) in [("image", "image_jobs"), ("video", "video_jobs"), ("voice", "voice_jobs"), ("ocr", "ocr_jobs")] {
-        let (count, last): (i64, Option<String>) = sqlx::query_as(&format!("SELECT COUNT(*), MAX(created_at) FROM {t} WHERE username=?")).bind(&username).fetch_one(pool).await.unwrap_or((0, None));
+        // Literal table names only; the username is bound.
+        let (count, last): (i64, Option<String>) = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT COUNT(*), MAX(created_at) FROM {t} WHERE username=?"))).bind(&username).fetch_one(pool).await.unwrap_or((0, None));
         media.insert(k.into(), json!({"count": count, "last": last}));
     }
     let requests: Vec<Value> = sqlx::query("SELECT model_id, status, created_at FROM model_requests WHERE username=? ORDER BY created_at DESC LIMIT 10")

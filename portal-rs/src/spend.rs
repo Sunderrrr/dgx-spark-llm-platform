@@ -38,6 +38,7 @@ pub async fn key_user_map(pool: &PgPool) -> HashMap<String, String> {
         }
     }
     let mut mapping = HashMap::new();
+    // Literal table names only; no value is interpolated.
     for table in [
         "LiteLLM_VerificationToken",
         "LiteLLM_DeletedVerificationToken",
@@ -45,7 +46,7 @@ pub async fn key_user_map(pool: &PgPool) -> HashMap<String, String> {
     ] {
         // A table without `metadata` (the deprecated one) fails: skipped, as in Flask.
         let sql = format!("SELECT token, metadata->>'user' FROM \"{table}\"");
-        if let Ok(rows) = sqlx::query_as::<_, (Option<String>, Option<String>)>(&sql).fetch_all(pool).await {
+        if let Ok(rows) = sqlx::query_as::<_, (Option<String>, Option<String>)>(sqlx::AssertSqlSafe(sql)).fetch_all(pool).await {
             for (token, user) in rows {
                 if let (Some(t), Some(u)) = (token, user) {
                     if !t.is_empty() && !u.is_empty() {

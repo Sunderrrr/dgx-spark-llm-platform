@@ -475,13 +475,15 @@ async fn reset_attempts_tx(tx: &mut Transaction<'_, Sqlite>, keys: &[&str]) -> R
     if keys.is_empty() {
         return Ok(());
     }
-    let placeholders = vec!["?"; keys.len()].join(",");
-    let sql = format!("DELETE FROM login_attempts WHERE key IN ({placeholders})");
-    let mut q = sqlx::query(&sql);
-    for key in keys {
-        q = q.bind(*key);
+    let mut q = sqlx::QueryBuilder::<Sqlite>::new("DELETE FROM login_attempts WHERE key IN (");
+    {
+        let mut sep = q.separated(", ");
+        for key in keys {
+            sep.push_bind(*key);
+        }
+        sep.push_unseparated(")");
     }
-    q.execute(&mut **tx).await.map(|_| ())
+    q.build().execute(&mut **tx).await.map(|_| ())
 }
 
 /// `_login_fail(keys)`: one more failure in the window for each key; the sixth
@@ -507,16 +509,16 @@ pub async fn fail_keys(pool: &SqlitePool, keys: &[&str]) {
         }
         rows.push((key, fails, first_at, locked_until));
     }
-    let placeholders = vec!["(?,?,?,?)"; rows.len()].join(",");
-    let sql = format!(
-        "INSERT INTO login_attempts (key, fails, first_at, locked_until) VALUES {placeholders} \
-         ON CONFLICT(key) DO UPDATE SET fails=excluded.fails, first_at=excluded.first_at, locked_until=excluded.locked_until"
+    let mut q = sqlx::QueryBuilder::<Sqlite>::new(
+        "INSERT INTO login_attempts (key, fails, first_at, locked_until) ",
     );
-    let mut q = sqlx::query(&sql);
-    for (key, fails, first_at, locked_until) in &rows {
-        q = q.bind(*key).bind(*fails).bind(*first_at).bind(*locked_until);
-    }
-    let _ = q.execute(pool).await;
+    q.push_values(rows.iter(), |mut row, (key, fails, first_at, locked_until)| {
+        row.push_bind(*key).push_bind(*fails).push_bind(*first_at).push_bind(*locked_until);
+    });
+    q.push(
+        " ON CONFLICT(key) DO UPDATE SET fails=excluded.fails, first_at=excluded.first_at, locked_until=excluded.locked_until",
+    );
+    let _ = q.build().execute(pool).await;
 }
 
 /// `_login_fail(key)` for one counter.
@@ -529,13 +531,15 @@ pub async fn reset_keys(pool: &SqlitePool, keys: &[&str]) {
     if keys.is_empty() {
         return;
     }
-    let placeholders = vec!["?"; keys.len()].join(",");
-    let sql = format!("DELETE FROM login_attempts WHERE key IN ({placeholders})");
-    let mut q = sqlx::query(&sql);
-    for key in keys {
-        q = q.bind(*key);
+    let mut q = sqlx::QueryBuilder::<Sqlite>::new("DELETE FROM login_attempts WHERE key IN (");
+    {
+        let mut sep = q.separated(", ");
+        for key in keys {
+            sep.push_bind(*key);
+        }
+        sep.push_unseparated(")");
     }
-    let _ = q.execute(pool).await;
+    let _ = q.build().execute(pool).await;
 }
 
 /// `_login_reset(key)`.

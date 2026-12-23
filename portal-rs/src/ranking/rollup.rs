@@ -152,6 +152,9 @@ impl Ctx {
     }
 
     /// Render a template: `@S@` becomes `"schema".`, `@Q@` becomes `"schema"`.
+    /// Only compile-time templates and the catalog-resolved schema (quoted via
+    /// `quote_ident`) are interpolated, so query callers wrap the result in
+    /// `AssertSqlSafe`.
     fn render(&self, template: &str) -> String {
         template
             .replace("@S@", &sql::schema_prefix(&self.schema))
@@ -436,17 +439,17 @@ async fn trigger_count(conn: &mut PgConnection, logs_q: &str) -> Result<i64, sql
 }
 
 async fn meta_get(conn: &mut PgConnection, ctx: &Ctx, key: &str) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar(&ctx.render("SELECT value FROM @S@ranking_rollup_meta WHERE key = $1"))
+    sqlx::query_scalar(sqlx::AssertSqlSafe(ctx.render("SELECT value FROM @S@ranking_rollup_meta WHERE key = $1")))
         .bind(key)
         .fetch_optional(&mut *conn)
         .await
 }
 
 async fn set_meta(conn: &mut PgConnection, ctx: &Ctx, key: &str, value: &str) -> Result<(), sqlx::Error> {
-    sqlx::query(&ctx.render(
+    sqlx::query(sqlx::AssertSqlSafe(ctx.render(
         "INSERT INTO @S@ranking_rollup_meta (key, value) VALUES ($1, $2) \
          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
-    ))
+    )))
     .bind(key)
     .bind(value)
     .execute(&mut *conn)
@@ -528,7 +531,7 @@ async fn backfill_phase(
 ) -> Result<SetupOutcome, sqlx::Error> {
     set_meta(conn, ctx, "ready", "0").await?;
     if !resume {
-        sqlx::query(&ctx.render(ddl::SQL_CLEAR_CURSOR)).execute(&mut *conn).await?;
+        sqlx::query(sqlx::AssertSqlSafe(ctx.render(ddl::SQL_CLEAR_CURSOR))).execute(&mut *conn).await?;
     }
     let step_hours = env_u64("RANKING_ROLLUP_CHUNK_HOURS", 1).clamp(1, 24) as i64;
     let started = Instant::now();
@@ -542,8 +545,8 @@ async fn backfill_phase(
                 &chrono::Utc::now().format("%Y-%m-%d %H:%M:%S UTC").to_string(),
             )
             .await?;
-            let _ = sqlx::query(&ctx.render(ddl::SQL_ANALYZE_ROLLUP)).execute(&mut *conn).await;
-            let _ = sqlx::query(&ctx.render(ddl::SQL_ANALYZE_EVENTS)).execute(&mut *conn).await;
+            let _ = sqlx::query(sqlx::AssertSqlSafe(ctx.render(ddl::SQL_ANALYZE_ROLLUP))).execute(&mut *conn).await;
+            let _ = sqlx::query(sqlx::AssertSqlSafe(ctx.render(ddl::SQL_ANALYZE_EVENTS))).execute(&mut *conn).await;
             info!(
                 "ranking rollup: backfilled {} stored rows in {} chunks ({:.1} s)",
                 rows,
@@ -618,23 +621,24 @@ async fn backfill(
     retry: LockRetry,
 ) -> Result<BackfillOutcome, sqlx::Error> {
     let source: (Option<String>, Option<String>) =
-        sqlx::query_as(&ctx.render(ddl::SQL_BOUNDS_SOURCE)).fetch_one(&mut *conn).await?;
+        sqlx::query_as(sqlx::AssertSqlSafe(ctx.render(ddl::SQL_BOUNDS_SOURCE))).fetch_one(&mut *conn).await?;
     if source.0.is_none() {
+        // Both fragments are quoted identifiers from `ctx.q`; no input.
         let clear = format!(
             "TRUNCATE {}, {}",
             ctx.q("ranking_events"),
             ctx.q("ranking_rollup")
         );
         let mut tx = conn.begin().await?;
-        sqlx::query(&clear).execute(&mut *tx).await?;
-        sqlx::query(&ctx.render(ddl::SQL_CLEAR_CURSOR)).execute(&mut *tx).await?;
+        sqlx::query(sqlx::AssertSqlSafe(clear)).execute(&mut *tx).await?;
+        sqlx::query(sqlx::AssertSqlSafe(ctx.render(ddl::SQL_CLEAR_CURSOR))).execute(&mut *tx).await?;
         tx.commit().await?;
         return Ok(BackfillOutcome::Completed { chunks: 0, rows: 0 });
     }
     // Cover every bucket present in the rollup tables too, so a rebuild also
     // removes stale rows left outside the source's current min/max.
     let bounds: (Option<String>, Option<String>) =
-        sqlx::query_as(&ctx.render(ddl::SQL_BOUNDS)).fetch_one(&mut *conn).await?;
+        sqlx::query_as(sqlx::AssertSqlSafe(ctx.render(ddl::SQL_BOUNDS))).fetch_one(&mut *conn).await?;
     let (Some(min_s), Some(max_s)) = bounds else {
         return Ok(BackfillOutcome::Completed { chunks: 0, rows: 0 });
     };
@@ -643,7 +647,7 @@ async fn backfill(
 
     let cursor = if resume {
         let raw: Option<String> =
-            sqlx::query_scalar(&ctx.render(ddl::SQL_READ_CURSOR)).fetch_optional(&mut *conn).await?;
+            sqlx::query_scalar(sqlx::AssertSqlSafe(ctx.render(ddl::SQL_READ_CURSOR))).fetch_optional(&mut *conn).await?;
         match raw.as_deref().map(parse_bound) {
             Some(Ok(c)) => Some(c),
             Some(Err(e)) => {
@@ -705,24 +709,25 @@ async fn try_chunk(
         )
         .execute(&mut *tx)
         .await?;
-        sqlx::query(&ctx.render(ddl::SQL_LOCK_CHUNK)).execute(&mut *tx).await?;
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(ctx.render(ddl::SQL_LOCK_CHUNK))).execute(&mut *tx).await?;
+        // Both table names are quoted identifiers from `ctx.q`; bounds are bound.
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM {} WHERE bucket >= $1::timestamp AND bucket < $2::timestamp",
             ctx.q("ranking_rollup")
-        ))
+        )))
         .bind(a)
         .bind(b)
         .execute(&mut *tx)
         .await?;
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM {} WHERE start_time >= $1::timestamp AND start_time < $2::timestamp",
             ctx.q("ranking_events")
-        ))
+        )))
         .bind(a)
         .bind(b)
         .execute(&mut *tx)
         .await?;
-        let (events, rollup, cursor): (i64, i64, i64) = sqlx::query_as(&ctx.render(ddl::SQL_BACKFILL_CHUNK))
+        let (events, rollup, cursor): (i64, i64, i64) = sqlx::query_as(sqlx::AssertSqlSafe(ctx.render(ddl::SQL_BACKFILL_CHUNK)))
             .bind(a)
             .bind(b)
             .fetch_one(&mut *tx)
@@ -768,7 +773,8 @@ async fn ensure_objects(
     }
     let mut tx = conn.begin().await?;
     sqlx::query("SET LOCAL client_min_messages = warning").execute(&mut *tx).await?;
-    sqlx::query(&view).execute(&mut *tx).await?;
+    // `view` is built from quoted identifiers and fixed SQL text only.
+    sqlx::query(sqlx::AssertSqlSafe(view)).execute(&mut *tx).await?;
     for template in [
         ddl::DDL_ROLLUP,
         ddl::DDL_EVENTS,
@@ -779,7 +785,7 @@ async fn ensure_objects(
         ddl::DDL_SYNC_FN,
         ddl::DDL_TRUNCATE_FN,
     ] {
-        sqlx::query(&ctx.render(template)).execute(&mut *tx).await?;
+        sqlx::query(sqlx::AssertSqlSafe(ctx.render(template))).execute(&mut *tx).await?;
     }
     let logs_q = ctx.logs();
     let triggers: i64 = sqlx::query_scalar(
@@ -798,7 +804,7 @@ async fn ensure_objects(
             ddl::DDL_TRIGGER_SYNC,
             ddl::DDL_TRIGGER_TRUNCATE,
         ] {
-            sqlx::query(&ctx.render(template)).execute(&mut *tx).await?;
+            sqlx::query(sqlx::AssertSqlSafe(ctx.render(template))).execute(&mut *tx).await?;
         }
     }
     tx.commit().await
@@ -809,7 +815,7 @@ async fn drop_objects(conn: &mut PgConnection, ctx: &Ctx) -> Result<(), sqlx::Er
     let mut tx = conn.begin().await?;
     sqlx::query("SET LOCAL client_min_messages = warning").execute(&mut *tx).await?;
     for template in ddl::DROP_STMTS {
-        sqlx::query(&ctx.render(template)).execute(&mut *tx).await?;
+        sqlx::query(sqlx::AssertSqlSafe(ctx.render(template))).execute(&mut *tx).await?;
     }
     tx.commit().await
 }
@@ -828,7 +834,7 @@ async fn verify(conn: &mut PgConnection, ctx: &Ctx) -> Result<Verify, sqlx::Erro
         return Ok(Verify::MissingTriggers(triggers));
     }
     let row: (i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64) =
-        sqlx::query_as(&ctx.render(ddl::SQL_VERIFY)).fetch_one(&mut *conn).await?;
+        sqlx::query_as(sqlx::AssertSqlSafe(ctx.render(ddl::SQL_VERIFY))).fetch_one(&mut *conn).await?;
     let (rp, rc, rr, re, en, ep, ec, er, sp, sc, sr) = row;
     if rp == ep && ep == sp && rc == ec && ec == sc && rr == er && er == sr && re == en {
         Ok(Verify::Ok)
@@ -859,18 +865,18 @@ async fn probe_ready(pool: &PgPool) -> Result<bool, sqlx::Error> {
     if meta_get(&mut *conn, &ctx, "ready").await?.as_deref() != Some("1") {
         return Ok(false);
     }
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT bucket, owner_key, model_group, model, prompt, completion, cache_read, cache_creation, regular, requests \
          FROM {} ORDER BY bucket LIMIT 1",
         ctx.q("ranking_rollup")
-    ))
+    )))
     .fetch_optional(&mut *conn)
     .await?;
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT start_time, owner_key, model_group, model, prompt, completion, cache_read, cache_creation, regular, requests \
          FROM {} ORDER BY start_time LIMIT 1",
         ctx.q("ranking_events")
-    ))
+    )))
     .fetch_optional(&mut *conn)
     .await?;
     Ok(true)
@@ -928,7 +934,9 @@ async fn fetch_current(
         b_rollup = bucket_expr("bucket", period),
         b_events = bucket_expr("start_time", period),
     );
-    let mut q = sqlx::query_as::<_, RankingRow>(&sql).bind(tz).bind(&w.cur_utc);
+    // Only compile-time SQL fragments and the quoted catalog schema are
+    // interpolated; every value is bound.
+    let mut q = sqlx::query_as::<_, RankingRow>(sqlx::AssertSqlSafe(sql)).bind(tz).bind(&w.cur_utc);
     if let Some(m) = model {
         q = q.bind(m);
     }
@@ -962,7 +970,7 @@ async fn fetch_previous(
            FROM {sp}ranking_events, b WHERE start_time >= GREATEST(b.cur_floor, b.prev_ceil) AND start_time < b.cur{filter} \
          ) u GROUP BY api_key ORDER BY api_key",
     );
-    let mut q = sqlx::query_as::<_, PrevRow>(&sql).bind(&w.prev_utc).bind(&w.cur_utc);
+    let mut q = sqlx::query_as::<_, PrevRow>(sqlx::AssertSqlSafe(sql)).bind(&w.prev_utc).bind(&w.cur_utc);
     if let Some(m) = model {
         q = q.bind(m);
     }
@@ -986,7 +994,7 @@ async fn fetch_models(
            FROM {sp}ranking_events, f WHERE start_time >= f.cur AND start_time < f.full_start AND model_group <> '' \
          ) u GROUP BY model_group ORDER BY model_group",
     );
-    sqlx::query_as::<_, ModelRow>(&sql).bind(&w.cur_utc).fetch_all(&mut **tx).await
+    sqlx::query_as::<_, ModelRow>(sqlx::AssertSqlSafe(sql)).bind(&w.cur_utc).fetch_all(&mut **tx).await
 }
 
 /// Local bucket of a UTC timestamp column, exactly as the direct query computes

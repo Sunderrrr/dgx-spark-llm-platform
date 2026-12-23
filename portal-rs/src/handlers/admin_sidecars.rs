@@ -62,11 +62,12 @@ async fn catalog_delete(state: AppState, headers: HeaderMap, body: axum::body::B
         Err(r) => return r,
     };
     let id: i64 = path.rsplit('/').next().and_then(|v| v.parse().ok()).unwrap_or(-1);
-    let row: Option<(String,)> = sqlx::query_as(&format!("SELECT name FROM {table} WHERE id=?")).bind(id).fetch_optional(state.db.pool()).await.ok().flatten();
+    // `table` is a `&'static str` chosen by the route, never a request value.
+    let row: Option<(String,)> = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT name FROM {table} WHERE id=?"))).bind(id).fetch_optional(state.db.pool()).await.ok().flatten();
     let Some((name,)) = row else {
         return json_error(missing, StatusCode::NOT_FOUND);
     };
-    let _ = sqlx::query(&format!("DELETE FROM {table} WHERE id=?")).bind(id).execute(state.db.pool()).await;
+    let _ = sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {table} WHERE id=?"))).bind(id).execute(state.db.pool()).await;
     crate::sessions::log_audit(state.db.pool(), &s.username, audit, &name).await;
     json_ok(done, json!({}))
 }

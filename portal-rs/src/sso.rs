@@ -12,7 +12,7 @@
 //! expiry, nonce, signature — is still verified on every callback.
 use jsonwebtoken::jwk::{Jwk, JwkSet};
 use serde_json::{json, Value};
-use sqlx::SqlitePool;
+use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -34,14 +34,14 @@ pub struct Oidc {
 /// through the same `config_store` boundary as every other setting reader.
 async fn settings_of(pool: &SqlitePool, names: &[&str]) -> HashMap<String, String> {
     let keys: Vec<String> = names.iter().map(|n| format!("cfg_{n}")).collect();
-    let placeholders = vec!["?"; keys.len()].join(",");
-    let sql = format!("SELECT key, value FROM settings WHERE key IN ({placeholders})");
-    let mut q = sqlx::query_as::<_, (String, String)>(&sql);
+    let mut q = QueryBuilder::<Sqlite>::new("SELECT key, value FROM settings WHERE key IN (");
+    let mut sep = q.separated(", ");
     for k in &keys {
-        q = q.bind(k);
+        sep.push_bind(k);
     }
+    sep.push_unseparated(")");
     let mut out = HashMap::new();
-    for (k, v) in q.fetch_all(pool).await.unwrap_or_default() {
+    for (k, v) in q.build_query_as::<(String, String)>().fetch_all(pool).await.unwrap_or_default() {
         let v = crate::config_store::open_value(&v);
         if !v.trim().is_empty() {
             out.insert(k, v);
@@ -417,6 +417,56 @@ mod tests {
         signing_der: Vec<u8>,
         jwk: Value,
         kid: Option<String>,
+        alg: jsonwebtoken::Algorithm,
+    }
+
+    /// A runtime random source for test RSA keys: `rsa` 0.10 takes
+    /// `rand_core` 0.10's `TryCryptoRng`, backed here by `getrandom`.
+    struct SysRng;
+
+    impl rsa::rand_core::TryRng for SysRng {
+        type Error = getrandom::Error;
+
+        fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+            let mut b = [0u8; 4];
+            getrandom::getrandom(&mut b)?;
+            Ok(u32::from_ne_bytes(b))
+        }
+
+        fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+            let mut b = [0u8; 8];
+            getrandom::getrandom(&mut b)?;
+            Ok(u64::from_ne_bytes(b))
+        }
+
+        fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
+            getrandom::getrandom(dst)
+        }
+    }
+
+    impl rsa::rand_core::TryCryptoRng for SysRng {}
+
+    /// A throwaway RSA key generated at runtime, with its public JWK member.
+    fn new_rsa_key(kid: Option<&str>, alg: jsonwebtoken::Algorithm) -> TestKey {
+        use base64::Engine;
+        use rsa::traits::PublicKeyParts;
+        let mut rng = SysRng;
+        let key = rsa::PrivateKey::new(&mut rng, 2048).expect("generate test RSA key");
+        let public = key.to_public_key();
+        let b64 = |b: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b);
+        let alg_name = match alg {
+            jsonwebtoken::Algorithm::PS256 => "PS256",
+            _ => "RS256",
+        };
+        let mut jwk = json!({
+            "kty": "RSA", "use": "sig", "alg": alg_name,
+            "n": b64(&public.n_bytes()), "e": b64(&public.e_bytes()),
+        });
+        if let Some(k) = kid {
+            jwk["kid"] = json!(k);
+        }
+        let der = rsa::pkcs1::EncodeRsaPrivateKey::to_pkcs1_der(&key).expect("encode test RSA key");
+        TestKey { signing_der: der.as_bytes().to_vec(), jwk, kid: kid.map(str::to_string), alg }
     }
 
     fn new_es256_key(kid: Option<&str>) -> TestKey {
@@ -438,22 +488,34 @@ mod tests {
         if let Some(k) = kid {
             jwk["kid"] = json!(k);
         }
-        TestKey { signing_der: der.as_bytes().to_vec(), jwk, kid: kid.map(str::to_string) }
+        TestKey { signing_der: der.as_bytes().to_vec(), jwk, kid: kid.map(str::to_string), alg: jsonwebtoken::Algorithm::ES256 }
     }
 
     fn jwks_body(keys: &[&TestKey]) -> String {
         json!({"keys": keys.iter().map(|k| k.jwk.clone()).collect::<Vec<_>>()}).to_string()
     }
 
-    fn id_token_with_exp(key: &TestKey, nonce: &str, exp: i64) -> String {
+    fn id_token_alg(key: &TestKey, alg: jsonwebtoken::Algorithm, nonce: &str, exp: i64) -> String {
+        use jsonwebtoken::Algorithm;
         let now = crate::clock::now_s() as i64;
         let claims = json!({
             "iss": "http://example.org", "sub": "alice", "aud": "client",
             "exp": exp, "iat": now, "nonce": nonce,
         });
-        let mut header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::ES256);
+        let mut header = jsonwebtoken::Header::new(alg);
         header.kid = key.kid.clone();
-        jsonwebtoken::encode(&header, &claims, &jsonwebtoken::EncodingKey::from_ec_der(&key.signing_der)).unwrap()
+        let signing = match alg {
+            Algorithm::ES256 | Algorithm::ES384 => jsonwebtoken::EncodingKey::from_ec_der(&key.signing_der),
+            Algorithm::RS256 | Algorithm::RS384 | Algorithm::RS512 | Algorithm::PS256 | Algorithm::PS384 | Algorithm::PS512 => {
+                jsonwebtoken::EncodingKey::from_rsa_der(&key.signing_der)
+            }
+            _ => panic!("unsupported test algorithm {alg:?}"),
+        };
+        jsonwebtoken::encode(&header, &claims, &signing).unwrap()
+    }
+
+    fn id_token_with_exp(key: &TestKey, nonce: &str, exp: i64) -> String {
+        id_token_alg(key, key.alg, nonce, exp)
     }
 
     fn id_token(key: &TestKey, nonce: &str) -> String {
@@ -530,5 +592,41 @@ mod tests {
         let expired = id_token_with_exp(&key, "n1", (crate::clock::now_s() as i64) - 3600);
         assert!(verify_id_token(&md, &c, &expired, "n1").await.is_err());
         assert_eq!(hits.load(Ordering::SeqCst), 1, "a non-signature failure must not refresh the JWKS");
+    }
+
+    /// jsonwebtoken 12 verifies RSA id_tokens through rsa 0.10, from a JWKS
+    /// key: the accepted RS* and PS256 entries verify, while PS384 and HS256
+    /// stay outside the allowlist and are refused before any JWKS fetch.
+    #[tokio::test]
+    async fn rsa_tokens_verify_with_rs_and_ps_and_the_allowlist_stays_exact() {
+        use jsonwebtoken::Algorithm;
+        let _guard = CACHE_TESTS.lock().await;
+        let key = new_rsa_key(Some("rsa1"), Algorithm::RS256);
+        let (base, hits, _state) = serve_switching(200, &jwks_body(&[&key])).await;
+        let md = json!({"issuer": "http://example.org", "jwks_uri": format!("{base}/jwks")});
+        let c = test_oidc();
+        for alg in [Algorithm::RS256, Algorithm::RS384, Algorithm::RS512, Algorithm::PS256] {
+            let token = id_token_alg(&key, alg, "n-rsa", (crate::clock::now_s() as i64) + 300);
+            let claims = verify_id_token(&md, &c, &token, "n-rsa").await.unwrap_or_else(|e| panic!("{alg:?}: {e}"));
+            assert_eq!(claims["sub"], "alice");
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "one JWKS fetch serves every RSA token");
+
+        let ps384 = id_token_alg(&key, Algorithm::PS384, "n-ps384", (crate::clock::now_s() as i64) + 300);
+        let err = verify_id_token(&md, &c, &ps384, "n-ps384").await.unwrap_err();
+        assert!(err.contains("unexpected id_token algorithm"), "PS384 is outside the allowlist, got {err}");
+        let claims = json!({
+            "iss": "http://example.org", "sub": "alice", "aud": "client",
+            "exp": (crate::clock::now_s() as i64) + 300, "nonce": "n-hs",
+        });
+        let hs256 = jsonwebtoken::encode(
+            &jsonwebtoken::Header::new(Algorithm::HS256),
+            &claims,
+            &jsonwebtoken::EncodingKey::from_secret(b"not-a-jwks-signing-key").unwrap(),
+        )
+        .unwrap();
+        let err = verify_id_token(&md, &c, &hs256, "n-hs").await.unwrap_err();
+        assert!(err.contains("unexpected id_token algorithm"), "HS256 is outside the allowlist, got {err}");
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "refused algorithms never fetch the JWKS");
     }
 }

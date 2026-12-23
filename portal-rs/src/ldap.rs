@@ -44,14 +44,14 @@ impl Config {
 /// decryption every other reader goes through.
 async fn settings_of(pool: &SqlitePool, names: &[&str]) -> HashMap<String, String> {
     let keys: Vec<String> = names.iter().map(|n| format!("cfg_{n}")).collect();
-    let placeholders = vec!["?"; keys.len()].join(",");
-    let sql = format!("SELECT key, value FROM settings WHERE key IN ({placeholders})");
-    let mut q = sqlx::query_as::<_, (String, String)>(&sql);
+    let mut q = sqlx::QueryBuilder::<sqlx::Sqlite>::new("SELECT key, value FROM settings WHERE key IN (");
+    let mut sep = q.separated(", ");
     for k in &keys {
-        q = q.bind(k);
+        sep.push_bind(k);
     }
+    sep.push_unseparated(")");
     let mut out = HashMap::new();
-    for (k, v) in q.fetch_all(pool).await.unwrap_or_default() {
+    for (k, v) in q.build_query_as::<(String, String)>().fetch_all(pool).await.unwrap_or_default() {
         let v = crate::config_store::open_value(&v);
         if !v.trim().is_empty() {
             out.insert(k, v);

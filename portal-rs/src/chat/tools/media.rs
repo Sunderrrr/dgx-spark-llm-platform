@@ -92,10 +92,15 @@ where
 async fn wait_job(state: &AppState, table: &str, prompt_id: &str, username: &str, timeout: Duration, out: &Out) -> Option<(String, i64)> {
     let start = Instant::now();
     let mut next_beat = start + HEARTBEAT;
-    let sql = format!("SELECT status, {} FROM {table} WHERE prompt_id=? AND username=?", if table == "image_jobs" { "done_count" } else { "0" });
+    // Fixed statements: no caller-supplied SQL fragment reaches the query.
+    let sql = match table {
+        "image_jobs" => "SELECT status, done_count FROM image_jobs WHERE prompt_id=? AND username=?",
+        "video_jobs" => "SELECT status, 0 FROM video_jobs WHERE prompt_id=? AND username=?",
+        _ => return None,
+    };
     while start.elapsed() < timeout {
         tokio::time::sleep(POLL).await;
-        let row: Option<(Option<String>, Option<i64>)> = sqlx::query_as(&sql).bind(prompt_id).bind(username).fetch_optional(state.db.pool()).await.ok().flatten();
+        let row: Option<(Option<String>, Option<i64>)> = sqlx::query_as(sql).bind(prompt_id).bind(username).fetch_optional(state.db.pool()).await.ok().flatten();
         if let Some((status, done)) = row {
             let status = status.unwrap_or_default();
             if status != "running" && status != "pending" {

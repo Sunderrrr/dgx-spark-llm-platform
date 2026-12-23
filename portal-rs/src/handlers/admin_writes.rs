@@ -234,14 +234,15 @@ pub async fn admin_catalog_delete(State(state): State<AppState>, Path((kind, cid
         Err(r) => return r,
     };
     let pool = state.db.pool();
-    let name: Option<String> = match sqlx::query_scalar(&format!("SELECT name FROM {table} WHERE id=?")).bind(cid).fetch_optional(pool).await {
+    // `table` comes from `catalog_kind`, a fixed route-to-table mapping.
+    let name: Option<String> = match sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT name FROM {table} WHERE id=?"))).bind(cid).fetch_optional(pool).await {
         Ok(n) => n,
         Err(_) => return auth::html_status(StatusCode::INTERNAL_SERVER_ERROR),
     };
     let Some(name) = name else {
         return json_error(missing, StatusCode::NOT_FOUND);
     };
-    let _ = sqlx::query(&format!("DELETE FROM {table} WHERE id=?")).bind(cid).execute(pool).await;
+    let _ = sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {table} WHERE id=?"))).bind(cid).execute(pool).await;
     crate::sessions::log_audit(pool, &s.username, action, &name).await;
     json_ok(done, json!({}))
 }

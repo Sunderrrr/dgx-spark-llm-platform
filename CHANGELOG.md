@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+- **Hygiène du dépôt et TLS post-quantique (23/12/2026)** : historique Git
+  réécrit (identité noreply, chemins et noms de voix personnels neutralisés ;
+  les anciens clones doivent être refaits), sauvegarde `docker-compose`
+  retirée, et veille hebdomadaire retirée du portail (assurée hors portail par
+  l’opérateur). Côté TLS, l’échange de clés hybride post-quantique
+  (`X25519MLKEM768`) est vérifié de bout en bout le 23/12 (visiteur →
+  Cloudflare → Traefik et accès direct, avec repli classique pour les vieux
+  clients) : aucun changement Traefik n’est nécessaire. Les certificats
+  post-quantiques publics ne sont pas encore disponibles (Let's Encrypt MTC en
+  staging, GA visée début février 2027 ; Origin CA ML-DSA annoncé pour janvier
+  2027 ; réémission des chaînes edge P-256 en P-384 avant le 15 janvier 2027) :
+  ne pas forcer TLS 1.3/PQ-only, prévoir un pilote d’origine ML-DSA en janvier
+  2027 et re-vérifier la chaîne edge après cette date.
 - **Dépendances — sortie de `rsa` 0.9.10, alerte Dependabot #19 close
   (23/12/2026)** : l’alerte RUSTSEC-2023-0071 exigeait **deux** montées pour
   vider le `Cargo.lock` — `sqlx` 0.8.6 → **0.9.1** et `jsonwebtoken` 10.4.0 →

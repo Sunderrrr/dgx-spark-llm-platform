@@ -70,6 +70,16 @@ The same bar as the local gate: nothing is « good enough to push anyway ».
 
 ---
 
+## Repository history (rewritten 2026-12-23)
+
+The public history was rewritten once to remove personal identifiers (e-mail
+addresses in authors and trailers, personal paths, voice-sample names). If you
+cloned before that date, re-clone or rebase onto the new `master`: the old
+commit hashes are no longer part of the project. GitHub's own pull-request
+records may still display pre-rewrite commit objects from before the rewrite.
+
+---
+
 ## Set up
 
 ```bash

@@ -470,8 +470,9 @@ search — it only extracts URLs it is given). Rules that are not obvious:
 
 Dependabot alerts stay active, but its automatic PRs are on hold (one branch,
 `master`) — see [`.github/dependabot.yml`](../.github/dependabot.yml). A weekly
-pass, scheduled for Monday morning, reviews and updates the inventory by hand
-in one readable batch per ecosystem:
+pass, run by the operator from their own tooling (the portal no longer schedules
+it), reviews and updates the inventory by hand in one readable batch per
+ecosystem:
 
 - **npm** (`dgx-portal-frontend`): `npm outdated`, `npm audit`; minors and
   patches only, with `npm ci`, `tsc`, `eslint`, tests and a production build.

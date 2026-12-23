@@ -13,7 +13,9 @@
     couvrent entités, accents, multi-lignes, texte brut, troncature et
     balises malformées. Le parseur borne les balises et la capture pour rester
     linéaire sur une sortie tronquée ou malformée, et la détection des blocs
-    Chandra est partagée avec le rendu du résultat. Le balayage de pages attend
+    Chandra est partagée avec le rendu du résultat, linéaire et consciente des
+    guillemets (un `>` dans un attribut ne masque plus `data-bbox`, une suite
+    de `<div` tronqués ne fait plus geler le flux). Le balayage de pages attend
     désormais la stabilisation de l’hydratation avant de contrôler les erreurs
     React.
   - **Conversations rechargées** : un raisonnement terminé dont la durée est

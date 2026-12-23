@@ -218,6 +218,26 @@ const ATTR_RE = /([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g
 const MAX_TAG_LENGTH = 4096;
 const MAX_BLOCK_CAPTURE = 4096;
 
+/** Index of the ">" closing a tag that starts at `start`, ignoring ">" inside
+ *  quoted attribute values, or -1 when the tag is malformed or longer than
+ *  MAX_TAG_LENGTH. Linear in the scanned window, so a truncated stream cannot
+ *  turn the parser quadratic. */
+function findTagEnd(html: string, start: number): number {
+  let quote = "";
+  const limit = Math.min(html.length, start + MAX_TAG_LENGTH + 1);
+  for (let j = start + 1; j < limit; j += 1) {
+    const ch = html[j];
+    if (quote) {
+      if (ch === quote) quote = "";
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === ">") {
+      return j;
+    }
+  }
+  return -1;
+}
+
 const VOID_TAGS = new Set([
   "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
   "param", "source", "track", "wbr",
@@ -302,12 +322,24 @@ export function extractChandraBlockTexts(html: string): string[] {
       continue;
     }
 
-    // A tag needs a closing ">"; if there is none, or it is implausibly far
-    // away, the rest is malformed text — append it once and stop scanning.
-    const gt = html.indexOf(">", lt + 1);
-    if (gt < 0 || gt - lt > MAX_TAG_LENGTH) {
-      appendText(html.slice(lt));
-      break;
+    // A tag needs a closing ">" outside quotes, within MAX_TAG_LENGTH; if
+    // there is none, fall back to the next ">" (a literal "< 5" never enters,
+    // because it does not start a tag) so a stray quote cannot abort the rest.
+    const nextChar = html[lt + 1] ?? "";
+    if (!/[a-zA-Z/!?]/.test(nextChar)) {
+      // A lone "<" (e.g. "prix < 5 € l'unité") is text, not a tag.
+      appendText("<");
+      i = lt + 1;
+      continue;
+    }
+    let gt = findTagEnd(html, lt);
+    if (gt < 0) {
+      const fallback = html.indexOf(">", lt + 1);
+      if (fallback < 0) {
+        appendText(html.slice(lt));
+        break;
+      }
+      gt = fallback;
     }
 
     HTML_TAG_RE.lastIndex = lt;
@@ -387,9 +419,36 @@ export function extractUnlimitedOcrTexts(raw: string): string[] {
 
 /** True when the raw OCR result carries Chandra blocks (`<div data-bbox …>`),
  *  with or without an equals sign, in any attribute order/case. Shared with
- *  the full result renderer so preview and result agree on the format. */
+ *  the full result renderer so preview and result agree on the format.
+ *  Linear and bounded: each candidate tag is scanned at most MAX_TAG_LENGTH
+ *  characters, with ">" inside quoted attributes ignored, so repeated or
+ *  truncated `<div` fragments cannot stall an OCR stream. */
 export function isChandraHtml(raw: string): boolean {
-  return /<div\b[^>]*\bdata-bbox\b/i.test(raw);
+  let from = 0;
+  while (from < raw.length) {
+    const lt = raw.indexOf("<", from);
+    if (lt < 0) return false;
+    const isDiv = raw.slice(lt, lt + 4).toLowerCase() === "<div"
+      && (raw[lt + 4] === undefined || /[\s>/]/.test(raw[lt + 4]));
+    if (!isDiv) {
+      from = lt + 1;
+      continue;
+    }
+    const gt = findTagEnd(raw, lt);
+    if (gt < 0) {
+      // A stream truncated before the closing ">" can still be a Chandra
+      // block: classify it as such so the raw HTML never leaks as a preview.
+      const windowEnd = Math.min(raw.length, lt + MAX_TAG_LENGTH + 1);
+      if (/\bdata-bbox\b/i.test(raw.slice(lt, windowEnd))) return true;
+      // A malformed leading tag must not hide a later valid block.
+      if (windowEnd >= raw.length) return false;
+      from = windowEnd;
+      continue;
+    }
+    if (/\bdata-bbox\b/i.test(raw.slice(lt, gt + 1))) return true;
+    from = gt + 1;
+  }
+  return false;
 }
 
 function joinPreviewTexts(texts: readonly string[]): string {

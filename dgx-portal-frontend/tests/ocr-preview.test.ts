@@ -18,6 +18,7 @@ import {
   decodeHtmlEntities,
   extractChandraBlockTexts,
   extractUnlimitedOcrTexts,
+  isChandraHtml,
   ocrPreviewText,
 } from "../lib/ocr-preview.ts";
 
@@ -69,6 +70,32 @@ test("malformed or truncated OCR output stays linear and previewable", () => {
     "the data-bbox= attribute",
   );
   assert.ok(Date.now() - started < 500, "malformed preview should not scan quadratically");
+});
+
+test("Chandra detection handles quoted '>' and stays linear on malformed streams", () => {
+  // A ">" inside an earlier quoted attribute must not hide data-bbox.
+  const quoted = '<div data-label="a > b" data-bbox="1 2 3 4"><p>Texte</p></div>';
+  assert.equal(isChandraHtml(quoted), true);
+  assert.equal(ocrPreviewText(quoted), "Texte");
+  // Repeated "<div" without any ">" must not scan the tail for every start.
+  const floods = `${"x".repeat(200)}${"<div".repeat(8000)}`;
+  const started = Date.now();
+  assert.equal(isChandraHtml(floods), false);
+  assert.ok(Date.now() - started < 250, "detection must stay linear on malformed input");
+  // Quoted ">" inside repeated tags must not defeat the tag guard either.
+  const tricky = '<div data-bbox="1 2 3 4">' + '<a ">">'.repeat(4000);
+  assert.equal(ocrPreviewText(tricky), "");
+  assert.ok(Date.now() - started < 500, "quoted '>' tags must parse linearly");
+  // A literal "<" in text followed by an apostrophe must not abort the parse.
+  assert.equal(
+    ocrPreviewText('<div data-bbox="1 2 3 4"><p>prix < 5 € l\'unité</p></div>'),
+    "prix < 5 € l'unité",
+  );
+  // A malformed leading <div must not hide a later valid block.
+  const leading =
+    '<div ' + "x".repeat(5000) + '<div data-bbox="1 2 3 4"><p>ok</p></div>';
+  assert.equal(isChandraHtml(leading), true);
+  assert.equal(ocrPreviewText(leading), "ok");
 });
 
 test("inline formatting stays glued together; block tags and <br> separate words", () => {

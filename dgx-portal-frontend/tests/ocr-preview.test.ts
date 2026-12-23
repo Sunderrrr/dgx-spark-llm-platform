@@ -47,6 +47,9 @@ test("HTML entities, accents and non-breaking spaces are decoded and normalised"
     + '12&nbsp;&euro; &mdash; &quot;ok&quot; &#233; &#x20AC;</p></div>';
   assert.equal(ocrPreviewText(html), 'L’été & l’automne : 12 € — "ok" é €');
   assert.equal(decodeHtmlEntities("&amp;lt; &unknown; &#x1F600;"), "&lt; &unknown; 😀");
+  // Uppercase hex references are valid HTML5; inherited prototype names are
+  // not entities and must stay literal.
+  assert.equal(decodeHtmlEntities("&#X20AC; &toString; &constructor;"), "€ &toString; &constructor;");
 });
 
 test("inline formatting stays glued together; block tags and <br> separate words", () => {

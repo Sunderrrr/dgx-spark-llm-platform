@@ -60,6 +60,7 @@ export function forSave(msgs: ChatMsg[]): Conversation["messages"] {
       role: m.role, content: m.content, hidden: m.hidden, reasoning: m.reasoning,
       reasoningMs: m.reasoningMs, ts: m.ts,
       truncated: m.truncated, isError: m.isError, pending: m.pending, images: m.images,
+      fileEdits: m.fileEdits,
     })),
     Infinity, IMAGES_SAVE_BUDGET);
 }

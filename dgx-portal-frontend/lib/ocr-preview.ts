@@ -185,7 +185,7 @@ const NAMED_ENTITIES: Record<string, string> = {
   Yuml: "\u0178",
 };
 
-const ENTITY_RE = /&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z][a-zA-Z0-9]+);/g;
+const ENTITY_RE = /&(#(?:[xX][0-9a-fA-F]+|\d+)|[a-zA-Z][a-zA-Z0-9]+);/g;
 
 function decodeNumericEntity(body: string): string | null {
   const hex = body[1] === "x" || body[1] === "X";
@@ -202,7 +202,11 @@ export function decodeHtmlEntities(text: string): string {
   if (!text || !text.includes("&")) return text;
   return text.replace(ENTITY_RE, (match: string, body: string) => {
     if (body.startsWith("#")) return decodeNumericEntity(body) ?? match;
-    return NAMED_ENTITIES[body] ?? match;
+    // Only the entities listed above decode: a bare lookup would resolve
+    // inherited Object.prototype names (`&toString;`, `&constructor;`).
+    return Object.prototype.hasOwnProperty.call(NAMED_ENTITIES, body)
+      ? NAMED_ENTITIES[body]
+      : match;
   });
 }
 

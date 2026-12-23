@@ -64,3 +64,10 @@ test("forSave then fromSaved round-trips the reload metadata", () => {
   assert.equal(back.reasoningMs, 4200);
   assert.equal(back.ts, TS);
 });
+
+test("forSave preserves edited files across the round trip", () => {
+  const edits = [{ name: "a.py", content: "print('v2')" }];
+  const saved = forSave([{ role: "assistant", content: "a", fileEdits: edits }]);
+  assert.deepEqual(saved[0].fileEdits, edits);
+  assert.deepEqual(fromSaved(saved[0]).fileEdits, edits);
+});

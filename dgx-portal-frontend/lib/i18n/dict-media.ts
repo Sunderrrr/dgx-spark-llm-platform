@@ -19,6 +19,7 @@ export const dictMedia: Record<string, string> = {
   "Elle n'est pas chargée : le Support démarre toujours à zéro.": "It is not loaded: Support always starts from scratch.",
   "Réflexion": "Thinking",
   "Réflexion en cours…": "Thinking…",
+  "Réflexion terminée": "Thought",
   "Réflexion du modèle (plus lente, plus coûteuse)": "Model thinking (slower, costlier)",
   "Auto (selon la demande)": "Auto (based on the request)",
   "Toujours": "Always",

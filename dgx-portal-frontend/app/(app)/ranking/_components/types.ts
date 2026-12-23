@@ -94,9 +94,7 @@ export function pct(v: number, locale: string, decimals = 2) {
   });
 }
 
-export function num(v: number, locale: string) {
-  return Math.round(v).toLocaleString(locale);
-}
+export { num } from "@/lib/ranking-format";
 
 /** A reference cost: « 12,40 $US », « $12.40 ». */
 export { money } from "@/lib/money";

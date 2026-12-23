@@ -47,6 +47,25 @@ const PERIODS = [
 const METRICS = ["total", "completion", "prompt", "requests", "per_request"];
 const ALL_MODELS = "__all__";
 
+/** True below 360 px, where the five period labels no longer fit the header
+ *  strip and the control becomes a Selector instead. Measured: with 8 px item
+ *  padding the labels need 295 px in English and 304 px in French; the page
+ *  leaves 312 px at 360 px and 272 px at 320 px (342 px at 390 px). Under
+ *  360 px a Selector keeps every option at its full label, like Metric/Model.
+ *  SSR-safe like `useIsNarrow`: starts false, corrects on mount. */
+const PERIOD_SELECTOR_QUERY = "(width < 360px)";
+function usePeriodAsSelector(): boolean {
+  const [compact, setCompact] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia(PERIOD_SELECTOR_QUERY);
+    const update = () => setCompact(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
+  return compact;
+}
+
 export type RankingSeed = { ranking: RankingData };
 
 export default function RankingPage({ seed }: { seed?: Seed<{ ranking: RankingData | null }> | null }) {
@@ -56,6 +75,7 @@ export default function RankingPage({ seed }: { seed?: Seed<{ ranking: RankingDa
   const csrf = useCsrf();
   const showToast = useToast();
   const isNarrow = useIsNarrow();
+  const periodAsSelector = usePeriodAsSelector();
   const [period, setPeriod] = useState<string>(RANKING_DEFAULT.period);
   const [metric, setMetric] = useState<string>(RANKING_DEFAULT.metric);
   const [by, setBy] = useState<string>("account");
@@ -155,11 +175,24 @@ export default function RankingPage({ seed }: { seed?: Seed<{ ranking: RankingDa
                   {t("Tokens réellement consommés sur la période, par compte.")}
                 </Text>
               </VStack>
-              <SegmentedControl label={t("Période")} value={period} onChange={setPeriod}>
-                {PERIODS.map((p) => (
-                  <SegmentedControlItem key={p.value} value={p.value} label={t(p.label)} />
-                ))}
-              </SegmentedControl>
+              {periodAsSelector ? (
+                <Selector
+                  label={t("Période")}
+                  isLabelHidden
+                  size="sm"
+                  controlClassName="touch-target-selector"
+                  value={period}
+                  onChange={(v) => { if (v) setPeriod(v); }}
+                  options={PERIODS.map((p) => ({ value: p.value, label: t(p.label) }))}
+                />
+              ) : (
+                <SegmentedControl className="ranking-segmented" label={t("Période")}
+                  value={period} onChange={setPeriod}>
+                  {PERIODS.map((p) => (
+                    <SegmentedControlItem key={p.value} value={p.value} label={t(p.label)} />
+                  ))}
+                </SegmentedControl>
+              )}
             </HStack>
 
             {/* Personal position: the only piece of information one came for. */}
@@ -227,11 +260,11 @@ export default function RankingPage({ seed }: { seed?: Seed<{ ranking: RankingDa
                     options={METRICS.map((m) => ({ value: m, label: t(metricLabel(m)) }))}
                   />
                 ) : (
-                  <SegmentedControl label={t("Métrique")} value={metric} onChange={setMetric}>
+                  <SegmentedControl className="ranking-segmented" label={t("Métrique")} value={metric} onChange={setMetric}>
                     {METRICS.map((m) => <SegmentedControlItem key={m} value={m} label={t(metricLabel(m))} />)}
                   </SegmentedControl>
                 )}
-                <SegmentedControl label={t("Classer")} value={by} onChange={setBy}>
+                <SegmentedControl className="ranking-segmented" label={t("Classer")} value={by} onChange={setBy}>
                   <SegmentedControlItem value="account" label={t("Comptes")} />
                   <SegmentedControlItem value="group" label={t("Groupes")} />
                 </SegmentedControl>

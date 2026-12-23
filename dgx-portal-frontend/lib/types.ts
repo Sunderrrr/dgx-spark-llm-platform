@@ -57,6 +57,12 @@ export type Conversation = {
     pending?: boolean;
     /** The thinking of the answer (kept so a reload shows it). */
     reasoning?: string;
+    /** Thinking duration in ms, kept so a reload shows « Thought for N s »
+     *  instead of the duration-less finished label. */
+    reasoningMs?: number;
+    /** When the message was sent/received (epoch ms), shown as the footer
+     *  timestamp. Absent on conversations saved before it was kept. */
+    ts?: number;
     images?: string[];
     /** The files the edit tools changed in that turn: dropping them on
      *  reload put the conversation back on the OLD versions. */

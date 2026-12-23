@@ -51,24 +51,31 @@ export function reasoningSeconds(durationMs: number): number | null {
 }
 
 /** The label of the reasoning header, in the active language. `t` is the
- *  translator from `lib/i18n`: the French msgids are the keys. */
+ *  translator from `lib/i18n`: the French msgids are the keys.
+ *
+ *  A finished block whose duration is unknown — every conversation saved
+ *  before `reasoningMs` was persisted, and a thought shorter than one second —
+ *  reads « Réflexion terminée » / « Thought », never « Thinking »: the block
+ *  is over, so the running wording would be a lie. The duration replaces it
+ *  as soon as it is known. */
 export function reasoningHeaderLabel(
   streaming: boolean,
   seconds: number | null,
   t: (fr: string) => string,
 ): string {
   if (streaming) return t("Réflexion en cours…") + (seconds === null ? "" : ` ${seconds} s`);
-  if (seconds === null) return t("Réflexion");
+  if (seconds === null) return t("Réflexion terminée");
   return t("A réfléchi {n} s").replace("{n}", String(seconds));
 }
 
 /** The part of the header that changes the PHRASE — not the ticking seconds.
  *  A change of this phase starts the label swap; a new second while thinking
- *  only updates the text in place. */
-export type ReasoningPhase = "streaming" | "done" | "idle";
+ *  only updates the text in place. Once the block is over it is `done`,
+ *  whether its final duration is known or not. */
+export type ReasoningPhase = "streaming" | "done";
 
-export function reasoningHeaderPhase(streaming: boolean, seconds: number | null): ReasoningPhase {
-  return streaming ? "streaming" : seconds === null ? "idle" : "done";
+export function reasoningHeaderPhase(streaming: boolean): ReasoningPhase {
+  return streaming ? "streaming" : "done";
 }
 
 // ── Sidebar count badges ────────────────────────────────────────────────────

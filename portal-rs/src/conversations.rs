@@ -115,6 +115,11 @@ const MAX_FILE_CHARS: usize = 400_000;
 const MAX_TOTAL_CHARS: usize = 1_200_000;
 const IMAGES_PER_MESSAGE: usize = 4;
 const IMAGE_MAX_CHARS: usize = 3_000_000;
+/// Largest message timestamp kept from the client: 2100-01-01T00:00:00Z in ms.
+/// Far beyond any real clock, and exact as a JavaScript number.
+const MAX_MESSAGE_TS_MS: i64 = 4_102_444_800_000;
+/// Longest reasoning duration kept from the client (24 h).
+const MAX_REASONING_MS: i64 = 86_400_000;
 
 /// A JSON value as Python's `json.dumps(..., ensure_ascii=False)` writes it:
 /// `, ` and `: ` separators, non-ASCII kept, control characters escaped.
@@ -236,8 +241,16 @@ fn is_image_data_url(u: &str) -> bool {
     !body.is_empty() && pad <= 2 && body.chars().all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '/')
 }
 
+/// A client-supplied timestamp/duration kept only when it is a non-negative
+/// integer within `max`. Both are display-only metadata: a string, float,
+/// negative value or absurd number is dropped instead of stored.
+fn kept_ms(raw: Option<&Value>, max: i64) -> Option<i64> {
+    raw?.as_i64().filter(|n| (0..=max).contains(n))
+}
+
 /// The stored form of the messages: user and assistant only, content bounded,
-/// the flags and attachments that matter on reload kept, the last 60.
+/// the flags, attachments and reload metadata (timestamp, reasoning duration)
+/// that matter kept, the last 60.
 pub fn stored_messages(messages: &[Value]) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::new();
     for m in messages {
@@ -258,12 +271,22 @@ pub fn stored_messages(messages: &[Value]) -> Vec<Value> {
                 item.insert(flag.into(), Value::Bool(true));
             }
         }
+        // When the message was sent/received (epoch ms): without it a reloaded
+        // conversation had no timestamp, and the footer controls hung on it.
+        if let Some(ts) = kept_ms(obj.get("ts"), MAX_MESSAGE_TS_MS) {
+            item.insert("ts".into(), json!(ts));
+        }
         if role == "assistant" {
             // The thinking is kept too: without it, a reload lost the reasoning
             // block even though the answer was there.
             let reasoning: String = py_str(obj.get("reasoning")).chars().take(MSG_MAX_CHARS).collect();
             if !reasoning.is_empty() {
                 item.insert("reasoning".into(), Value::String(reasoning));
+            }
+            // Its measured duration: without it, a reloaded block showed the
+            // duration-less finished label instead of « Thought for N s ».
+            if let Some(ms) = kept_ms(obj.get("reasoningMs"), MAX_REASONING_MS) {
+                item.insert("reasoningMs".into(), json!(ms));
             }
             let edits = parse_files(obj.get("fileEdits"));
             if !edits.is_empty() {
@@ -369,6 +392,49 @@ mod save_tests {
         assert_eq!(out.len(), 60);
         let last = py_dumps(out.last().unwrap());
         assert_eq!(last, "{\"role\": \"assistant\", \"content\": \"a\", \"hidden\": true, \"fileEdits\": [{\"name\": \"f.py\", \"content\": \"c\"}]}");
+    }
+
+    #[test]
+    fn stored_form_keeps_timestamps_and_reasoning_duration() {
+        let msgs = vec![
+            json!({"role": "user", "content": "q", "ts": 1_766_000_000_000_i64, "reasoningMs": 99}),
+            json!({"role": "assistant", "content": "a", "reasoning": "r", "reasoningMs": 4200, "ts": 1_766_000_000_500_i64}),
+        ];
+        let out = stored_messages(&msgs);
+        // reasoningMs is an assistant field: a user message never keeps it.
+        assert_eq!(
+            py_dumps(&out[0]),
+            "{\"role\": \"user\", \"content\": \"q\", \"ts\": 1766000000000}"
+        );
+        assert_eq!(
+            py_dumps(&out[1]),
+            "{\"role\": \"assistant\", \"content\": \"a\", \"ts\": 1766000000500, \"reasoning\": \"r\", \"reasoningMs\": 4200}"
+        );
+    }
+
+    #[test]
+    fn stored_form_drops_invalid_timestamps_and_durations() {
+        let msgs = vec![
+            json!({"role": "assistant", "content": "a", "ts": -1}),
+            json!({"role": "assistant", "content": "b", "ts": "1766000000000", "reasoningMs": 1.5}),
+            json!({"role": "assistant", "content": "c", "ts": MAX_MESSAGE_TS_MS + 1, "reasoningMs": MAX_REASONING_MS + 1}),
+            json!({"role": "assistant", "content": "d", "ts": 0, "reasoningMs": 0}),
+        ];
+        let out = stored_messages(&msgs);
+        for (i, item) in out.iter().enumerate().take(3) {
+            assert!(
+                !item.as_object().unwrap().contains_key("ts"),
+                "case {i} must drop ts"
+            );
+            assert!(
+                !item.as_object().unwrap().contains_key("reasoningMs"),
+                "case {i} must drop reasoningMs"
+            );
+        }
+        // Zero is a real value: a thought shorter than one millisecond is kept
+        // as 0 and displays as the duration-less finished label.
+        assert_eq!(out[3]["ts"], json!(0));
+        assert_eq!(out[3]["reasoningMs"], json!(0));
     }
 
     #[test]

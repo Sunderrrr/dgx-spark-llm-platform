@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- **Confidentialité (dépôt public)** : retrait d’un chemin local personnel cité
+  dans un commentaire de `ReasoningBlock.tsx` (captures de référence désormais
+  mentionnées comme conservées hors dépôt) ; aucun autre chemin personnel ni
+  nom/e-mail personnel manifeste dans les commentaires du dépôt suivi. Le
+  chemin reste présent dans les commits antérieurs (pas de réécriture
+  d’historique). Aucun changement fonctionnel.
 - **Interface responsive — audit téléphone et tablette (22/12/2026)** : audit
   visuel de la plateforme (320, 360, 390, 768, 820, 1024, 1280, 1366, 1440 et
   1920 px, plus paysage 844×390, thèmes sombre et clair, interface FR et EN)

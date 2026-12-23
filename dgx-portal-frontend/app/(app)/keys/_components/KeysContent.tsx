@@ -333,7 +333,7 @@ export function KeysContent() {
           <Heading level={1}>{t("Mes clés API")}</Heading>
           <Text type="supporting" color="secondary">{t("Des clés personnelles pour appeler les modèles via l'API compatible OpenAI.")}</Text>
         </VStack>
-        <HStack gap={2} vAlign="end">
+        <HStack gap={2} vAlign="end" wrap="wrap">
           <TextInput
             label={t("Nom")}
             isLabelHidden
@@ -369,7 +369,7 @@ export function KeysContent() {
               </HStack>
             ) : (
               <VStack gap={1}>
-                <HStack hAlign="between">
+                <HStack hAlign="between" wrap="wrap" gap={1}>
                   <Text type="supporting" color="secondary">
                     {t("Budget du compte — partagé par toutes tes clés /")} {data.budget_duration}
                   </Text>
@@ -383,7 +383,7 @@ export function KeysContent() {
                   value={Math.min(pct, 100)}
                   variant={pct >= 90 ? "error" : pct >= 70 ? "warning" : "success"}
                 />
-                <HStack gap={3} vAlign="center">
+                <HStack gap={3} vAlign="center" wrap="wrap">
                   <Text type="supporting" color="secondary">
                     {Math.max(Math.round(data.account.max_budget - data.account.spend), 0).toLocaleString(numLocale)} {t("tokens restants")}
                   </Text>

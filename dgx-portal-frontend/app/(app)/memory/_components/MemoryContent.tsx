@@ -349,7 +349,7 @@ export function MemoryContent() {
             </VStack>
           ))}
           <Divider />
-          <HStack hAlign="between" vAlign="center" gap={3}>
+          <HStack hAlign="between" vAlign="center" gap={3} wrap="wrap">
             <StackItem size="fill">
               <VStack gap={1}>
                 <Text weight="semibold">{t("Importer la mémoire depuis d'autres fournisseurs d'IA")}</Text>
@@ -424,12 +424,12 @@ export function MemoryContent() {
       </VStack>
 
       <VStack gap={2}>
-        <HStack hAlign="between" vAlign="center" gap={2}>
+        <HStack hAlign="between" vAlign="center" gap={2} wrap="wrap">
           <HStack gap={2} vAlign="center">
             <Text weight="semibold">{t("Ce qui est mémorisé")}</Text>
             <Badge label={String(graph.edges.length)} variant="neutral" />
           </HStack>
-          <HStack gap={2}>
+          <HStack gap={2} wrap="wrap">
             <Button
               label={t("Rafraîchir")}
               variant="ghost"

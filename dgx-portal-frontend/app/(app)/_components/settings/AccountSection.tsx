@@ -42,7 +42,9 @@ export function AccountSection({ acct, act, avatarId, pct }: AccountSectionProps
                   </VStack>
 
                   <Card padding={0}>
-                    <Grid columns={4}>
+                    {/* Four metrics side by side split « 13.2 M » over two
+                        lines on a phone; let the grid fall back to 2 × 2. */}
+                    <Grid columns={{ minWidth: 120, max: 4 }}>
                       {[
                         { v: compact(act.total), l: "Tokens totaux" },
                         { v: compact(act.peak), l: "Pic journalier" },

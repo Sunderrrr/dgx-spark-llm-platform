@@ -24,6 +24,7 @@ import {
 } from "@heroicons/react/24/outline";
 import { getJSON } from "@/lib/api";
 import { useT, useLocale } from "@/lib/i18n";
+import { useIsNarrow } from "@/lib/useIsNarrow";
 
 type HfModel = {
   modelId?: string;
@@ -54,6 +55,7 @@ export default function SearchPage() {
   // A single locale definition in the repo (`useLocale`): « 29 386 » in
   // French, « 29,386 » in English, without rethinking it on every screen.
   const numLocale = useLocale();
+  const isNarrow = useIsNarrow();
   const [query, setQuery] = useState("");
   // Empty task = no restriction: that is the default.
   const [task, setTask] = useState("");
@@ -147,6 +149,7 @@ export default function SearchPage() {
               <TextInput
                 label={t("Recherche")}
                 isLabelHidden
+                width={isNarrow ? "100%" : undefined}
                 value={query}
                 onChange={setQuery}
                 placeholder={t("Nom de modèle, ex: Qwen, Ornith, Mistral...")}
@@ -251,8 +254,8 @@ export default function SearchPage() {
                   {results.map((model) => (
                     <Card key={model.modelId}>
                       <VStack gap={2}>
-                        <HStack hAlign="between" vAlign="start">
-                          <HStack gap={1}>
+                        <HStack hAlign="between" vAlign="start" wrap="wrap" gap={1}>
+                          <HStack gap={1} wrap="wrap">
                             <Badge label={model.pipeline_tag || "—"} variant="neutral" />
                             <Badge
                               label={model.engine === "llamacpp" ? "llama.cpp" : "vLLM"}
@@ -270,7 +273,7 @@ export default function SearchPage() {
                               />
                             )}
                           </HStack>
-                          <Text type="supporting" color="secondary">
+                          <Text type="supporting" color="secondary" textWrap="nowrap">
                             {(model.downloads ?? 0).toLocaleString(numLocale)} DL
                           </Text>
                         </HStack>

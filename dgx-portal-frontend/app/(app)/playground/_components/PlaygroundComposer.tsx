@@ -346,15 +346,17 @@ export function PlaygroundComposer({
           />
         }
         sendActions={
-          <Selector
-            label={t("Modèle")}
-            isLabelHidden
-            size="sm"
-            placeholder={t("Aucun modèle actif")}
-            options={runningModels}
-            value={model}
-            onChange={(v) => setModel(v ?? "")}
-          />
+          <HStack className="composer-model-select">
+            <Selector
+              label={t("Modèle")}
+              isLabelHidden
+              size="sm"
+              placeholder={t("Aucun modèle actif")}
+              options={runningModels}
+              value={model}
+              onChange={(v) => setModel(v ?? "")}
+            />
+          </HStack>
         }
         sendButton={
           streaming ? (
@@ -439,11 +441,13 @@ export function PlaygroundComposer({
         {!isNarrow && !hasMessages && (
           <Text type="supporting" color="secondary">{t("Fichiers texte uniquement. Les tokens comptent sur ton budget.")}</Text>
         )}
-        <HStack gap={2}>
+        <HStack gap={2} wrap="wrap">
           <Button
             label={t("Snippets")}
             variant="ghost"
             size="sm"
+            isIconOnly={isNarrow && hasMessages}
+            tooltip={isNarrow && hasMessages ? t("Snippets") : undefined}
             icon={<Icon icon={BookmarkIcon} size="sm" />}
             onClick={() => setSnippetsOpen(true)}
           />
@@ -451,6 +455,8 @@ export function PlaygroundComposer({
             label={t("Compétences")}
             variant="ghost"
             size="sm"
+            isIconOnly={isNarrow && hasMessages}
+            tooltip={isNarrow && hasMessages ? t("Compétences") : undefined}
             icon={<Icon icon={BoltIcon} size="sm" />}
             onClick={() => setSkillCreatorOpen(true)}
           />

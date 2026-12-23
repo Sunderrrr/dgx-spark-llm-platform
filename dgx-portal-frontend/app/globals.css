@@ -353,7 +353,8 @@ dialog::backdrop {
   display: block;
   padding: var(--spacing-2) var(--spacing-3);
   white-space: pre;
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
   font-family: var(--font-family-code);
   mask-image: linear-gradient(to bottom, black 55%, transparent);
 }
@@ -460,4 +461,53 @@ dialog::backdrop {
 }
 @media (prefers-reduced-motion: reduce) {
   .voice-glow { animation: none; transition: none; transform: none; }
+}
+
+/* ── Responsive audit — 2026-12-22 ─────────────────────────────────────────
+   Phone/tablet fixes measured on the running portal (390, 360, 768 px):
+   the model selector in the composer widened the card past the viewport, the
+   users table squeezed seven columns into 342 px, and the ranking header
+   broke « Rang » into two lines. Keep these overrides scoped to their
+   components; the composer's measured clipping rules above stay untouched. */
+/* ChatComposer wraps the sendActions slot in its own flex item; both it and
+   our wrapper have to be allowed to shrink, otherwise the selector keeps its
+   max-content width regardless of the wrapper inside it. Neither may grow:
+   with flex-grow they stretched the selector across the desktop composer. */
+.astryx-chat-composer div:has(> .composer-model-select),
+.composer-model-select { min-width: 0; max-width: 100%; flex: 0 1 auto; }
+.composer-model-select .astryx-field,
+.composer-model-select .astryx-selector { min-width: 0; max-width: 100%; }
+.composer-model-select .astryx-selector > button { min-width: 0; max-width: 100%; overflow: hidden; }
+.ranking-table th:first-child { white-space: nowrap; }
+.users-table th { white-space: nowrap; }
+/* The dialog caps itself at 75dvh; reserve ~10 rem for its header, search
+   field and padding, so the list scrolls instead of pushing actions below
+   the visible dialog in phone landscape. */
+.history-list { height: min(30rem, calc(75dvh - 10rem)); overflow-x: hidden; }
+.history-card-wrap { width: 100%; }
+/* Long conversation titles used to widen a tab past the phone viewport and
+   hide its close button. 20 rem on desktop, 65 vw on phones. The Button content
+   box is only 0.75 rem high at size sm (1.75 rem tall, 0.5 rem padding): the
+   label wrapper must stay 1.5 rem tall and centred, otherwise overflow:hidden
+   clips the glyphs vertically instead of ellipsising the line. */
+.thread-tab { max-width: min(20rem, 65vw); overflow: hidden; }
+.thread-tab > span:first-child {
+  min-width: 0; height: var(--spacing-6) !important; align-self: center !important;
+  overflow: visible !important; display: flex !important; align-items: center !important;
+}
+.thread-tab > span:first-child > span {
+  min-width: 0; display: block !important; overflow: hidden !important;
+  text-overflow: ellipsis !important; white-space: nowrap !important;
+  line-height: var(--spacing-6) !important;
+}
+.file-card-title { min-width: 0; }
+.file-card-title-text { min-width: 0; }
+.file-card-actions { flex-shrink: 0; }
+/* Same 1024 px breakpoint as the shell's mobile navigation (`lg`) and the
+   `(width < 1024px)` query in useIsNarrow. Pixels keep it aligned with the
+   shell even when the browser default font size is not 16 px. */
+@media (width < 1024px) {
+  .file-card-title { flex-basis: 100%; width: 100%; }
+  .file-card-actions { width: 100%; justify-content: flex-end; }
+  .mcp-intro { flex-basis: 100%; width: 100%; }
 }

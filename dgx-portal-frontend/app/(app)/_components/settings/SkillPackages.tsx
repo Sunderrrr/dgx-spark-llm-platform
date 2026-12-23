@@ -374,7 +374,7 @@ export function SkillPackages({ refreshKey, onCreate, onEdit, onDelete }: {
         <Text type="supporting" color="secondary">
           {t("Des compétences au format Claude Code (SKILL.md + fichiers). L'assistant et le playground les chargent quand elles correspondent à ta demande ; tape « / » pour en appeler une.")}
         </Text>
-        <HStack gap={2}>
+        <HStack gap={2} wrap="wrap">
           <Button label={t("Importer (.zip)")} variant="secondary" size="sm"
                   icon={<Icon icon={ArrowDownTrayIcon} size="sm" />} onClick={() => setImporting("zip")} />
           <Button label={t("Depuis Git")} variant="secondary" size="sm"

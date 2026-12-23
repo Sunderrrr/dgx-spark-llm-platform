@@ -20,6 +20,7 @@ import {
   SparklesIcon,
 } from "@heroicons/react/24/outline";
 import { useT } from "@/lib/i18n";
+import { useIsNarrow } from "@/lib/useIsNarrow";
 import { convTitleFallback, type ExportConversation } from "@/lib/export";
 import type { ChatMsg } from "@/lib/types";
 
@@ -62,6 +63,7 @@ export function PlaygroundActions({
   setFilesOpen,
 }: PlaygroundActionsProps) {
   const t = useT();
+  const isNarrow = useIsNarrow();
   // Three actions stay in sight (new, history, settings); the occasional ones
   // go behind « ⋯ » with a LABEL each — five bare icons side by side (export,
   // share, auto-title, summary, context) could not be told apart.
@@ -98,11 +100,13 @@ export function PlaygroundActions({
     },
   ];
   return (
-    <HStack gap={2}>
+    <HStack gap={2} wrap="wrap">
       <Button
         label={t("Nouvelle conversation")}
         variant="secondary"
         size="sm"
+        isIconOnly={isNarrow}
+        tooltip={isNarrow ? t("Nouvelle conversation") : undefined}
         icon={<Icon icon={PlusIcon} size="sm" />}
         // `newConversation` bails out while an answer is generating: an
         // active button with a silent click made it look like a failure. We say
@@ -115,6 +119,8 @@ export function PlaygroundActions({
           label={`${t("Fichiers")} (${fileCount})`}
           variant="secondary"
           size="sm"
+          isIconOnly={isNarrow}
+          tooltip={isNarrow ? `${t("Fichiers")} (${fileCount})` : undefined}
           icon={<Icon icon={FolderIcon} size="sm" />}
           onClick={() => setFilesOpen(true)}
         />
@@ -123,6 +129,8 @@ export function PlaygroundActions({
         label={t("Historique")}
         variant="secondary"
         size="sm"
+        isIconOnly={isNarrow}
+        tooltip={isNarrow ? t("Historique") : undefined}
         icon={<Icon icon={ClockIcon} size="sm" />}
         onClick={() => setHistoryOpen(true)}
       />
@@ -134,6 +142,7 @@ export function PlaygroundActions({
         size="sm"
         icon={<Icon icon={Cog6ToothIcon} size="sm" />}
         isIconOnly
+        tooltip={t("Réglages")}
         onClick={(e) => toggleSettings(e.currentTarget)}
       />
       <MoreMenu label={t("Plus d'actions")} variant="secondary" size="sm" items={more} />

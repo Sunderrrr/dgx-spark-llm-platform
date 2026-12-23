@@ -2,6 +2,40 @@
 
 ## [Unreleased]
 
+- **Interface responsive — audit téléphone et tablette (22/12/2026)** : audit
+  visuel de la plateforme (320, 360, 390, 768, 820, 1024, 1280, 1366, 1440 et
+  1920 px, plus paysage 844×390, thèmes sombre et clair, interface FR et EN)
+  et correction des défauts mesurés, sans nouvelle dépendance et sans
+  redémarrage de modèle :
+  - **Navigation** : barre latérale remplacée par la barre supérieure et le
+    tiroir jusqu'à 1024 px (au lieu de 768 px) ; la tablette 768 gagne toute la
+    largeur au lieu de laisser 508 px à la page. Les seuils `useIsNarrow` et
+    CSS suivent le même point de rupture, donc le paysage 844×390 utilise
+    aussi les dispositions compactes.
+  - **Playground** : actions du header en icônes seules sur mobile ; sélecteur
+    de modèle tronqué dans le composer au lieu de déborder ; onglets de
+    conversation tronqués avec bouton de fermeture visible ; ligne
+    Snippets/Compétences/Contexte qui tient sur l'écran ; cartes de fichier avec
+    actions sous le titre ; historique en pleine largeur (actions dessous) et
+    hauteur bornée en paysage.
+  - **Classement, recherche, mémoire, réglages, utilisateurs** : métrique en
+    liste déroulante sur mobile et en-tête « Rang » sur une ligne ; champ de
+    recherche pleine largeur et badges qui passent à la ligne ; lignes
+    d'import et d'actions qui passent à la ligne ; métriques du compte en
+    grille 2×2 ; tableau des utilisateurs à largeurs de colonnes explicites
+    (950 px, sans défilement à 1280 px) avec défilement horizontal sur
+    téléphone.
+  - **Copie OCR** : « Choisis une image puis lance l'extraction. » (le
+    « à gauche » n'avait plus de sens une fois les colonnes empilées).
+  - **Réglages et tiroir mobile** : ouvrir les réglages, la recherche rapide ou
+    les notifications depuis le tiroir le referme (Échap ne révèle plus le
+    tiroir) ; à 320 px, MCP, Compétences et Clés API ne débordent plus, la
+    grille du compte reste en 2×2 et l'aperçu de code d'une carte fichier
+    défile horizontalement.
+  - Vérifié : `tsc --noEmit`, `eslint --max-warnings 0`, 86 tests, build et
+    smoke verts ; aucun débordement horizontal de page sur les 12 pages aux
+    largeurs 360, 390, 768, 1440 et 1920 px, ni en paysage 844×390. Captures
+    d'audit conservées hors dépôt (compte de démonstration).
 - **Fenêtre de maintenance — 22/12/2026 (21:10–21:16 CET, accord explicite de
   l’opérateur)** :
   - **Runner** : binaire `vllm-runner` reconstruit depuis `master` (drapeau

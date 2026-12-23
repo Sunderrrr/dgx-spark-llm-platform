@@ -7,8 +7,13 @@
 // looks for. This component owns the whole gesture: it writes through
 // `lib/clipboard.ts` (the fallback that survives plain-HTTP LAN), flips the
 // icon to a check for COPY_FEEDBACK_MS without changing the button's size,
-// updates the accessible label, and announces the success once through a
-// polite live region.
+// and announces the success once through a polite live region.
+//
+// WCAG 2.5.3 (Label in Name): when the button carries visible text, that text
+// stays its accessible name for the whole confirmation — only the icon flips,
+// and the live region carries the « Copié » announcement. Icon-only buttons
+// (and the text-only variant, where the check replaces the word) have no
+// visible label to contradict, so their accessible name becomes « Copié ».
 //
 // Failure keeps each screen's existing wording: the standard error toast by
 // default, or `onFailure` where the page already reports errors differently
@@ -31,6 +36,7 @@ import { copyText } from "@/lib/clipboard";
 import {
   COPY_FEEDBACK_MS,
   INITIAL_COPY_FEEDBACK,
+  copyButtonAccessibleName,
   isCopyFeedbackActive,
   reduceCopyFeedback,
 } from "@/lib/copy-feedback";
@@ -39,9 +45,11 @@ import { useT } from "@/lib/i18n";
 export type CopyButtonProps = {
   /** Value written to the clipboard. */
   text: string;
-  /** Visible label at rest (also the accessible name); defaults to « Copier ». */
+  /** Visible label at rest, and the accessible name whenever it stays on
+   *  screen; defaults to « Copier ». */
   label?: string;
-  /** Accessible label while the check shows; defaults to « Copié ». */
+  /** Label announced by the live region while the check shows (also the
+   *  accessible name of controls with no visible word); defaults to « Copié ». */
   copiedLabel?: string;
   /** Resting icon; defaults to the clipboard-document outline. */
   icon?: IconType;
@@ -91,6 +99,15 @@ export function CopyButton({
   const copied = isCopyFeedbackActive(feedback);
   const restLabel = label ?? t("Copier");
   const doneLabel = copiedLabel ?? t("Copié");
+  // A showIcon button keeps its word visible while the check shows (only the
+  // icon flips), so its accessible name must stay that same word. Icon-only
+  // and text-only buttons show no conflicting word and take « Copié ».
+  const accessibleName = copyButtonAccessibleName({
+    keepsVisibleLabel: !isIconOnly && showIcon,
+    copied,
+    restLabel,
+    doneLabel,
+  });
 
   function handleCopy(event: MouseEvent<HTMLButtonElement>) {
     onClick?.(event);
@@ -143,7 +160,7 @@ export function CopyButton({
   );
 
   const common = {
-    label: copied ? doneLabel : restLabel,
+    label: accessibleName,
     variant,
     size,
     isDisabled,
@@ -153,8 +170,9 @@ export function CopyButton({
   if (isIconOnly) {
     button = <Button {...common} isIconOnly icon={iconSwap} />;
   } else if (showIcon) {
-    // `children` keeps the visible word « Copier » while `label` changes the
-    // accessible name to « Copié » (Astryx uses label as aria-label then).
+    // The visible word stays « Copier »; `label` is that same word, so Astryx
+    // keeps it as the accessible name (WCAG 2.5.3) instead of swapping it
+    // to « Copié » while the text still reads « Copier ».
     button = (
       <Button {...common} icon={iconSwap}>
         {restLabel}
@@ -169,8 +187,10 @@ export function CopyButton({
       {button}
       {/* A swapped aria-label is not reliably announced; the toast that used
           to confirm a copy is gone, so this polite status is the single
-          success announcement. Failures are still reported by the toast or
-          the caller's banner — nothing is written here then. */}
+          success announcement. For buttons with visible text it is also the
+          only thing that changes on success: the accessible name keeps the
+          visible word. Failures are still reported by the toast or the
+          caller's banner — nothing is written here then. */}
       <VisuallyHidden role="status" aria-live="polite" aria-atomic="true">
         {copied ? doneLabel : ""}
       </VisuallyHidden>

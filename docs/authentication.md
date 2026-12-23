@@ -14,7 +14,8 @@ Login order (`portal-rs/src/login.rs`): `local_users` (hashed) →
   claim (the admin group), falling back to an LDAP lookup by username if absent.
 - **LDAP (Authentik)** — username/password fallback: direct bind, injection-escaped,
   empty-password binds rejected, with brute-force lockout (6 fails / 15 min)
-  persisted in SQLite so it survives a redeploy and is shared across workers.
+  persisted in SQLite so it survives a redeploy and is shared by every request
+  of the single portal process.
   The counter is keyed **per IP and per username**: rotating source IPs can't
   dodge the threshold, since all attempts against one account feed the same
   counter regardless of origin.
@@ -159,7 +160,7 @@ sessions under **Settings → Security** and can close one or all the others
 predating the registry expire by age only, so the migration logs nobody out.
 
 Session hardening: `HttpOnly` + `SameSite=Lax` cookies + `Secure` behind TLS.
-`ProxyFix` trusts Traefik's `X-Forwarded-*` headers. The CSRF token **survives
+The Rust portal reads Traefik's `X-Forwarded-*` headers. The CSRF token **survives
 login** (2026-09-14): regenerating it there changed the token behind the browser's
 back and every kept POST failed on logout after an SSO login. The token lives in a
 signed, HttpOnly cookie — the protection against session fixation is the fresh

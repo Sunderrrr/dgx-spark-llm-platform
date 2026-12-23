@@ -7,8 +7,9 @@ file is the plan and its rules.
 > **Historical.** The Flask backend (`dgx-portal/`) was removed from the working tree on
 > 2026-10-17. `portal-rs` serves every route. The plan and the phase log below are kept as
 > the record of the migration. The comparison tools they mention (`scripts/compare-backends.py`,
-> `scripts/parity-bench/`) compare against that Flask backend: they need the git history at
-> commit `3d7b8aa` and cannot run on the current tree.
+> `scripts/parity-bench/`) were removed with the Flask tree and are not runnable on the
+> current tree; the pre-rewrite Flask history is not in the current clone (`git log`
+> starts after the 2026-12-23 history rewrite).
 
 ## What moves, what stays
 
@@ -50,7 +51,7 @@ phase is measured against them (RSS, CPU, p50/p95 latency of its routes).
 
 ## Moving a prefix to Rust
 
-1. Run the comparison bench on the prefix's routes (Flask as A, Rust as B, historical, needs the Flask tree at `3d7b8aa`):
+1. Run the comparison bench on the prefix's routes (Flask as A, Rust as B, historical — the tool is no longer in the tree):
    `python3 scripts/compare-backends.py --a <flask> --b <rust> --phase N --user … --password-file …`.
    It replays only GET routes without side effects, and confirms a difference
    on a second call before reporting it.
@@ -108,10 +109,10 @@ container, and what replaced it:
   the build-time fallback rewrite of `next.config.ts` is gone (an unknown path
   gets Next's 404).
 - `dgx-portal` was kept behind the compose profile `flask` as a rollback until
-  2026-10-17. That service and profile are gone. A rollback to Flask now means
-  checking out commit `3d7b8aa`.
+  2026-10-17. That service and profile are gone; rolling back to Flask is no longer
+  possible from the current tree.
 The Flask source was removed from the working tree on 2026-10-17 (history at
-`3d7b8aa`). The LiteLLM in-flight callback it used to hold now lives in
+`8ac2109`, pre-rewrite). The LiteLLM in-flight callback it used to hold now lives in
 `litellm/litellm_inflight.py`.
 
 ## Phases
@@ -462,22 +463,19 @@ refused with a message: a key of those formats must be re-enrolled on a
 `none` authenticator, which is what the registration asks for. The clone
 check (the counter must grow) is the same.
 
-`/internal/authcheck` is ported too (`handlers/internal.rs`, 6 cases identical
-on the bench, calls from the trusted bridge and from loopback), but Traefik's
-forwardAuth still points at `dgx-portal:5000` in `/opt/traefik` (outside this
-repository): the switch is a Traefik configuration change, not made here.
+`/internal/authcheck` is ported (`handlers/internal.rs`, calls from the trusted
+bridge and from loopback); Traefik's `maintenance-authcheck` now points at
+`http://portal-rs:5100/internal/authcheck` (outside this repository, verified
+2026-12-23).
 
 `/api/latency` is ported (`portal-rs/src/latency.rs`): the same window and
 percentiles, measured on the backend that serves the traffic (portal-rs, as
 the Flask probe measured Flask). Status and shape match the Flask answer on the
 bench. The values are timings, so they are not compared.
 
-Left on Flask (1 route): `/`. It is the Next page, which the frontend serves
-itself. Flask's answer (204 when signed in, 302 otherwise) is only a redirect
-target of Flask's own pages. portal-rs has its handler too, but routing `GET /`
-to it would hand the home page to the backend, so the route stays Flask's
-until the frontend stops asking for it. `/internal/authcheck` is served by
-portal-rs from Traefik since 2026-10-16 (see above).
+Nothing is left on Flask. `/` is served by the Next frontend; Flask's 204/302
+answer was only a redirect target of its own pages. `/internal/authcheck` is
+served by portal-rs from Traefik since 2026-10-16 (see above).
 
 The fake upstream records the calls it receives (the probes left out), and
 `bench.py` compares each backend's sequence of upstream calls as well: a

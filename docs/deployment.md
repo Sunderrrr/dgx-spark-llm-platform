@@ -6,9 +6,9 @@ pieces are, see [architecture](architecture.md). For the keys you fill in,
 
 ## Prerequisites
 
-Prerequisites: a DGX Spark (or any CUDA host), a reachable LDAP directory
-(Authentik's LDAP outpost here) plus an OIDC provider, and outbound internet for
-pulling images and model weights.
+Prerequisites: a DGX Spark (or any CUDA host), an owner account (**local accounts
+work out of the box**; LDAP and OIDC are optional integrations), and outbound
+internet for pulling images and model weights.
 
 ## One-shot bootstrap
 
@@ -66,7 +66,7 @@ Two rules that are not obvious:
   been imported at startup. To reload a mounted file, `docker compose restart <svc>`.
 
 Any heavy build is memory-capped while the model is loaded (the frontend image's
-`next build` runs while the chat model occupies ~105 GiB of the 121, and an
+`next build` runs while the chat model occupies ~110 GiB of the 121, and an
 uncapped build can push the kernel into swapping — the OOM-killer then picking
 the biggest RSS, i.e. the SERVED model). The Dockerfile therefore caps the heap
 (`ARG NODE_HEAP_MB`, default 2560): a cap turns an unbounded risk into a bounded

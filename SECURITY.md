@@ -71,16 +71,14 @@ is refused. The exclusions are deliberate, and each is commented in the source:
 | `--download-dir`, `--chat-template`, `--tokenizer` | arbitrary file read, and Jinja2 template injection through the chat template |
 | `--model`, `--host`, `--port`, `--api-key` | forced by the runner<br>overriding them would move or expose the endpoint |
 
-The daemon runs **non-root** (`vllmrunner`) and requires a Bearer token compared
-with `hmac.compare_digest`. Its own port (`:8001`) and the served engine's
-(`:8000`) are normally firewalled to localhost plus the docker bridge by
-`systemd/vllm-restrict.service`. **As of 2026-09-24 that unit is deliberately
-left stopped**, at the operator's request, so a workstation can talk to the raw
-vLLM API (`:8000`, which takes no key) over the private LAN/overlay. `:8001`
-stays token-protected. This is an accepted, documented risk (recorded in the
-operator-private `.machine/security-accepted-risks.md`), and it is reversible at
-any time with `systemctl start vllm-restrict.service`. (`:8188` is not listening
-while ComfyUI is stopped.)
+The daemon runs **non-root** (`vllmrunner`) and compares its Bearer token in
+constant time (`runner_rs::token_ok`). Its own port (`:8001`), the served engine
+(`:8000`), the decision engine (`:8002`) and ComfyUI (`:8188`) are restricted by
+`systemd/vllm-restrict.service` and the `DGX-PERIMETER` raw table. **Verified
+2026-12-23: the unit is active and enabled**, and `DGX-PERIMETER` drops those
+ports on `wt0` (plus `:4001` for every non-`wt0` ingress). A workstation can no
+longer reach the raw engine over the LAN/VPN; `:8188` is not listening while
+ComfyUI is stopped.
 Spawned engines inherit an **explicit minimal environment** (PATH, HOME,
 HF_HOME, PYTHONUNBUFFERED, two vLLM perf knobs) instead of `**os.environ`, so the
 root environment's secrets never reach the model process, `/logs` or `/stream`.
@@ -96,8 +94,9 @@ host-side.
 
 For the **voice** sidecar there is no free-form argv at all: the single variable
 (`repo_id`) is checked against a closed allowlist in both `vllm-runner-rs/src/validate.rs` and the
-script. The **image** sidecar is the same shape, with per-model inference
-settings baked into the wrapper. The **ASR** sidecar (dictation) is the same
+script. The **image** sidecar is the same shape: its per-model steps/guidance
+come from the `image_configs` row and travel as fixed arguments to the wrapper
+(`image-recreate.sh`). The **ASR** sidecar (dictation) is the same
 shape again: its model id must match a closed `case` list in `asr-recreate.sh`
 (`whisper-large-v3-turbo`, `-large-v3`, `-medium`, `-small`), and the dictation
 route runs on that one shared ASR model — no LiteLLM key, so it is rate-limited
@@ -174,24 +173,26 @@ scrape arrives without it. This matters because the frontend's catch-all rewrite
 ### 2.4 Session and request integrity
 
 - Cookies: `HttpOnly` + `SameSite=Lax` + `Secure` behind TLS.
-- CSRF token per session, compared on bytes with `hmac.compare_digest` (a exotic
-  token yields a rejection, not a 500). The **session id is regenerated at every
+- CSRF token per session, compared in constant time (`auth::constant_time_eq`; an
+  exotic token yields a rejection, not a 500). The **session id is regenerated at every
   login**. The CSRF token is deliberately **carried over** (it lives in a signed,
   HttpOnly cookie and is reused so that a session opened by SSO does not break
   every POST of the browser that already holds the old one — see the 2026-09-14
   note in `CLAUDE.md`). This paragraph said "session and CSRF token are
   regenerated at login" until 2026-10-02. Only the session is.
-- Brute-force lockout persisted in SQLite — so it is shared across gunicorn
-  workers and survives a redeploy. Two classic bypasses closed at once.
+- Brute-force lockout persisted in SQLite — one Rust portal process, so every
+  request sees the same counters, and they survive a redeploy. Two classic
+  bypasses closed at once.
 - `Cf-Connecting-Ip` is validated as a real IP address before being used as the
   lockout key, so the counter cannot be poisoned with arbitrary values.
 - Per-request nonce CSP on `script-src` (`dgx-portal-frontend/proxy.ts`), plus
   `nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy`.
-- **A test enforced the invariant** (removed with Flask): `RouteGuardTest` walked Flask's URL map
-  and fails if any route lacks a `login_required` / `admin_required` guard,
-  except an explicitly documented public list (login flow, CSRF token,
-  forwardAuth). It reads the live route table, not the source, so a route
-  registered any other way is still caught.
+- **No route-guard test survives the Flask removal.** `RouteGuardTest` walked
+  Flask's URL map; it went away with Flask. Today's coverage is behavioural:
+  the `security` journey refuses anonymous access to `/metrics`,
+  `/internal/authcheck` and CSRF-less POSTs, and `validate.sh`'s page sweep
+  signs in as the demo account. A new route must therefore be audited by hand
+  or covered by a journey — do not assume an automatic guard check.
 - **A session is re-checked against the account on every guarded request**
   (`auth.account_state`, 2026-09-13). The signed cookie only ever carried a name
   and a role copied at sign-in, so before this, deleting, disabling, blocking or
@@ -367,16 +368,15 @@ running arbitrary Python from a Hugging Face repository.
 Mitigations: only an admin can point the catalogue at a repo. The container is
 alone on `ocr_net`. It has a dedicated HF cache isolated from the runner's.
 `cap-drop ALL` and `no-new-privileges` apply. `dgx-ocr-restrict.service`
-prevents it from opening a connection to the portal — *when armed*, which it
-currently is not (see the caveat in [§2.3](#23-network-isolation)).
+prevents it from opening a connection to the portal.
 
 Residual risk: it still shares a network *segment* with the portal, and the
-portal holds the master credentials. A fresh audit of the live URL map
-(2026-09-13) counts 153 routes, 11 unauthenticated, every one on the guard test's
-documented allowlist (login flow, CSRF, forwardAuth, liveness `/healthz`, the
-LAN-scraped `/metrics`) and none returning account or conversation data — so
-today there is nothing to reach. The control above exists for the day that stops
-being true.
+portal holds the master credentials. The 2026-09-13 route-map audit (153 routes,
+11 unauthenticated, none returning account or conversation data) belongs to the
+Flask backend; after the Rust migration there is **no automatic route-guard
+test** — the `security` journey and the page sweep cover the public refusals,
+and new routes must be reviewed by hand (see [§2.4](#24-session-and-request-integrity)).
+The control above exists for the day an unguarded route returns real data.
 
 ### 3.2 "Admin-only means safe"
 
@@ -397,8 +397,10 @@ accounts is a security parameter — keep it small.
   residual risk is only keys that already hit the log — rotate them. The
   portal never puts a key in a URL again.
 - **HSTS: in place on the portal, still missing on the API (measured
-  2026-09-13).** `dgx.example.org` answers
-  `strict-transport-security: max-age=31536000; includeSubDomains`, but
+  2026-09-13; portal header re-checked 2026-12-23).** `dgx.example.org` answers
+  `strict-transport-security: max-age=31536000; includeSubDomains` (the portal
+  sets 63072000 in `proxy.ts`, but Cloudflare's HSTS setting currently rewrites
+  it to 31536000), while
   `api.example.org` sends **no HSTS header at all** — the previous claim that
   HSTS was "resolved" only ever covered the portal. The fix belongs in the
   **Cloudflare zone setting** (SSL/TLS → Edge Certificates → HSTS), which covers
@@ -425,12 +427,12 @@ accounts is a security parameter — keep it small.
   account key rather than growing with repeats — a progressive lockout would let
   anyone extend a known account's outage, so the active lockout is surfaced to the
   admin instead.
-- **The historical monolith.** `dgx-portal/app.py` (removed, see git history at `3d7b8aa`) was a single 7 200-line file
+- **The historical monolith.** `dgx-portal/app.py` (removed in `8ac2109`; pre-rewrite history) was a single 7 200-line file
   holding auth, budgets, admin, media proxying, which made it hard to
   guarantee no route had lost a guard. It was then a wiring facade over a shared
-  core and route blueprints. The Rust backend now plays that role (see [README → Repository layout](README.md#repository-layout)),
-  and the route-guard test above makes the invariant explicit rather than
-  assumed.
+  core and route blueprints. The Rust backend now plays that role (see [README → Repository layout](README.md#repository-layout));
+  the Flask route-guard test did not survive, so the invariant is kept by the
+  security journey and manual review rather than by a test.
 
 ### 3.4 Audit of 2026-10-02 — fixed, and what is left to decide
 
@@ -473,18 +475,17 @@ of `/ocr/launch`, `..` refused in absolute paths.
    host configuration directory writable, `:latest` image, root container outside
    compose. Removing it (or pinning and constraining it) is the heaviest point of
    the audit.
-2. **`vllm-restrict` is active but ineffective.** netbird reinserts its
-   `-i wt0 -j ACCEPT` at the head of `INPUT` *after* the unit, so the `DROP` on
-   ports 8000/8001/8188 is never evaluated (`iptables -L INPUT -n -v`: 281 K
-   packets on the ACCEPT, 0 on the DROP). Fix with an `After=netbird.service` (or
-   a netbird `PostUp`). `:8000` with no key from the VPN is an *accepted* risk.
-   `:8188` (ComfyUI, unauthenticated) is not part of it.
+2. ~~**`vllm-restrict` is active but ineffective.**~~ **Resolved 2026-12-23.**
+   The unit is active and enabled, and the `DGX-PERIMETER` raw table drops
+   `8000/8001/8002/8188` on `wt0`. The historical netbird `INPUT` accept no
+   longer exposes the raw engine over the VPN.
 3. **Cleartext LDAP** (port 389, no TLS) for portal authentication, combined with
    `sudoers` `NOPASSWD: ALL` rules for administration accounts and groups: the
    directory (or the link) grants root without a password.
 4. **No default log rotation on the daemon** (`/etc/docker/daemon.json` absent):
-   containers started by `docker run` (sidecars, traefik) keep unbounded logs —
-   696 MB observed for one sidecar. The compose is covered.
+   the compose services are covered, and the sidecar wrappers now pass
+   `--log-opt max-size=20m --log-opt max-file=3..5`; any new `docker run`
+   invocation must set its own cap. Traefik uses 5 × 100 MB.
 5. **The Traefik access log writes the query strings** (an API key observed in
    clear), and the Traefik dashboard shares a single apr1 basicAuth across the
    whole Netbird plane.
@@ -499,11 +500,12 @@ of `/ocr/launch`, `..` refused in absolute paths.
 A full white-box + black-box pass in three parallel tracks. Authentication,
 sessions, access control. Injection and unsafe input handling. SSRF,
 network exposure, secrets, supply chain. **No critical finding.** The core
-was already solid — global CSRF with `hmac.compare_digest`, scrypt with a
+was already solid — global CSRF with constant-time comparison, scrypt with a
 dummy-hash timing equalizer, revocable session ids, parameterized SQL
 everywhere, no Jinja. Subprocess calls are argv-only behind per-engine allowlists,
-and per-account SQL scoping covers every route that carries an id (locked in by
-`tests/test_cross_authorization.py`).
+and per-account SQL scoping covers every route that carries an id (the Flask
+`tests/test_cross_authorization.py` suite was removed with Flask; the security
+journey and review cover the Rust routes).
 
 **Closed the same day (v0.2.0):**
 
@@ -544,9 +546,10 @@ same day — `pre-commit` hook (message, staged diff, forbidden filenames, and a
 live `.env` value), the extended pre-push gate, and a CI `secrets` job. Two
 secrets still need ROTATION by the operator (the Authentik → LiteLLM OAuth
 client secret lived in a public commit message, and the SMTP mailbox identity
-is in the git history), plus infrastructure items: an IP allowlist on the
-Traefik routers for `/metrics`, the IPv6 counterpart of the DOCKER-USER
-allowlists, and `litellm` still running as root on the shared bridge.
+is in the git history — which was rewritten on 2026-12-23, though GitHub's old
+PR refs may still serve pre-rewrite commits). Infrastructure items from this
+list have since been closed: `/metrics` is refused publicly (403/401), the
+IPv6 DOCKER-USER allowlists exist, and `litellm` runs as `65532:65532`.
 
 ## 4. Reporting a vulnerability
 

@@ -11,7 +11,7 @@
 #   3. User journeys       tests/e2e/: Playwright journeys doing what a user
 #                          does (chat, reasoning, image, web search, skills,
 #                          conversations, export, admin, API keys, pages,
-#                          security) + coverage of every route
+#                          security)
 #   4. Health & resources  memory, served model, disk, S3 backup
 #
 # GUARANTEES:

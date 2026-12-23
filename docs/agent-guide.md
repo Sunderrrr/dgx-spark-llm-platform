@@ -99,7 +99,7 @@ Each one is a "never" with the file or command that backs it.
 The group numbers are `validate.sh`'s. None of these is advisory.
 
 - **1.1 Backend** — `cd portal-rs && cargo test --locked`: a red test.
-- **1.2 Frontend** — `cd dgx-portal-frontend && npm test`: a red parser test.
+- **1.2 Frontend** — `cd dgx-portal-frontend && npm test`: a red unit test (15 files, 137 tests).
 - **1.3 Typing** — `npx tsc --noEmit`: a type error.
 - **1.4 Lint** — `npx eslint . --max-warnings 0`: **any** warning (a deliberate one is an
   `eslint-disable-next-line` with its reason).
@@ -137,8 +137,8 @@ The group numbers are `validate.sh`'s. None of these is advisory.
   measurement that contradicts the obvious fix — do not "simplify" them away
   without re-measuring ([development](development.md#code-conventions)).
 - **Do not benchmark, compile, run an uncapped build or trigger the `hardware`
-  workflow while users are served** — those journeys stop and restart the served
-  model, and the risk is the model, not your job.
+  workflow while users are served** — the hardware workflow stops and restarts
+  the served model, and the risk is the model, not your job.
 - **Do not copy the operator-private accepted-risk inventory** (`.machine/`) into
   any public document.
 - **Report honestly.** A green you did not run is a lie, and a skip is not a pass.
@@ -285,7 +285,7 @@ could not execute is reported as such — never rounded up to green.
 `CLAUDE.md` (untracked) remains the measurement history and the per-model notes;
 [development](development.md#the-operating-guide) explains why it is not published.
 
-**Sentences already known to be stale** (checked 2026-12-14 — trust the code and
+**Sentences already known to be stale** (checked 2026-12-23 — trust the code and
 this guide over them):
 
 - `CLAUDE.md` still describes `vllm-runner/runner.py` (the daemon is

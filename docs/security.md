@@ -20,7 +20,8 @@ agent outside compose with root, a writable socket and part of the host
 filesystem. The second is the heaviest open item of the last audit — see
 [`SECURITY.md`](../SECURITY.md) §2.2 and §3.3. The portal adds LDAP/SSO auth,
 hardened cookies, CSRF, a persisted brute-force lockout and a per-request nonce
-CSP, and a test fails the build if any route loses its authentication guard.
+CSP. No automatic route-guard test survived the Flask removal: the `security`
+journey checks the public refusals, and route guards are reviewed by hand.
 
 In detail: [`SECURITY.md`](../SECURITY.md) §2 covers model launching (a strict
 allowlist, not a denylist), sidecar control, network isolation, the integrity of
@@ -160,7 +161,8 @@ repository actually uses, and what each needs:
 
 | primitive | where | quantum status | action |
 |---|---|---|---|
-| **AES-256-GCM** (at rest) | `portal-rs/src/secretbox.rs`, backups | safe: Grover halves the key to 128 bits | none |
+| **AES-256-GCM** (at rest) | `portal-rs/src/secretbox.rs` | safe: Grover halves the key to 128 bits | none |
+| **AES-256** symmetric (backups) | `scripts/backup.sh`: GPG AES-256, iterated SHA-512 S2K, SHA-256 sidecar digest | safe: Grover halves the key to 128 bits | none |
 | **scrypt** (passwords) | `portal-rs/src/auth.rs` | safe (memory-hard, Grover only halves) | none |
 | **SHA-256 / HMAC-SHA256** | sessions, CSRF, digests, `hf` | safe at 128 bits post-Grover | none |
 | **TLS 1.3 key exchange** | Traefik 3.8 (Go 1.27) → containers, and Cloudflare at the edge | **Shor breaks X25519/ECDHE**; Go 1.24+ and current browsers negotiate the hybrid **X25519MLKEM768** by default | verified end to end on 2026-12-23; no Traefik change needed, keep the classical fallback for old clients |

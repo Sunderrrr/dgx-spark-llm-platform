@@ -43,7 +43,7 @@ flowchart LR
 | **Decision engine** | `LiquidAI/d1-3B` behind the System One API (`d1-decisions.service`, a container): **bf16** weights from the models directory, serving `/v1/systemone` and nothing else. It is no longer spawned by the runner and never replaces the chat model | `8002`, docker bridge only | Docker container (`d1-decisions.service`, `decisions-d1/`) |
 | **OCR container** | vLLM serving an OCR-capable VLM (baidu/Unlimited-OCR by default, chandra-ocr-2 also supported), swappable via an admin catalog | internal only | Docker container, own network + GPU slice |
 | **ComfyUI** | Video generation graph engine (MiniMax H3 in **NVFP4** — the Blackwell-native 4-bit format the GB10 supports. Measured on disk: 11.7 GiB ≈ 12.5 GB per UNET, two UNET variants) | `8188`, host-restricted | systemd service on the host |
-| **Image container** | Text-to-image (diffusers). FLUX.2 Klein 4B by default, 35 diffusion steps per image (`IMAGE_STEPS`) | internal only | Docker container, own network + GPU slice |
+| **Image container** | Text-to-image (diffusers). FLUX.2 Klein 4B by default; steps/guidance come from the per-model `image_configs` row (4 steps, guidance 1.0), passed by `image-recreate.sh` | internal only | Docker container, own network + GPU slice |
 | **ASR container** | Whisper (`large-v3-turbo` by default) for Playground dictation | internal only | Docker container, own network + GPU slice |
 | **Voice container** | Zero-shot voice cloning. Two interchangeable engines: **Qwen3-TTS** (default, Apache 2.0, 10 languages, 3 s cloning) or **Chatterbox** (MIT) | internal only | Docker container, own network + GPU slice |
 | **SearXNG + crawl4ai** | Web search for the playground: SearXNG finds links, crawl4ai reads the pages | internal only | Docker containers, shared `web_net` |
@@ -52,10 +52,11 @@ flowchart LR
 > current one). The decision engine is the one exception to "one model": a small,
 > always-warm container (5.9 GiB of bf16 weights) on its own port, started by its
 > own systemd unit — it never replaces the chat model. The media sidecars are
-> separate, always-addressable backends running
-> alongside it, each with its own GPU memory budget. On a single 128 GB unified-memory
-> box that budget is genuinely shared: if a launch fails with an out-of-memory error,
-> stop a sidecar from **Admin** rather than shrinking the chat model.
+> **on-demand**: they start at first use (or from Admin), are absent from memory
+> when idle, and carry no container `--memory` limit (on unified memory that would
+> also cap GPU memory). On a single 128 GB unified-memory box the budget is
+> genuinely shared: if a launch fails with an out-of-memory error, stop a sidecar
+> from **Admin** rather than shrinking the chat model.
 
 The UI used to be server-rendered Jinja templates served directly by Flask on
 `:5000`. It's now a separate Next.js/Astryx frontend that owns `:5000` and
@@ -78,7 +79,7 @@ used to sit behind it was removed on 2026-10-17.
 ├── portal-rs/                 # Rust backend (every route and job) — see the module list below
 ├── dgx-portal-frontend/       # Next.js + Astryx UI (owns the public port 5000)
 ├── vllm-runner-rs/            # model lifecycle daemon (Rust) + scoped sidecar control
-├── monitoring/                # host monitors: health alerts + daily DB dumps (systemd timers)
+├── monitoring/                # host monitors: health alerts (systemd timers); backups live in scripts/backup.sh + portal-rs/src/backups.rs
 ├── needrestart/               # needrestart policy (keeps vllm-runner out of its restarts)
 ├── ocr/ · voice/ · voice-qwen/ · asr/ · image-gen/   # sidecar images and host wrappers
 ├── searxng/settings.yml.example  # web-search config template (setup.sh writes the real one)

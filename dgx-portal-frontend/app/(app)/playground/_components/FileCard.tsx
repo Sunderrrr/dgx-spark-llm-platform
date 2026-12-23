@@ -80,38 +80,49 @@ export function FileCard({ artifact, title, version, change, onOpen }: Props) {
       padding={0}
       onClick={onOpen}>
       <VStack gap={0}>
-        <HStack gap={3} vAlign="center" padding={3}>
-          <Icon icon={fileIcon(artifact)} size="md" color="accent" />
-          <StackItem size="fill">
-            <VStack gap={0}>
-              <HStack gap={2} vAlign="center">
-                <Text weight="semibold" maxLines={1}>{title}</Text>
-                {change ? (
-                  <Badge variant={change.created ? "success" : "info"}
-                    label={change.created ? t("Créé") : t("Modifié")} />
-                ) : null}
-                {version && version > 1 ? <Badge variant="neutral" label={`v${version}`} /> : null}
-              </HStack>
-              <HStack gap={2} vAlign="center">
-                <Text type="supporting" color="secondary">{meta}</Text>
-                {change && !change.created ? (
-                  <>
-                    <Text type="supporting" className="file-card-add">+{change.added}</Text>
-                    <Text type="supporting" className="file-card-del">−{change.removed}</Text>
-                  </>
-                ) : null}
-              </HStack>
-            </VStack>
+        <HStack gap={3} vAlign="center" padding={3} wrap="wrap">
+          {/* Phone: the title row gets the full width and the actions move to
+              the next line; keeping them inline truncated the title to
+              « file-… » and the main button to « O… ». */}
+          <StackItem size="fill" className="file-card-title">
+            <HStack gap={2} vAlign="center">
+              <Icon icon={fileIcon(artifact)} size="md" color="accent" />
+              <VStack gap={0} className="file-card-title-text">
+                <HStack gap={2} vAlign="center" wrap="wrap">
+                  <Text weight="semibold" maxLines={1}>{title}</Text>
+                  {change ? (
+                    <StackItem size="static">
+                      <Badge variant={change.created ? "success" : "info"}
+                        label={change.created ? t("Créé") : t("Modifié")} />
+                    </StackItem>
+                  ) : null}
+                  {version && version > 1 ? (
+                    <StackItem size="static"><Badge variant="neutral" label={`v${version}`} /></StackItem>
+                  ) : null}
+                </HStack>
+                <HStack gap={2} vAlign="center" wrap="wrap">
+                  <Text type="supporting" color="secondary">{meta}</Text>
+                  {change && !change.created ? (
+                    <>
+                      <Text type="supporting" className="file-card-add">+{change.added}</Text>
+                      <Text type="supporting" className="file-card-del">−{change.removed}</Text>
+                    </>
+                  ) : null}
+                </HStack>
+              </VStack>
+            </HStack>
           </StackItem>
-          <Button label={t("Copier")} variant="ghost" size="sm" isIconOnly
-            icon={<Icon icon={ClipboardDocumentIcon} size="sm" />}
-            onClick={() => void copyText(artifact.content,
-              () => showToast({ body: t("Copie impossible depuis ce navigateur."), type: "error" }))
-              .then((ok) => ok && showToast({ body: t("Copié"), type: "info" }))} />
-          <Button label={t("Télécharger")} variant="ghost" size="sm" isIconOnly
-            icon={<Icon icon={ArrowDownTrayIcon} size="sm" />}
-            onClick={() => downloadText(fileName, artifact.content, mime)} />
-          <Button label={t("Ouvrir")} variant="secondary" size="sm" onClick={onOpen} />
+          <HStack gap={1} className="file-card-actions">
+            <Button label={t("Copier")} variant="ghost" size="sm" isIconOnly
+              icon={<Icon icon={ClipboardDocumentIcon} size="sm" />}
+              onClick={() => void copyText(artifact.content,
+                () => showToast({ body: t("Copie impossible depuis ce navigateur."), type: "error" }))
+                .then((ok) => ok && showToast({ body: t("Copié"), type: "info" }))} />
+            <Button label={t("Télécharger")} variant="ghost" size="sm" isIconOnly
+              icon={<Icon icon={ArrowDownTrayIcon} size="sm" />}
+              onClick={() => downloadText(fileName, artifact.content, mime)} />
+            <Button label={t("Ouvrir")} variant="secondary" size="sm" onClick={onOpen} />
+          </HStack>
         </HStack>
         {change && !change.created ? (
           <VStack gap={2} padding={3} className="file-card-preview">

@@ -34,6 +34,7 @@ export function ThreadTabs({ tabs, activeTabId, streaming, switchTab, closeTab, 
                       label={tb.title || t("Nouvelle conversation")}
                       variant={tb.id === activeTabId ? "secondary" : "ghost"}
                       size="sm"
+                      className="thread-tab"
                       onClick={() => switchTab(tb.id)}
                     />
                     <Button

@@ -793,9 +793,9 @@ export default function HomePage({ seed }: { seed?: Seed<{ [K in keyof HomeSeed]
                     <Text type="supporting" color="secondary">{t("Tokens consommés ces dernières 24 h, par modèle (tous comptes).")}</Text>
                     <VStack gap={2}>
                       {data!.usage_by_model.slice(0, 6).map((m) => (
-                        <HStack key={m.model} hAlign="between" vAlign="center" gap={2}>
+                        <HStack key={m.model} hAlign="between" vAlign="center" gap={2} wrap="wrap">
                           <Text type="supporting" maxLines={1}>{m.model}</Text>
-                          <Text hasTabularNumbers weight="semibold">{m.tokens.toLocaleString(numLocale)} {t("tokens")}</Text>
+                          <Text hasTabularNumbers weight="semibold" textWrap="nowrap">{m.tokens.toLocaleString(numLocale)} {t("tokens")}</Text>
                         </HStack>
                       ))}
                     </VStack>

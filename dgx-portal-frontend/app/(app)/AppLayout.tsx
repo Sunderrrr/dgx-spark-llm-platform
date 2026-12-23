@@ -112,6 +112,10 @@ export default function AppLayout({
   const { mode, setMode } = useThemeMode();
   const { who, setWho } = useWhoami();
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  // Controlled so opening Settings from the gear inside the mobile drawer
+  // closes the drawer instead of leaving it stacked underneath the dialog
+  // (closing the dialog then revealed the drawer, not the page).
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   // Pending requests (sidebar badge). Light polling to stay up to date
   // without loading the app — not a critical real-time counter.
   const [pendingCount, setPendingCount] = useState<{ model: number; budget: number }>(initial.pending ?? { model: 0, budget: 0 });
@@ -136,6 +140,7 @@ export default function AppLayout({
   // Opens the Settings dialog, optionally on a specific tab. Used by the gear
   // (no argument) and by the home page's "API keys" buttons.
   const openSettings = (section?: SettingsSection) => {
+    setMobileNavOpen(false);
     setSettingsSection(section);
     setIsSettingsOpen(true);
   };
@@ -305,6 +310,11 @@ export default function AppLayout({
     <SettingsDialogContext.Provider value={{ open: openSettings }}>
     <AppShell
       contentPadding={0}
+      // The automatic mobile layout (top bar + drawer) used to stop at `md`:
+      // at 768 px the 260 px side rail left only ~508 px for the page, and the
+      // dashboard/ranking tables were cramped. Keep the side rail for real
+      // desktops; phones and tablets get the full width.
+      mobileNav={{ breakpoint: "lg", isOpen: mobileNavOpen, onOpenChange: setMobileNavOpen }}
       sideNav={
         <SideNav
           resizable={{ defaultWidth: 260, minWidth: 220, maxWidth: 360 }}
@@ -347,7 +357,7 @@ export default function AppLayout({
                   size="sm"
                   isIconOnly
                   icon={<Icon icon={MagnifyingGlassIcon} size="sm" />}
-                  onClick={() => setPaletteOpen(true)}
+                  onClick={() => { setMobileNavOpen(false); setPaletteOpen(true); }}
                 />
                 <Button
                   label={t("Notifications")}
@@ -355,7 +365,7 @@ export default function AppLayout({
                   size="sm"
                   isIconOnly
                   icon={<Icon icon={BellIcon} size="sm" />}
-                  onClick={() => { setNotifOpen(true); loadNotifs(true); }}
+                  onClick={() => { setMobileNavOpen(false); setNotifOpen(true); loadNotifs(true); }}
                 />
                 {notifUnread > 0 && <Badge label={String(notifUnread)} variant="info" />}
                 <Button

@@ -43,7 +43,7 @@ export function RankingTable({ data, rows, onOpen }: Props) {
 
   const columns: TableColumn<RankRow>[] = [
     {
-      key: "rank", header: t("Rang"), width: pixel(64),
+      key: "rank", header: t("Rang"), width: pixel(76),
       renderCell: (r) => (
         <Text weight="bold" hasTabularNumbers color={r.is_unattributed ? "secondary" : undefined}>
           {r.rank ? MEDALS[r.rank] ?? String(r.rank) : "—"}

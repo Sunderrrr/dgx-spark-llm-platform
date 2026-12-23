@@ -5,7 +5,7 @@
 // props, no behaviour change).
 
 import type { Dispatch, SetStateAction } from "react";
-import { VStack, HStack } from "@astryxdesign/core/Stack";
+import { VStack, HStack, StackItem } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { Button } from "@astryxdesign/core/Button";
 import { Icon } from "@astryxdesign/core/Icon";
@@ -56,10 +56,14 @@ export function McpSection({
 
               {active && !isAddingMcp && (
                 <VStack gap={4}>
-                  <HStack hAlign="between" vAlign="center" gap={3}>
-                    <Text type="supporting" color="secondary">
-                      {t("Connecte un serveur MCP distant en HTTPS : ses outils deviennent utilisables par l'assistant Support.")}
-                    </Text>
+                  <HStack hAlign="between" vAlign="center" gap={3} wrap="wrap">
+                    {/* Shrinkable on desktop so the button stays on the same
+                        row; full-width below 1024 px so the button wraps. */}
+                    <StackItem size="fill" className="mcp-intro">
+                      <Text type="supporting" color="secondary">
+                        {t("Connecte un serveur MCP distant en HTTPS : ses outils deviennent utilisables par l'assistant Support.")}
+                      </Text>
+                    </StackItem>
                     <Button
                       label={t("Connecter un MCP")}
                       variant="primary"
@@ -83,7 +87,7 @@ export function McpSection({
                       {data?.mcp_servers.map((s) => (
                         <Card key={s.id}>
                           <VStack gap={2}>
-                            <HStack hAlign="between" vAlign="start" gap={3}>
+                            <HStack hAlign="between" vAlign="start" gap={3} wrap="wrap">
                               <VStack gap={0}>
                                 <HStack gap={2} vAlign="center">
                                   <Text weight="semibold">{s.name}</Text>

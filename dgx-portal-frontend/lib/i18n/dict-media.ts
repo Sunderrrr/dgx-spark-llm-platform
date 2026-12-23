@@ -70,8 +70,8 @@ export const dictMedia: Record<string, string> = {
   "Zones détectées": "Detected zones",
   "Élément détecté": "Element detected",
   "Le résultat s'affichera ici": "The result will appear here",
-  "Choisis une image à gauche puis lance l'extraction.":
-    "Pick an image on the left, then start the extraction.",
+  "Choisis une image puis lance l'extraction.":
+    "Pick an image, then start the extraction.",
 
   // — Video —
   "Aucun modèle vidéo n'est disponible": "No video model is available",

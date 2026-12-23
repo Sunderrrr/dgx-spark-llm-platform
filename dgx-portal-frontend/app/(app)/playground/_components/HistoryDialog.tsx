@@ -23,6 +23,7 @@ import {
 import StarSolidIcon from "@heroicons/react/24/solid/StarIcon";
 import { StarIcon } from "@heroicons/react/24/outline";
 import { useT } from "@/lib/i18n";
+import { useIsNarrow } from "@/lib/useIsNarrow";
 import type { Conversation } from "@/lib/types";
 import type { ExportConversation } from "@/lib/export";
 
@@ -72,6 +73,7 @@ export function HistoryDialog({
   deleteConversation,
 }: HistoryDialogProps) {
   const t = useT();
+  const isNarrow = useIsNarrow();
   return (
           <Dialog isOpen={historyOpen} onOpenChange={(o) => { if (!o) setHistoryOpen(false); }} width={560}>
             <DialogHeader
@@ -89,7 +91,7 @@ export function HistoryDialog({
                 onChange={setHistQuery}
                 placeholder={t("Rechercher une conversation")}
               />
-              <VStack gap={1} height={470} isScrollable>
+              <VStack gap={1} isScrollable className="history-list">
               {visibleConvs.length === 0 ? (
                 <Text color="secondary">{q ? t("Aucun résultat") : t("Aucune conversation")}</Text>
               ) : (
@@ -111,8 +113,11 @@ export function HistoryDialog({
                       <Button label={t("Annuler")} variant="ghost" size="sm" isIconOnly icon={<Icon icon={XMarkIcon} size="sm" />} onClick={() => setRenamingId(null)} />
                     </HStack>
                   ) : (
-                    <HStack key={conv.id} gap={2} vAlign="center">
-                      <StackItem size="fill">
+                    <HStack key={conv.id} gap={2} vAlign="center" wrap={isNarrow ? "wrap" : "nowrap"}>
+                      {/* On a phone the five icon actions left ~120 px for the
+                          title (« Generate a… »). Stack them under the card so
+                          the title keeps the whole width. */}
+                      <StackItem size="fill" className={isNarrow ? "history-card-wrap" : undefined}>
                         <ClickableCard
                           label={conv.title || t("Conversation")}
                           variant={conv.id === currentId ? "default" : "muted"}
@@ -125,6 +130,7 @@ export function HistoryDialog({
                           </VStack>
                         </ClickableCard>
                       </StackItem>
+                      <HStack gap={1} hAlign={isNarrow ? "end" : undefined} width={isNarrow ? "100%" : undefined}>
                       <Button
                         label={pinnedIds.includes(conv.id) ? t("Désépingler") : t("Épingler")}
                         variant="ghost"
@@ -165,6 +171,7 @@ export function HistoryDialog({
                         icon={<Icon icon={TrashIcon} size="sm" />}
                         onClick={() => deleteConversation(conv.id)}
                       />
+                      </HStack>
                     </HStack>
                   ),
                 )

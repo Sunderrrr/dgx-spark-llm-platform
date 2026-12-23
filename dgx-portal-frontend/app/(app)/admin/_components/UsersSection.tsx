@@ -11,7 +11,7 @@ import { Button } from "@astryxdesign/core/Button";
 import { Badge } from "@astryxdesign/core/Badge";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Icon } from "@astryxdesign/core/Icon";
-import { Table } from "@astryxdesign/core/Table";
+import { Table, pixel } from "@astryxdesign/core/Table";
 import type { TableColumn } from "@astryxdesign/core/Table";
 import { Pagination } from "@astryxdesign/core/Pagination";
 import { ProgressBar } from "@astryxdesign/core/ProgressBar";
@@ -384,7 +384,7 @@ export function UsersSection({
   }
 
   const columns: TableColumn<LocalUser & Record<string, unknown>>[] = [
-    { key: "username", header: t("Utilisateur"), renderCell: (u) => (
+    { key: "username", header: t("Utilisateur"), width: pixel(190), renderCell: (u) => (
         <HStack gap={2} vAlign="center">
           <UserAvatar
             avatarId={u.avatar_id}
@@ -401,7 +401,7 @@ export function UsersSection({
           </VStack>
         </HStack>
       ) },
-    { key: "sources", header: t("Source"), renderCell: (u) => (
+    { key: "sources", header: t("Source"), width: pixel(110), renderCell: (u) => (
         <HStack gap={1} wrap="wrap">
           {(u.sources.length ? u.sources : ["external"]).map((s) => {
             const m = SOURCE_META[s] ?? { label: s, variant: "neutral" as const };
@@ -409,19 +409,19 @@ export function UsersSection({
           })}
         </HStack>
       ) },
-    { key: "managed", header: t("Géré"), renderCell: (u) =>
+    { key: "managed", header: t("Géré"), width: pixel(100), renderCell: (u) =>
         u.managed_by === "local" ? <Badge label={t("Ici")} variant="green" /> : <Badge label="Authentik" variant="neutral" /> },
-    { key: "group_name", header: t("Groupe"), renderCell: (u) => {
+    { key: "group_name", header: t("Groupe"), width: pixel(120), renderCell: (u) => {
         // A local account has one portal group; an LDAP/SSO account the groups
         // its directory gives it (merged by name).
         const names = u.group_name ? [u.group_name] : (u.directory_groups ?? []);
         return names.length ? <Text maxLines={2}>{names.join(", ")}</Text> : "—";
       } },
-    { key: "effective_budget", header: `${t("Quota")} ${period}`, renderCell: (u) =>
+    { key: "effective_budget", header: `${t("Quota")} ${period}`, width: pixel(140), renderCell: (u) =>
         u.unlimited ? <Text color="secondary">{t("Illimité")}</Text>
         : u.effective_budget != null ? <Text hasTabularNumbers>{fmtBudget(u.effective_budget)}</Text>
         : <Text color="secondary">—</Text> },
-    { key: "effective_admin", header: t("Rôle"), renderCell: (u) => (
+    { key: "effective_admin", header: t("Rôle"), width: pixel(100), renderCell: (u) => (
         <HStack gap={1} vAlign="center">
           {u.effective_admin ? <Badge label={t("Admin")} variant="warning" /> : <Text color="secondary">{t("Utilisateur")}</Text>}
           {u.managed && (u.role_source === "sso" || u.role_source === "ldap") ? (
@@ -429,7 +429,7 @@ export function UsersSection({
           ) : null}
         </HStack>
       ) },
-    { key: "enabled", header: t("Statut"), renderCell: (u) => {
+    { key: "enabled", header: t("Statut"), width: pixel(90), renderCell: (u) => {
         // A blocked account is refused at login whatever its source:
         // state takes precedence over enabled/disabled. `locked_minutes` is the
         // temporary lock after too many login failures — a mere hint.
@@ -462,7 +462,7 @@ export function UsersSection({
           </VStack>
         );
       } },
-    { key: "id", header: "", renderCell: (u) => {
+    { key: "id", header: "", width: pixel(100), renderCell: (u) => {
         const blocked = u.blocked;
         const items: DropdownMenuOption[] = [
           { label: t("Détails"), icon: EyeIcon, onClick: () => openDetail(u) },
@@ -553,7 +553,12 @@ export function UsersSection({
             description={t("Aucun compte ne correspond à la recherche.")} isCompact />
         ) : (
           <>
+            {/* Eight columns cannot stay readable in 342 px: explicit widths
+                (950 px total, fitting a 1280 px desktop) keep headers on one
+                line; Astryx's scroll wrapper scrolls horizontally on phones
+                instead of squeezing every header into three lines. */}
             <Table<LocalUser & Record<string, unknown>>
+              className="users-table"
               data={pageUsers as (LocalUser & Record<string, unknown>)[]}
               columns={columns} idKey="id" density="balanced" dividers="rows" />
             <HStack hAlign="center" padding={2}>

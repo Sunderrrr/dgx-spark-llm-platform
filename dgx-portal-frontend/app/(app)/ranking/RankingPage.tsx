@@ -19,6 +19,7 @@ import { ChartBarIcon } from "@heroicons/react/24/outline";
 import { getJSON, postForm } from "@/lib/api";
 import { useCsrf } from "@/lib/useCsrf";
 import { useT, useLocale } from "@/lib/i18n";
+import { useIsNarrow } from "@/lib/useIsNarrow";
 import { RankingTable, metricLabel } from "./_components/RankingTable";
 import { ActivityHeatmap } from "./_components/ActivityHeatmap";
 import { RecordsCard } from "./_components/RecordsCard";
@@ -54,6 +55,7 @@ export default function RankingPage({ seed }: { seed?: Seed<{ ranking: RankingDa
   const locale = useLocale();
   const csrf = useCsrf();
   const showToast = useToast();
+  const isNarrow = useIsNarrow();
   const [period, setPeriod] = useState<string>(RANKING_DEFAULT.period);
   const [metric, setMetric] = useState<string>(RANKING_DEFAULT.metric);
   const [by, setBy] = useState<string>("account");
@@ -212,9 +214,22 @@ export default function RankingPage({ seed }: { seed?: Seed<{ ranking: RankingDa
 
             <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
               <HStack gap={2} vAlign="center" wrap="wrap">
-                <SegmentedControl label={t("Métrique")} value={metric} onChange={setMetric}>
-                  {METRICS.map((m) => <SegmentedControlItem key={m} value={m} label={t(metricLabel(m))} />)}
-                </SegmentedControl>
+                {/* Five labels do not fit a 390 px strip: a select keeps every
+                    metric reachable without a clipped horizontal scroll. */}
+                {isNarrow ? (
+                  <Selector
+                    label={t("Métrique")}
+                    isLabelHidden
+                    size="sm"
+                    value={metric}
+                    onChange={(v) => { if (v) setMetric(v); }}
+                    options={METRICS.map((m) => ({ value: m, label: t(metricLabel(m)) }))}
+                  />
+                ) : (
+                  <SegmentedControl label={t("Métrique")} value={metric} onChange={setMetric}>
+                    {METRICS.map((m) => <SegmentedControlItem key={m} value={m} label={t(metricLabel(m))} />)}
+                  </SegmentedControl>
+                )}
                 <SegmentedControl label={t("Classer")} value={by} onChange={setBy}>
                   <SegmentedControlItem value="account" label={t("Comptes")} />
                   <SegmentedControlItem value="group" label={t("Groupes")} />
@@ -256,7 +271,9 @@ export default function RankingPage({ seed }: { seed?: Seed<{ ranking: RankingDa
               />
             )}
             {!failed && data && hasRows && (
-              <RankingTable data={data} rows={[...ranked, ...unattributed]} onOpen={setDetail} />
+              <VStack className="ranking-table">
+                <RankingTable data={data} rows={[...ranked, ...unattributed]} onOpen={setDetail} />
+              </VStack>
             )}
 
             {!failed && data && hasRows && (

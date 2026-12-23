@@ -514,7 +514,7 @@ export default function OcrPage({ seed }: { seed?: Seed<{ [K in keyof OcrSeed]: 
                   <EmptyState
                     icon={<Icon icon={DocumentMagnifyingGlassIcon} size="lg" />}
                     title={t("Le résultat s'affichera ici")}
-                    description={t("Choisis une image à gauche puis lance l'extraction.")}
+                    description={t("Choisis une image puis lance l'extraction.")}
                     isCompact
                   />
                 )}

@@ -388,6 +388,9 @@ def verify(folder="assets"):
     empty = re.compile(r"Ask an admin to (?:add|start|launch) an? \w+ model"
                       r"|No (?:OCR|image|video|voice) model (?:is )?(?:loaded|available)"
                       r"|Demande à un admin (?:d'ajouter|de démarrer)", re.I)
+    # A capture taken while maintenance mode is on still shows normal content;
+    # the banner is the only tell, so it is refused on every published page.
+    maintenance = re.compile(r"Maintenance (?:mode )?in progress|Mode maintenance en cours", re.I)
     # Media pages whose published capture only showed an empty state or a
     # maintenance banner: removed from the repo on 2026-12-23 (README →
     # Screenshots). Missing = normal, not a failure; a recapture with a loaded
@@ -420,6 +423,8 @@ def verify(folder="assets"):
             problems.append("image almost empty")
         if name not in INTERNAL and forbidden.search(txt):
             problems.append("personal data: " + forbidden.search(txt).group(0)[:38])
+        if name not in INTERNAL and maintenance.search(txt):
+            problems.append("maintenance banner visible in the capture")
         if name in INTERNAL and forbidden.search(txt):
             print(f"  {name:<10} · internal, outside the repo — contains "
                   f"« {forbidden.search(txt).group(0)[:24]} » (normal, not published)")

@@ -248,7 +248,7 @@ Shell traps that cost real time:
 > never captures an idle page), or name the page after starting its backend
 > (`python scripts/screenshots.py ocr`). `--verify` treats the four as optional
 > until a loaded capture is published, and refuses the "No … model" empty
-> states by name.
+> states and any maintenance banner by name.
 >
 > | Page | Route | File |
 > |---|---|---|

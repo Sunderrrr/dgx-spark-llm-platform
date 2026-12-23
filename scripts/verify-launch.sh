@@ -82,6 +82,20 @@ print(row[0] or "")
 ' 2>/dev/null
 }
 
+# Engine of a catalogue row, with the runner/portal default for a blank field.
+catalogue_engine_for() {
+  local model=$1
+  [ -n "$VOL" ] || return 1
+  docker run --rm -e MODEL="$model" -v "$VOL":/data python:3.12-slim python3 -c '
+import os, sqlite3
+db = sqlite3.connect("/data/portal.db")
+row = db.execute("SELECT engine FROM model_configs WHERE name = ?", (os.environ["MODEL"],)).fetchone()
+if row is None:
+    raise SystemExit(3)
+print(row[0] or "vllm")
+' 2>/dev/null
+}
+
 if [ -z "$MT" ]; then ko "LITELLM_MASTER_KEY is missing from .env"; fi
 if [ -z "$RT" ]; then ko "RUNNER_TOKEN is missing from .env"; fi
 
@@ -105,9 +119,15 @@ if [ -z "$MODEL" ] && [ -n "$served" ]; then
 fi
 args=""
 args_rc=1
+engine=""
+engine_rc=1
 if [ -n "$MODEL" ]; then
   args=$(catalogue_args_for "$MODEL")
   args_rc=$?
+  if [ "$args_rc" -eq 0 ]; then
+    engine=$(catalogue_engine_for "$MODEL")
+    engine_rc=$?
+  fi
 fi
 
 echo "· 2. KV cache type"
@@ -182,9 +202,10 @@ else
 fi
 
 echo "· 6. the advertised context"
-# Computed, never trusted: the per-slot window is the engine's n_ctx, the output
-# reserve is the catalogue row's --n-predict, and llama.cpp advertises
-# (n_ctx - n_predict, n_predict). Missing or stale values are failures, never a pass.
+# Expected pair follows portal-rs health::ctx_split: the per-slot n_ctx comes
+# from the engine /props; llamacpp/ds4/exllamav3 reserve --n-predict (fallback
+# 65536.min(n_ctx/3), input clamped to 1024), other engines advertise
+# (n_ctx, min(n_ctx/2, 262144)). Missing or stale values are failures, never a pass.
 if [ -z "$ctx" ]; then
   ko "engine /props reported no n_ctx — the advertised context cannot be computed"
 elif [ -z "$MODEL" ]; then
@@ -194,14 +215,16 @@ elif [ "$args_rc" -ne 0 ]; then
     3) ko "catalogue row for « $MODEL » not found — the advertised context cannot be computed" ;;
     *) ko "catalogue row for « $MODEL » unreadable (rc $args_rc) — the advertised context cannot be computed" ;;
   esac
+elif [ "$engine_rc" -ne 0 ] || [ -z "$engine" ]; then
+  ko "catalogue engine for « $MODEL » unreadable (rc $engine_rc) — the advertised context cannot be computed"
 else
   info=$(curl -s -m 10 -H "Authorization: Bearer $MT" http://127.0.0.1:4001/model/info)
   if [ -z "$info" ]; then
     ko "gateway /model/info unreachable on :4001 — the advertised context is not verified"
   else
-    # Every external value (n_ctx, args, model ids) travels through the environment
-    # or stdin, never through the Python source.
-    report=$(printf '%s' "$info" | CTX="$ctx" VLLM_ARGS="$args" MODEL="$MODEL" SERVED="$served" python3 -c '
+    # Every external value (n_ctx, args, engine, model ids) travels through the
+    # environment or stdin, never through the Python source.
+    report=$(printf '%s' "$info" | CTX="$ctx" VLLM_ARGS="$args" ENGINE="$engine" MODEL="$MODEL" SERVED="$served" python3 -c '
 import json, os, re, sys
 
 def as_int(value):
@@ -213,6 +236,7 @@ def as_int(value):
         return None
 
 ctx = as_int(os.environ.get("CTX"))
+engine = os.environ.get("ENGINE", "").strip() or "vllm"
 words = os.environ.get("VLLM_ARGS", "").split()
 n_predict = None
 for i, word in enumerate(words):
@@ -224,14 +248,18 @@ for i, word in enumerate(words):
 if ctx is None or ctx <= 0:
     print("  · no usable n_ctx from the engine props")
     sys.exit(1)
-if n_predict is None or n_predict <= 0:
-    print("  · catalogue args carry no positive --n-predict")
-    sys.exit(1)
-if n_predict >= ctx:
-    print(f"  · --n-predict {n_predict} is not below the per-slot window {ctx}")
-    sys.exit(1)
-want_in, want_out = ctx - n_predict, n_predict
-print(f"  · expected input {want_in} / output {want_out} (n_ctx {ctx} - --n-predict {n_predict})")
+if engine in ("llamacpp", "ds4", "exllamav3"):
+    if n_predict is not None and 0 < n_predict < ctx:
+        reserve = n_predict
+        why = f"n_ctx {ctx} - --n-predict {n_predict}"
+    else:
+        reserve = min(65536, ctx // 3)
+        why = f"n_ctx {ctx}, fallback reserve {reserve}"
+    want_in, want_out = max(ctx - reserve, 1024), reserve
+else:
+    want_in, want_out = ctx, min(ctx // 2, 262144)
+    why = f"n_ctx {ctx}, engine {engine}"
+print(f"  · expected input {want_in} / output {want_out} ({why})")
 targets = []
 for name in (os.environ.get("MODEL", ""), os.environ.get("SERVED", "")):
     if name and name not in targets:

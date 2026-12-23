@@ -41,7 +41,7 @@ if not hf_model_id:
 print(json.dumps({
     "model_name": os.environ["NAME"],
     "hf_model_id": hf_model_id,
-    "engine": engine or "llamacpp",
+    "engine": engine or "vllm",
     "vllm_args": vllm_args or "",
 }))
 ' 2>/dev/null)

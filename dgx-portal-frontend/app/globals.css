@@ -786,3 +786,53 @@ dialog::backdrop {
    the 560 px dialog and its existing .history-list height. */
 .history-dialog-full .history-dialog-body { flex: 1 1 auto; min-height: 0; }
 .history-dialog-full .history-list { flex: 1 1 auto; min-height: 0; height: auto; }
+
+/* ── Ranking readability below 1024 px — 2026-12-23 ──────────────────────────
+   Audit follow-up on the leaderboard (D4/D5): the period control, the pinned
+   Rank/Account block and the metric value column. Measured on the running
+   portal at 320/360/390/768 px; desktop (>= 1024 px) keeps its 76 px rank
+   column, proportional metric column and 24 px segmented items. Tokens only. */
+@media (width < 1024px) {
+  /* The header "Rank"/"Rang" needs 39-40 px at the 16 px phone size (35 px at
+     14 px on tablets) inside the 68 px first column. The 24 px start inset
+     leaves 44 px once the 8 px end padding is dropped; keeping that padding
+     left 36 px and clipped "Rank" to "Ran" (the previous 56 px column left
+     24 px). The right edge already carries the next cell's 8 px start padding,
+     so "Rank" still sits ~12 px from "Account". The left inset stays 24 px,
+     aligned with the page content. */
+  .ranking-table th:first-child { padding-inline-end: 0; }
+
+  /* Keep the current account's name and "you" badge intact on phones. With the
+     140 px Account floor (124 px of content), the natural 16 px row is
+     avatar 24 + "demo" button 64 + "you" badge 39 + two 8 px gaps = 143 px:
+     the old 132 px column squeezed the button to 47 px and the badge to 29 px,
+     ellipsising both (the audit saw "d…" / "y…"). Under 768 px the current
+     account's own avatar is hidden, leaving 64 + 39 + 8 = 111 px in 124 px;
+     other rows keep theirs and fit 8-character names. From 768 px up Account
+     has ~207 px of content and every avatar shows. */
+  @media (width < 768px) {
+    /* !important: a Blobatar carries an inline `display: block` style. */
+    .ranking-account-row.is-me > :first-child { display: none !important; }
+  }
+
+  /* Metric values stay on ONE line: a 9-digit value ("213,523,713") is 89 px
+     at 16 px (87 px in French) inside the 96 px content of the fixed 112 px
+     column (see RankingTable); from ten digits on the count is compacted
+     instead of clipped. The secondary "of it generated" line still wraps, now
+     in two lines at 320 px instead of three. */
+  .ranking-metric-value { white-space: nowrap; }
+
+  /* Astryx segments are 20 px (sm) or 24 px (md) tall; the ranking's controls
+     (Period, Metric, Accounts/Groups, activity Scope and Map period) meet the
+     32 px target. The container and its selection lens grow to 40 px. */
+  .ranking-segmented button[role="radio"] { min-height: var(--size-element-md); }
+
+  /* Phone widths: 12 px item padding needed 335 px in English and 343 px in
+     French for the five period labels, so 360 px (312 px of content) clipped
+     them by 3-6 px. 8 px padding needs 295/304 px, which fits at 360 px and
+     keeps the full labels at 390 px; under 360 px the page swaps the control
+     for a Selector (RankingPage), since 320 px leaves only 272 px. */
+  @media (width < 480px) {
+    .ranking-segmented button[role="radio"] { padding-inline: var(--spacing-2); }
+  }
+}

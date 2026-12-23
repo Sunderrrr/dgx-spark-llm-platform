@@ -13,8 +13,9 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { UserAvatar } from "@/lib/user-avatar";
 import { useT, useLocale } from "@/lib/i18n";
 import { useIsNarrow } from "@/lib/useIsNarrow";
+import { countNum } from "@/lib/ranking-format";
 import { Trend } from "./Trend";
-import { money, num, pct, type RankingData, type RankRow } from "./types";
+import { money, pct, type RankingData, type RankRow } from "./types";
 
 const MEDALS: Record<number, string> = { 1: "🥇", 2: "🥈", 3: "🥉" };
 
@@ -82,10 +83,12 @@ export function RankingTable({ data, rows, onOpen }: Props) {
 
   const columns: TableColumn<RankRow>[] = [
     {
-      // On phones the pinned Rank + Account block must leave room for a full
-      // scrolling column: 56 + 132 px at 320 px leaves 132 px visible (one
-      // column fits whole) instead of the 64 px a 256 px block left.
-      key: "rank", header: t("Rang"), width: pixel(isNarrow ? 56 : 76),
+      // The pinned header must show its whole label: "Rank"/"Rang" needs
+      // 39-40 px at the 16 px phone size (35 px at 14 px on tablets). 68 px
+      // leaves 44 px of content once the 24 px container inset is taken off
+      // and the end padding is dropped in globals.css; 56 px left 24 px and
+      // clipped it to "Ran". Desktop keeps its 76 px column.
+      key: "rank", header: t("Rang"), width: pixel(isNarrow ? 68 : 76),
       renderCell: (r) => (
         <Text weight="bold" hasTabularNumbers color={r.is_unattributed ? "secondary" : undefined}>
           {r.rank ? MEDALS[r.rank] ?? String(r.rank) : "—"}
@@ -94,12 +97,24 @@ export function RankingTable({ data, rows, onOpen }: Props) {
     },
     {
       key: "username", header: t(isGroup ? "Groupe" : "Compte"),
-      width: proportional(3, isNarrow ? { minWidth: 120 } : undefined),
+      // 140 px (`minWidth`, 124 px of content) is the measured floor for a
+      // phone row. A 16 px "demo" row naturally needs avatar 24 + button 64 +
+      // "you" badge 39 + two 8 px gaps = 143 px; the old 132 px column squeezed
+      // the button to 47 px and the badge to 29 px, ellipsising both ("d…" /
+      // "y…"). Below 768 px the current account's own avatar is hidden
+      // (globals.css): button 64 + badge 39 + one 8 px gap = 111 px in 124 px,
+      // so the name and badge stay whole. Other rows keep their avatar and
+      // still fit 8-character names (24 + 8 + 90 px).
+      // Pinned block: 68 + 140 = 208 px -> 112 px visible at 320 px, enough
+      // for the whole 93 px share column (and the whole 112 px metric column
+      // when the share column is absent, i.e. Tokens / request).
+      width: proportional(3, isNarrow ? { minWidth: 140 } : undefined),
       renderCell: (r) => {
         const canOpen = !isGroup && !r.is_unattributed && r.username !== null && (r.is_me || data.is_admin);
         return (
           <VStack gap={1}>
-            <HStack gap={2} vAlign="center">
+            <HStack gap={2} vAlign="center"
+              className={r.is_me && !isGroup ? "ranking-account-row is-me" : "ranking-account-row"}>
               {/* No face for unassigned keys, anonymous accounts or groups. */}
               {isGroup ? <Icon icon={UserGroupIcon} size="sm" />
                 : !r.is_unattributed && <UserAvatar avatarId={r.avatar_id} username={r.username ?? "anonyme"} size="sm" />}
@@ -145,19 +160,26 @@ export function RankingTable({ data, rows, onOpen }: Props) {
   columns.push(
     {
       key: "value", header: t(metricLabel(data.metric)),
-      width: proportional(2, isNarrow ? { minWidth: 88 } : undefined), align: "end",
+      // A fixed 112 px below 1024 px (96 px of content) keeps a 9-digit value
+      // on one line: "213,523,713" is 89 px at 16 px and 87 px in French.
+      // A proportional column with `minWidth: 104` would push its 3:2 ratio
+      // onto Account (floor 1.5 x 104 = 156 px), leaving only 92 px visible at
+      // 320 px and hiding every whole column. Desktop keeps the proportional
+      // column (134.8 px at 1024 px). Ten-digit counts are compacted by
+      // `countNum` instead of being clipped by the nowrap rule.
+      width: isNarrow ? pixel(112) : proportional(2), align: "end",
       renderCell: (r) => (
         <VStack gap={0} align="end">
-          <Text weight="bold" hasTabularNumbers>{num(r.value, locale)}</Text>
+          <Text weight="bold" hasTabularNumbers className="ranking-metric-value">{countNum(r.value, locale, isNarrow)}</Text>
           {/* What explains the figure: the generated part of a total, the
               requests behind an average, the size behind a request count. */}
           <Text type="supporting" color="secondary">
             {data.metric === "total"
-              ? t("dont {n} générés").replace("{n}", num(r.completion, locale))
+              ? t("dont {n} générés").replace("{n}", countNum(r.completion, locale, isNarrow))
               : perRequest
-                ? t("{n} requêtes").replace("{n}", num(r.requests, locale))
+                ? t("{n} requêtes").replace("{n}", countNum(r.requests, locale, isNarrow))
                 : data.metric === "requests"
-                  ? t("{n} tokens").replace("{n}", num(r.tokens, locale))
+                  ? t("{n} tokens").replace("{n}", countNum(r.tokens, locale, isNarrow))
                   : null}
           </Text>
           <Text type="supporting" color="secondary">≈ {money(r.cost, data.prices.currency, locale)}</Text>

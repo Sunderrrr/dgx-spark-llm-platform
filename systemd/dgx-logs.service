@@ -6,3 +6,11 @@ After=network-online.target docker.service
 Type=oneshot
 ExecStart=/root/ai-platform/scripts/logs-to-s3.sh
 Nice=10
+# The archive aggregates container and system logs: never world-readable, and
+# its temp dir is private to the unit (audit run-6).
+UMask=0077
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/log

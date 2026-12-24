@@ -36,18 +36,15 @@ fn token() -> String {
 /// The shared client, with the caller's budget applied per request: building a
 /// reqwest::Client per call initialises the TLS backend and a pool (~30 ms), the
 /// same trap found on the portal's hot paths in 2026-11-16.
-fn client(secs: u64) -> Option<reqwest::Client> {
-    let _ = secs;
-    Some(crate::sidecars::http().clone())
-}
-
-/// `available`: both services answer.
+/// `available`: both services answer within 3 s each. The shared client has no
+/// default timeout, so a stuck sidecar could hang this check forever (run-6).
 pub async fn available() -> bool {
-    let Some(c) = client(3) else { return false };
-    if !c.get(format!("{}/health", crawl4ai())).send().await.is_ok_and(|r| r.status().is_success()) {
+    let c = crate::sidecars::http();
+    let probe = std::time::Duration::from_secs(3);
+    if !c.get(format!("{}/health", crawl4ai())).timeout(probe).send().await.is_ok_and(|r| r.status().is_success()) {
         return false;
     }
-    c.get(format!("{}/healthz", searxng())).send().await.is_ok_and(|r| r.status().is_success())
+    c.get(format!("{}/healthz", searxng())).timeout(probe).send().await.is_ok_and(|r| r.status().is_success())
 }
 
 fn host_of(url: &str) -> Option<(String, String)> {
@@ -144,7 +141,7 @@ pub async fn search(question: &str, count: i64) -> (Vec<Value>, Option<String>) 
     }
     let count = count.clamp(1, MAX_RESULTS) as usize;
     let fetched = async {
-        let c = client(20).ok_or("ConnectionError")?;
+        let c = crate::sidecars::http();
         let r = c
             .get(format!("{}/search", searxng()))
             .timeout(std::time::Duration::from_secs(20))
@@ -190,7 +187,7 @@ pub async fn read(urls: &[String]) -> (Vec<Value>, Option<String>) {
     let mut results: Vec<(String, Value)> = Vec::new();
     if !to_read.is_empty() {
         let crawled = async {
-            let c = client(90).ok_or("ConnectionError")?;
+            let c = crate::sidecars::http();
             let r = c
                 .post(format!("{}/crawl", crawl4ai()))
                 .timeout(std::time::Duration::from_secs(90))

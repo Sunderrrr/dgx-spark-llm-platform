@@ -220,6 +220,9 @@ pub async fn v1_images(State(state): State<AppState>, headers: HeaderMap, Json(b
     if prompt.is_empty() {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "prompt is required", "type": "invalid_request_error"}}))).into_response();
     }
+    if prompt.chars().count() > 8_000 {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "prompt too long (max 8000 characters)", "type": "invalid_request_error"}}))).into_response();
+    }
     // "1024x1024" → width/height; anything else keeps the model's default.
     let (w, h) = body
         .get("size")
@@ -434,8 +437,10 @@ pub async fn v1_videos(State(state): State<AppState>, headers: HeaderMap, reques
     if prompt.is_empty() {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": {"message": "prompt is required", "type": "invalid_request_error"}}))).into_response();
     }
-    // `seconds` is OpenAI's field; the workflow clamps it to 2..15 anyway.
-    let seconds = body.get("seconds").and_then(|v| v.as_f64()).unwrap_or(5.0);
+    // `seconds` is OpenAI's field. Clamp it HERE (2..=15) before it both drives
+    // the workflow and is echoed to LiteLLM's duration-based accounting: an
+    // arbitrary float used to be returned as-is (audit run-6).
+    let seconds = body.get("seconds").and_then(|v| v.as_f64()).unwrap_or(5.0).clamp(2.0, 15.0);
     let Some(id) = crate::handlers::video_routes::comfyui_generate(None, &prompt, seconds).await else {
         return (StatusCode::BAD_GATEWAY, Json(json!({"error": {
             "message": "video service unreachable or refusing the workflow (ComfyUI stopped?)",

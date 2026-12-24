@@ -40,6 +40,9 @@ pub async fn smtp(db_url: &str) -> anyhow::Result<String> {
     for row in q.build().fetch_all(&mut c).await? {
         let k: String = row.try_get(0)?;
         let v: Option<String> = row.try_get(1).ok();
+        // cfg_smtp_pass is sealed at rest: the monitor needs the PLAINTEXT to
+        // log in to SMTP. It used to receive the v1: ciphertext and fail (run-6).
+        let v = v.map(|s| if crate::config_store::is_secret(&k) { crate::config_store::open_value(&s) } else { s });
         out.insert(k, v.map(serde_json::Value::String).unwrap_or(serde_json::Value::Null));
     }
     Ok(serde_json::Value::Object(out).to_string())

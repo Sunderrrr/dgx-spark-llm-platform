@@ -42,7 +42,7 @@ export function ValidationPanel({ actionDisabled }: { actionDisabled: boolean })
 
   async function readValue() {
     try {
-      const r = await fetch("/admin/valider/etat");
+      const r = await fetch("/admin/validate/state");
       if (r.ok) {
         const d = await r.json();
         setState(d);
@@ -61,7 +61,7 @@ export function ValidationPanel({ actionDisabled }: { actionDisabled: boolean })
 
   async function launch() {
     setError(null);
-    const r = await fetch("/admin/valider", {
+    const r = await fetch("/admin/validate", {
       method: "POST",
       headers: { "X-CSRFToken": csrf, "Content-Type": "application/x-www-form-urlencoded" },
       body: "go=1",

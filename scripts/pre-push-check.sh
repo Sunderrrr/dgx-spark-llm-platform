@@ -81,13 +81,17 @@ for range in "${ranges[@]}"; do
   # COMMIT MESSAGES. The leak of 2026-10-06 was not in a file but in a commit
   # message — this loop did not exist yet. A message is public the moment it is
   # pushed, and rewriting history afterwards does not make readers forget.
-  while IFS= read -r msg; do
+  # Print only the commit hash and a redacted fingerprint, never the message:
+  # the gate's own log ended up in the portal-readable validation log (run-6).
+  while IFS= read -r sha; do
+    [ -z "$sha" ] && continue
+    msg=$(git show -s --format=%B "$sha" 2>/dev/null)
     [ -z "$msg" ] && continue
     if printf '%s' "$msg" | grep -qEi "$PLACEHOLDER_RE"; then continue; fi
     if printf '%s' "$msg" | grep -qE "$SECRET_VALUE_RE"; then
-      fail "Secret-looking value in a COMMIT MESSAGE: $(printf '%.60s' "$msg")"; secret_hit=1
+      fail "Secret-looking value in commit message $sha: $(redacted "$msg")"; secret_hit=1
     fi
-  done < <(git log --format=%B "$range" 2>/dev/null)
+  done < <(git log --format=%H "$range" 2>/dev/null)
 
   # The LIVE values of .env must appear in NO diff and NO message: a real
   # credential never looks like a pattern, it looks like a word. Reading the
@@ -134,8 +138,12 @@ if [ "${SCAN_TREE:-0}" = "1" ]; then
     fi
   done < <(git ls-files)
   while IFS= read -r hit; do
+    [ -z "$hit" ] && continue
     if printf '%s' "$hit" | grep -qEi "$PLACEHOLDER_RE"; then continue; fi
-    fail "Secret-looking value tracked: $(printf '%.80s' "$hit")"; secret_hit=1
+    # git grep -n output is path:line:content; report the location and a hash,
+    # never the matched text.
+    loc=${hit%%:*}; rest=${hit#*:}; line_no=${rest%%:*}; content=${rest#*:}
+    fail "Secret-looking value tracked at $loc:$line_no — $(redacted "$content")"; secret_hit=1
   done < <(git grep -I -n -E "$SECRET_VALUE_RE" 2>/dev/null)
   if [ -f .env ]; then
     while IFS='=' read -r key val; do

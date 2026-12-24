@@ -63,7 +63,7 @@ code=$(printf 'Authorization: Bearer %s\n' "$LITELLM_MASTER_KEY" | docker exec -
   'IFS= read -r H; curl -s -o /dev/null -w "%{http_code}" -m 90 -H "$H" -H "Content-Type: application/json" -d "$1" "$LITELLM_URL/v1/chat/completions"' \
   sh "$BODY" 2>/dev/null) || code=000
 [ "$code" = "200" ] && ok "a real key generates an answer (200)" || ko "generation fails (HTTP $code)"
-unset KEY
+unset LITELLM_MASTER_KEY
 
 echo "· web search finds something"
 # SearXNG, asked the way the portal asks it (websearch.rs). crawl4ai is not probed here.

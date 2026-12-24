@@ -10,11 +10,32 @@ WorkingDirectory=/root/ai-platform
 # It runs repository code (cargo, npm, playwright): give it only what it
 # needs. ProtectSystem=strict keeps /root readable but read-only except the
 # paths below; the .env under /root stays readable only because root owns it.
+# NOTE: this unit is still root because groups 2-4 drive Docker and the host
+# probes. Removing root from the code-gate path needs the split described in
+# docs/operations.md (« Validation »), not a cosmetic User= line.
 ProtectSystem=strict
 ProtectHome=read-only
 PrivateTmp=yes
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 RestrictSUIDSGID=yes
-ReadWritePaths=/root/ai-platform/runtime /root/ai-platform/.cache /var/lib/dgx-monitor
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# 0600 files / 0700 dirs relative to the owner; the portal reads the log only
+# through the setgid group 10001 on runtime/validation (deploy.sh).
+UMask=0027
+# Cargo's target directory comes from XDG_CACHE_HOME; systemd creates and owns
+# this cache for us. The previous ReadWritePaths named the absent
+# /root/ai-platform/.cache and systemd failed with 226/NAMESPACE (run-6).
+CacheDirectory=dgx-validation
+Environment=XDG_CACHE_HOME=/var/cache/dgx-validation
+ReadWritePaths=/root/ai-platform/runtime /var/lib/dgx-monitor
 ExecStart=/bin/bash -c "/root/ai-platform/scripts/validate.sh 2>&1 | tee /root/ai-platform/runtime/validation/courante.log"

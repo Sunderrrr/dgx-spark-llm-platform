@@ -279,6 +279,9 @@ pub async fn admin_users_update(State(state): State<AppState>, Path(uid): Path<S
     let Some((updated, enabled)) = local_by_id(pool, uid).await else {
         return auth::html_status(StatusCode::INTERNAL_SERVER_ERROR);
     };
+    // Local role is authoritative; never leave a stale directory admin bit
+    // behind after a demotion or group change (run-6).
+    let _ = sqlx::query("UPDATE user_sources SET last_is_admin=0 WHERE username=?").bind(&updated.username).execute(pool).await;
     let disabled = form.contains_key("enabled") && !enabled;
     let mut revoked = 0;
     let mut keys_failed = 0;
@@ -610,7 +613,13 @@ async fn setup_required(state: &AppState) -> bool {
     .await
     .ok()
     .flatten();
-    let directory = sqlx::query_scalar::<_, i64>("SELECT 1 FROM user_sources WHERE last_is_admin = 1 LIMIT 1").fetch_optional(pool).await.ok().flatten();
+    let directory = sqlx::query_scalar::<_, i64>(
+        "SELECT 1 FROM user_sources s LEFT JOIN local_users l ON l.username = s.username WHERE s.last_is_admin = 1 AND l.username IS NULL LIMIT 1",
+    )
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
     local.is_none() && directory.is_none()
 }
 
@@ -714,6 +723,12 @@ pub async fn api_account_delete(State(state): State<AppState>, req: Request) -> 
             Json(json!({"ok": false, "needs_confirm": true, "data": counts, "error": "Confirmation requise : cette suppression est définitive."})),
         )
             .into_response();
+    }
+    if state.db.get_setting_set("owner_username").await.as_deref() == Some(s.username.as_str()) {
+        return bad(
+            StatusCode::CONFLICT,
+            "Le propriétaire de l'instance ne peut pas supprimer son compte : la propriété resterait liée à ce nom. Transfère d'abord la propriété (ou retire owner_username) puis supprime le compte.",
+        );
     }
     if local && s.is_admin && super::admin_writes::last_local_admin(pool, &s.username).await {
         return bad(StatusCode::CONFLICT, "Tu es le dernier administrateur local : nomme un autre administrateur avant de supprimer ton compte.");

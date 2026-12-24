@@ -174,10 +174,12 @@ async fn setup_required(db: &crate::Database) -> bool {
     )
     .fetch_optional(db.pool())
     .await;
-    let directory_admin =
-        sqlx::query_scalar::<_, i32>("SELECT 1 FROM user_sources WHERE last_is_admin = 1 LIMIT 1")
-            .fetch_optional(db.pool())
-            .await;
+    let directory_admin = sqlx::query_scalar::<_, i32>(
+        "SELECT 1 FROM user_sources s LEFT JOIN local_users l ON l.username = s.username \
+         WHERE s.last_is_admin = 1 AND l.username IS NULL LIMIT 1",
+    )
+    .fetch_optional(db.pool())
+    .await;
     matches!((local_admin, directory_admin), (Ok(None), Ok(None)))
 }
 
@@ -484,6 +486,15 @@ pub async fn api_search(
     // The GB10 filter is opt-in; `all=1` is accepted and does nothing.
     let gb10 = q.get("gb10").map(String::as_str) == Some("1");
     let skip: u32 = q.get("skip").and_then(|v| v.parse::<i64>().ok()).map(|v| v.max(0) as u32).unwrap_or(0);
+    // The cache key embeds `q` and `skip`: bound both at the entry surface so a
+    // signed-in caller cannot create unlimited distinct cache keys (run-6).
+    if query.chars().count() > 200 || skip > 10_000 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"ok": false, "results": [], "error": "Recherche trop longue ou pagination hors limites (200 caractères, 10 000 résultats)."})),
+        )
+            .into_response();
+    }
     if !task.is_empty() && !hf::TASKS.contains(&task.as_str()) {
         return (
             StatusCode::BAD_REQUEST,

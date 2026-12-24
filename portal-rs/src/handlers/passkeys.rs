@@ -78,30 +78,26 @@ pub struct Pending {
     pub challenge: Vec<u8>,
 }
 
-/// `_pending_get(nonce, kind)`: the live challenge of that kind, or None.
-async fn pending_get(pool: &SqlitePool, nonce: &str, kind: &str) -> Option<Pending> {
+/// `_pending_take(nonce, kind)`: ATONICALLY consume a live challenge and return
+/// it. `DELETE ... RETURNING` is one SQLite statement, so concurrent replays of
+/// the same assertion cannot both read the nonce (audit run-6). A failed
+/// verification still consumes the nonce, exactly as the old pending_clear did.
+async fn pending_take(pool: &SqlitePool, nonce: &str, kind: &str) -> Option<Pending> {
     if nonce.is_empty() {
         return None;
     }
-    let row: Option<(String, String, Vec<u8>, Option<String>, Option<i64>, f64)> =
-        sqlx::query_as("SELECT username, kind, challenge, fullname, is_admin, CAST(expires_at AS REAL) FROM pending_webauthn WHERE nonce=?")
-            .bind(nonce)
-            .fetch_optional(pool)
-            .await
-            .ok()
-            .flatten();
-    let (username, row_kind, challenge, fullname, is_admin, expires) = row?;
-    if expires < now_s() {
-        let _ = sqlx::query("DELETE FROM pending_webauthn WHERE nonce=?").bind(nonce).execute(pool).await;
-        return None;
-    }
-    (row_kind == kind).then_some(Pending { username, fullname, is_admin, challenge })
-}
-
-async fn pending_clear(pool: &SqlitePool, nonce: &str) {
-    if !nonce.is_empty() {
-        let _ = sqlx::query("DELETE FROM pending_webauthn WHERE nonce=?").bind(nonce).execute(pool).await;
-    }
+    let row: Option<(String, String, Vec<u8>, Option<String>, Option<i64>, f64)> = sqlx::query_as(
+        "DELETE FROM pending_webauthn WHERE nonce=? AND kind=? AND CAST(expires_at AS REAL) >= ? \
+         RETURNING username, kind, challenge, fullname, is_admin, CAST(expires_at AS REAL)",
+    )
+    .bind(nonce)
+    .bind(kind)
+    .bind(now_s())
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
+    row.map(|(username, _, challenge, fullname, is_admin, _)| Pending { username, fullname, is_admin, challenge })
 }
 
 /// The user-visible descriptor list: the stored ids, as the browser wants them.
@@ -162,7 +158,7 @@ pub async fn start_login(state: &AppState, username: &str, fullname: &str, is_ad
 async fn finish_registration(state: &AppState, username: &str, cred: &Value, nonce: &str, label: &str) -> Result<(), (StatusCode, Value)> {
     let pool = state.db.pool();
     let err = |code: StatusCode, msg: &str| (code, json!({"error": msg}));
-    let Some(pend) = pending_get(pool, nonce, "register").await else {
+    let Some(pend) = pending_take(pool, nonce, "register").await else {
         return Err(err(StatusCode::BAD_REQUEST, "Demande d'enregistrement expirée ou invalide."));
     };
     if pend.username != username {
@@ -172,7 +168,6 @@ async fn finish_registration(state: &AppState, username: &str, cred: &Value, non
     let ver = match wa::verify_registration(cred, &pend.challenge, &rp_id, &origin, uv) {
         Ok(v) => v,
         Err(_) => {
-            pending_clear(pool, nonce).await;
             return Err(err(StatusCode::BAD_REQUEST, "Clé refusée : la vérification a échoué."));
         }
     };
@@ -183,7 +178,7 @@ async fn finish_registration(state: &AppState, username: &str, cred: &Value, non
     // Scoped to the account: a key id is no more than a hint from the client.
     let _ = sqlx::query("DELETE FROM webauthn_credentials WHERE username=? AND credential_id=?").bind(username).bind(&cred_id).execute(pool).await;
     let label = if label.is_empty() { "Clé de sécurité".to_string() } else { label.to_string() };
-    let _ = sqlx::query("INSERT INTO webauthn_credentials (username, credential_id, public_key, sign_count, transports, label, created_at) VALUES (?,?,?,?,?,?,?)")
+    if sqlx::query("INSERT INTO webauthn_credentials (username, credential_id, public_key, sign_count, transports, label, created_at) VALUES (?,?,?,?,?,?,?)")
         .bind(username)
         .bind(&cred_id)
         .bind(&ver.cose)
@@ -192,9 +187,12 @@ async fn finish_registration(state: &AppState, username: &str, cred: &Value, non
         .bind(label)
         .bind(now_s())
         .execute(pool)
-        .await;
+        .await
+        .is_err()
+    {
+        return Err(err(StatusCode::INTERNAL_SERVER_ERROR, "Enregistrement de la clé impossible."));
+    }
     set_enabled(pool, username, true).await;
-    pending_clear(pool, nonce).await;
     Ok(())
 }
 
@@ -202,7 +200,7 @@ async fn finish_registration(state: &AppState, username: &str, cred: &Value, non
 async fn finish_login(state: &AppState, headers: &HeaderMap, connect: Option<std::net::SocketAddr>, nonce: &str, cred: &Value) -> Result<Response, (StatusCode, Value)> {
     let pool = state.db.pool();
     let err = |code: StatusCode, msg: &str| (code, json!({"error": msg}));
-    let Some(pend) = pending_get(pool, nonce, "login").await else {
+    let Some(pend) = pending_take(pool, nonce, "login").await else {
         return Err(err(StatusCode::BAD_REQUEST, "Demande de connexion expirée ou invalide."));
     };
     let username = pend.username.clone();
@@ -218,30 +216,35 @@ async fn finish_login(state: &AppState, headers: &HeaderMap, connect: Option<std
         .ok()
         .flatten();
     let Some((public_key, stored_count)) = row else {
-        pending_clear(pool, nonce).await;
         return Err(err(StatusCode::UNAUTHORIZED, "Clé inconnue pour ce compte."));
     };
     let (origin, rp_id, _, uv) = settings();
     let new_count = match wa::verify_assertion(cred, &pend.challenge, &rp_id, &origin, &public_key, stored_count, uv) {
         Ok(c) => c,
         Err(_) => {
-            pending_clear(pool, nonce).await;
             return Err(err(StatusCode::UNAUTHORIZED, "Vérification de la clé échouée."));
         }
     };
     // A block placed during the challenge still refuses: the key proves identity, not access.
     if sqlx::query_scalar::<_, i64>("SELECT 1 FROM blocked_users WHERE username=?").bind(&username).fetch_optional(pool).await.ok().flatten().is_some() {
-        pending_clear(pool, nonce).await;
         crate::sessions::log_audit(pool, &username, "login.refuse", "compte bloqué pendant le défi passkey").await;
         return Err(err(StatusCode::FORBIDDEN, "Accès révoqué pour ce compte."));
     }
-    let _ = sqlx::query("UPDATE webauthn_credentials SET sign_count=? WHERE username=? AND credential_id=?")
+    // Compare-and-set: a concurrent writer that advanced the counter makes this
+    // update match zero rows and refuses the login instead of minting a second
+    // session on a stale counter.
+    let advanced = sqlx::query("UPDATE webauthn_credentials SET sign_count=? WHERE username=? AND credential_id=? AND sign_count=?")
         .bind(i64::from(new_count))
         .bind(&username)
         .bind(&cred_id)
+        .bind(stored_count)
         .execute(pool)
-        .await;
-    pending_clear(pool, nonce).await;
+        .await
+        .map(|r| r.rows_affected())
+        .unwrap_or(0);
+    if advanced != 1 {
+        return Err(err(StatusCode::UNAUTHORIZED, "Compteur de clé modifié concurremment : réessaie."));
+    }
     let fullname = pend.fullname.filter(|f| !f.is_empty()).unwrap_or_else(|| username.clone());
     let ip = crate::auth::client_ip(headers, connect.map(|c| c.ip()));
     let token = match crate::login::apply_session(state, headers, &ip, &username, &fullname, pend.is_admin.unwrap_or(0) != 0, false).await {
@@ -384,5 +387,46 @@ pub async fn verify_login(State(state): State<AppState>, connect: Option<axum::e
     match finish_login(&state, &headers, connect.map(|c| c.0), &nonce, &cred).await {
         Ok(r) => r,
         Err((code, v)) => (code, Json(v)).into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn memory_pool() -> sqlx::SqlitePool {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::query(
+            "CREATE TABLE pending_webauthn (nonce TEXT PRIMARY KEY, username TEXT NOT NULL, kind TEXT NOT NULL, \
+             challenge BLOB NOT NULL, fullname TEXT, is_admin INTEGER, source TEXT, created_at REAL NOT NULL, expires_at REAL NOT NULL)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool
+    }
+
+    /// One challenge, two concurrent consumers: exactly one gets it (DELETE ... RETURNING).
+    #[tokio::test]
+    async fn a_challenge_is_consumed_once_under_concurrency() {
+        let pool = memory_pool().await;
+        pending_insert(&pool, "nonce-1", "alice", "login", b"challenge", Some("Alice"), Some(0), None).await;
+        let (a, b) = tokio::join!(pending_take(&pool, "nonce-1", "login"), pending_take(&pool, "nonce-1", "login"));
+        assert_eq!(usize::from(a.is_some()) + usize::from(b.is_some()), 1, "only one consumer may win the nonce");
+        assert!(pending_take(&pool, "nonce-1", "login").await.is_none());
+        // The wrong kind does not consume a login challenge.
+        pending_insert(&pool, "nonce-2", "alice", "register", b"c", None, None, None).await;
+        assert!(pending_take(&pool, "nonce-2", "login").await.is_none());
+        assert!(pending_take(&pool, "nonce-2", "register").await.is_some());
+    }
+
+    #[tokio::test]
+    async fn an_expired_challenge_is_never_returned() {
+        let pool = memory_pool().await;
+        sqlx::query("INSERT INTO pending_webauthn (nonce, username, kind, challenge, created_at, expires_at) VALUES ('old','alice','login',x'00',0,1)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(pending_take(&pool, "old", "login").await.is_none());
     }
 }

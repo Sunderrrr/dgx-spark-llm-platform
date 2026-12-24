@@ -34,12 +34,15 @@ pub(crate) async fn is_admin_username(pool: &SqlitePool, username: &str) -> bool
         sqlx::query_as("SELECT is_admin, group_name, enabled FROM local_users WHERE username=?").bind(username).fetch_optional(pool).await.ok().flatten();
     let blocked = sqlx::query_scalar::<_, i64>("SELECT 1 FROM blocked_users WHERE username=?").bind(username).fetch_optional(pool).await.ok().flatten().is_some();
     if let Some((own, group, enabled)) = local {
-        if !blocked && enabled.unwrap_or(0) != 0 {
-            let row = Local { username: username.to_string(), is_admin: own.unwrap_or(0) != 0, group, max_budget: None };
-            if local_is_admin(pool, &row).await {
-                return true;
-            }
+        // A local_users row is the SOLE authority for a local account, exactly
+        // as auth::account_state reads it. Falling through to the owner or to
+        // user_sources.last_is_admin made a demoted local admin keep admin
+        // quota/maintenance exemptions through a stale directory flag (run-6).
+        if blocked || enabled.unwrap_or(0) == 0 {
+            return false;
         }
+        let row = Local { username: username.to_string(), is_admin: own.unwrap_or(0) != 0, group, max_budget: None };
+        return local_is_admin(pool, &row).await;
     }
     if blocked {
         return false;
@@ -120,9 +123,9 @@ mod tests {
             .unwrap();
         sqlx::query("INSERT INTO user_groups VALUES ('ops',NULL,1)").execute(&pool).await.unwrap();
         sqlx::query("INSERT INTO settings VALUES ('owner_username','dave')").execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO user_sources VALUES ('erin',1),('frank',0)").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO user_sources VALUES ('erin',1),('frank',0),('bob',1)").execute(&pool).await.unwrap();
         assert!(super::is_admin_username(&pool, "alice").await);
-        assert!(!super::is_admin_username(&pool, "bob").await);
+        assert!(!super::is_admin_username(&pool, "bob").await, "a local non-admin row wins over a stale last_is_admin");
         assert!(super::is_admin_username(&pool, "carol").await);
         assert!(super::is_admin_username(&pool, "dave").await);
         assert!(super::is_admin_username(&pool, "erin").await);

@@ -48,6 +48,18 @@ const CONFIGURABLE: [(&str, &str, bool, &str); 35] = [
 /// Sent by the panel to clear a secret (an empty secret field means unchanged).
 const CLEAR: &str = "__effacer__";
 
+/// (destination, write-only secret) pairs: moving a destination while its secret
+/// is stored requires re-entering that secret in the same request. S3's endpoint,
+/// bucket and access key are all destinations for the stored secret (run-6).
+const DESTINATION_SECRET_PAIRS: [(&str, &str); 6] = [
+    ("ldap_uri", "ldap_bind_pw"),
+    ("oidc_metadata_url", "oidc_client_secret"),
+    ("smtp_host", "smtp_pass"),
+    ("s3_endpoint", "s3_secret_key"),
+    ("s3_bucket", "s3_secret_key"),
+    ("s3_access_key", "s3_secret_key"),
+];
+
 fn web() -> String {
     std::env::var("DGX_WEB").unwrap_or_else(|_| "https://example.org".into()).trim_end_matches('/').to_string()
 }
@@ -102,11 +114,7 @@ pub async fn admin_config_post(State(state): State<AppState>, headers: HeaderMap
     // must therefore require re-supplying that secret in the same request — otherwise
     // the form is a way to forward a secret the interface refuses to show (audit
     // run-5, high). Each pair is (destination, its secret).
-    for (destination, secret) in [
-        ("ldap_uri", "ldap_bind_pw"),
-        ("oidc_metadata_url", "oidc_client_secret"),
-        ("smtp_host", "smtp_pass"),
-    ] {
+    for (destination, secret) in DESTINATION_SECRET_PAIRS {
         let Some(raw) = form.get(destination) else { continue };
         let new_destination = crate::memory::py_strip(raw).to_string();
         if new_destination.is_empty() || new_destination == CLEAR {
@@ -118,6 +126,7 @@ pub async fn admin_config_post(State(state): State<AppState>, headers: HeaderMap
             .get(secret)
             .map(|v| !crate::memory::py_strip(v).is_empty())
             .unwrap_or(false);
+        let secret_cleared = form.get(secret).is_some_and(|v| crate::memory::py_strip(v) == CLEAR);
         if current != new_destination && secret_stored && !secret_resent {
             return (
                 axum::http::StatusCode::CONFLICT,
@@ -139,12 +148,16 @@ pub async fn admin_config_post(State(state): State<AppState>, headers: HeaderMap
                     || authority == "127.0.0.1"
                     || authority.starts_with("127.0.0.1:")
             });
-        if destination == "oidc_metadata_url" && secret_stored && !new_destination.starts_with("https://") && !local_http {
+        if (destination == "oidc_metadata_url" || destination == "s3_endpoint") && secret_stored && !secret_cleared && !new_destination.starts_with("https://") && !local_http {
             return (
                 axum::http::StatusCode::CONFLICT,
                 Json(json!({
                     "ok": false,
-                    "error": "Une métadonnée OIDC doit être en https quand un secret client est enregistré."
+                    "error": if destination == "s3_endpoint" {
+                        "Un endpoint S3 doit être en https quand une clé secrète est enregistrée."
+                    } else {
+                        "Une métadonnée OIDC doit être en https quand un secret client est enregistré."
+                    }
                 })),
             )
                 .into_response();
@@ -161,8 +174,18 @@ pub async fn admin_config_post(State(state): State<AppState>, headers: HeaderMap
         }
         let key = format!("cfg_{name}");
         // The credentials are sealed on the way in; the rest stay readable.
+        // A configured-but-unusable at-rest key refuses the write (fail closed).
         let value = if secret && !value.is_empty() && value != CLEAR {
-            crate::config_store::seal_value(&value)
+            match crate::config_store::seal_value(&value) {
+                Ok(sealed) => sealed,
+                Err(e) => {
+                    return (
+                        axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({"ok": false, "error": format!("Scellement au repos impossible : {e}")})),
+                    )
+                        .into_response();
+                }
+            }
         } else {
             value
         };
@@ -196,6 +219,26 @@ pub async fn admin_config_post(State(state): State<AppState>, headers: HeaderMap
                     "ok": false,
                     "error": "La métadonnée OIDC doit être en https tant qu'un secret client est enregistré."
                 })),
+            )
+                .into_response();
+        }
+    }
+    let final_s3_secret = stored(pool, "s3_secret_key").await;
+    if !final_s3_secret.is_empty() {
+        let endpoint = stored(pool, "s3_endpoint").await;
+        let local_http = endpoint
+            .strip_prefix("http://")
+            .and_then(|rest| rest.split('/').next())
+            .is_some_and(|authority| {
+                authority == "localhost"
+                    || authority.starts_with("localhost:")
+                    || authority == "127.0.0.1"
+                    || authority.starts_with("127.0.0.1:")
+            });
+        if !endpoint.is_empty() && !endpoint.starts_with("https://") && !local_http {
+            return (
+                axum::http::StatusCode::CONFLICT,
+                Json(json!({"ok": false, "error": "L'endpoint S3 doit être en https tant qu'une clé secrète est enregistrée."})),
             )
                 .into_response();
         }
@@ -314,16 +357,27 @@ fn validation_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var("DGX_VALIDATION_DIR").unwrap_or_else(|_| "/run/dgx/validation".into()))
 }
 
-/// `tail -F`: the file's last 10 lines, then what it grows by (a truncated
-/// or replaced file is read again from its start).
-async fn follow(path: std::path::PathBuf, mut on_line: impl FnMut(String) -> bool) {
+/// Follow `courante.log` for ONE run identified by `run_id`.
+///
+/// The old implementation read the file's last 10 lines and stopped at the
+/// first verdict it saw: before the root service had started/truncated the
+/// log, that was the PREVIOUS run's verdict (audit run-6). The portal now
+/// writes a unique token into `demande.txt`, `validate.sh` echoes
+/// `VALIDATION RUN: <token>` / `VALIDATION END: <token>`, and this reader
+/// ignores everything before the matching RUN line. A service that never
+/// starts is reported after 120 s instead of returning a stale verdict.
+async fn follow(path: std::path::PathBuf, run_id: String, mut on_line: impl FnMut(String) -> bool) {
     use tokio::io::{AsyncReadExt, AsyncSeekExt};
     let started = now_s();
     let mut pos: u64 = 0;
-    let mut first = true;
     let mut pending = String::new();
+    let mut matched = run_id.is_empty();
     loop {
-        if now_s() - started > 1200.0 {
+        let elapsed = now_s() - started;
+        if elapsed > 1200.0 {
+            return;
+        }
+        if !matched && elapsed > 120.0 {
             return;
         }
         if let Ok(mut f) = tokio::fs::File::open(&path).await {
@@ -340,12 +394,22 @@ async fn follow(path: std::path::PathBuf, mut on_line: impl FnMut(String) -> boo
                     lines.push(pending[..i].trim_end_matches('\r').to_string());
                     pending.drain(..=i);
                 }
-                if first {
-                    let skip = lines.len().saturating_sub(10);
-                    lines.drain(..skip);
-                    first = false;
-                }
                 for l in lines {
+                    if !matched {
+                        if let Some(tok) = l.strip_prefix("VALIDATION RUN: ") {
+                            if tok.trim() == run_id {
+                                matched = true;
+                            }
+                        }
+                        continue;
+                    }
+                    // A marker for another run means the file was rotated; do
+                    // not feed its verdict to this run.
+                    if let Some(tok) = l.strip_prefix("VALIDATION END: ") {
+                        if tok.trim() != run_id {
+                            return;
+                        }
+                    }
                     if !on_line(l) {
                         return;
                     }
@@ -372,9 +436,10 @@ pub async fn admin_validate(State(state): State<AppState>, headers: HeaderMap, b
     }
     tokio::spawn(async move {
         let dir = validation_dir();
+        let run_id = now_s().to_string();
         let wrote = async {
             tokio::fs::create_dir_all(&dir).await?;
-            tokio::fs::write(dir.join("demande.txt"), now_s().to_string()).await
+            tokio::fs::write(dir.join("demande.txt"), &run_id).await
         }
         .await;
         if let Err(e) = wrote {
@@ -384,19 +449,24 @@ pub async fn admin_validate(State(state): State<AppState>, headers: HeaderMap, b
             v.running = false;
             return;
         }
-        follow(dir.join("courante.log"), |line| {
+        follow(dir.join("courante.log"), run_id, |line| {
             let mut v = VALIDATION.lock().unwrap_or_else(|e| e.into_inner());
-            let done = line.contains("OVERALL VERDICT") || line.contains("VERDICT GLOBAL");
+            let verdict = line.contains("OVERALL VERDICT") || line.contains("VERDICT GLOBAL");
+            let ended = line.starts_with("VALIDATION END:");
             v.output.push(line);
             if v.output.len() > 400 {
                 let extra = v.output.len() - 400;
                 v.output.drain(..extra);
             }
-            !done
+            !(verdict || ended)
         })
         .await;
         let mut v = VALIDATION.lock().unwrap_or_else(|e| e.into_inner());
-        v.code = Some(if v.output.iter().any(|x| x.contains("ALL GREEN") || x.contains("TOUT EST VERT")) { 0 } else { 1 });
+        let saw_verdict = v.output.iter().any(|x| x.contains("OVERALL VERDICT") || x.contains("VERDICT GLOBAL"));
+        if !saw_verdict {
+            v.output.push("La validation n'a pas produit de verdict (service non démarré, erreur de configuration ou délai dépassé). Vérifie `systemctl status dgx-validation.service` et le journal de validation.".into());
+        }
+        v.code = Some(if saw_verdict && v.output.iter().any(|x| x.contains("ALL GREEN") || x.contains("TOUT EST VERT")) { 0 } else { 1 });
         v.running = false;
     });
     Json(json!({"ok": true})).into_response()
@@ -672,5 +742,22 @@ mod tests {
         assert!(!refused("http://localhost:9000/metadata", true));
         assert!(!refused("https://idp/metadata", true));
         assert!(!refused("http://attacker/metadata", false));
+    }
+
+    #[test]
+    fn s3_destinations_are_paired_with_the_s3_secret() {
+        for dest in ["s3_endpoint", "s3_bucket", "s3_access_key"] {
+            assert!(
+                DESTINATION_SECRET_PAIRS.iter().any(|(d, s)| *d == dest && *s == "s3_secret_key"),
+                "{dest} must require s3_secret_key when it changes"
+            );
+        }
+        // Every pair names a real configurable field, and its secret is marked secret.
+        for (dest, secret) in DESTINATION_SECRET_PAIRS {
+            let dest_field = CONFIGURABLE.iter().find(|(n, _, _, _)| *n == dest);
+            let secret_field = CONFIGURABLE.iter().find(|(n, _, _, _)| *n == secret);
+            assert!(dest_field.is_some(), "unknown destination {dest}");
+            assert!(secret_field.is_some_and(|(_, _, is_secret, _)| *is_secret), "{secret} must be a secret field");
+        }
     }
 }

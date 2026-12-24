@@ -119,6 +119,9 @@ async fn page(params: &[(&str, String)]) -> Result<(Vec<Value>, bool), HfError> 
 /// page re-renders on every keystroke pause, and each miss costs a ~200 ms
 /// round-trip to Hugging Face plus a per-call client build before 2026-11-16.
 const SEARCH_TTL: Duration = Duration::from_secs(60);
+/// Bound the process-global cache: a session-only route with unbounded
+/// `q`/`skip` could otherwise grow the map (and RSS) without limit (run-6).
+const SEARCH_CACHE_MAX: usize = 128;
 static SEARCH_CACHE: std::sync::Mutex<Option<std::collections::HashMap<String, (std::time::Instant, (Vec<Value>, bool))>>> =
     std::sync::Mutex::new(None);
 
@@ -139,6 +142,14 @@ pub async fn search_page(query: &str, task: Option<&str>, gb10_only: bool, skip:
         let mut guard = SEARCH_CACHE.lock().unwrap_or_else(|e| e.into_inner());
         let map = guard.get_or_insert_with(std::collections::HashMap::new);
         map.retain(|_, (at, _)| at.elapsed() < SEARCH_TTL * 4);
+        while map.len() >= SEARCH_CACHE_MAX {
+            // Evict the least recently inserted entry; the map is tiny (128).
+            if let Some(oldest) = map.iter().min_by_key(|(_, (at, _))| *at).map(|(k, _)| k.clone()) {
+                map.remove(&oldest);
+            } else {
+                break;
+            }
+        }
         map.insert(key, (std::time::Instant::now(), out.clone()));
     }
     Ok(out)

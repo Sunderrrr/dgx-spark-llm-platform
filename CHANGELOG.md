@@ -2,6 +2,64 @@
 
 ## [Unreleased]
 
+- **Correctifs de sécurité de l’audit run-6 (24/12/2026)** : les findings
+  confirmés et les principaux écarts de robustesse sont corrigés.
+  - **Scellement au repos** : `PORTAL_DB_KEY` présente mais invalide est
+    désormais une erreur de démarrage (plus de repli silencieux en clair) ;
+    `seal()`/`seal_value()`/`seal_key()`/`seal_auth()` propagent les échecs RNG
+    ou AEAD et refusent l’écriture. La mise à jour d’un serveur MCP scelle le
+    nouveau header et teste avec la valeur déchiffrée ; `create_api_key` du
+    Support passe par `keys::seal_key` et invalide son cache ; le gate
+    `check-at-rest.sh` couvre aussi `mcp_servers.auth_header`.
+  - **Rôles et quotas** : `is_admin_username` s’arrête à la ligne
+    `local_users` (comme la session) au lieu de retomber sur
+    `user_sources.last_is_admin` ; un admin rétrogradé retrouve donc son quota
+    normal. Les connexions locales n’écrivent plus de drapeau admin d’annuaire,
+    les rétrogradations le nettoient, et les clés créées par un admin sont
+    rattachées à son utilisateur LiteLLM (plafond illimité maintenu tant qu’il
+    est admin). La suppression de son propre compte par le propriétaire est
+    refusée (la propriété serait restée liée au nom).
+  - **Configuration S3** : changer `s3_endpoint`, `s3_bucket` ou
+    `s3_access_key` exige de ressaisir `s3_secret_key` ; un endpoint S3 doit
+    être en HTTPS (localhost excepté) tant qu’un secret est stocké.
+  - **Validation** : le panneau appelle les vraies routes
+    `/admin/validate` et `/admin/validate/state` ; un jeton de run dans
+    `demande.txt`/`courante.log` empêche de rapporter le verdict du run
+    précédent ; l’unité utilise `CacheDirectory=dgx-validation` et
+    `XDG_CACHE_HOME` (fin de l’échec 226/NAMESPACE), un `UMask=0027` et un
+    sandbox élargi ; `runtime/validation` est `3770 root:10001` (sticky +
+    setgid) ; les logs de validation restent root:10001 0640. Le service
+    reste root pour les groupes Docker/hôte : la séparation complète est
+    documentée comme travail de conception restant.
+  - **Médias** : les modèles image/dictée/vidéo/voix sont tarifés en unités
+    équivalentes aux tokens (champs sous `litellm_params`, seuls conservés par
+    LiteLLM 1.114.2) ; le `max_budget` du compte borne enfin la consommation
+    GPU média. Vidéo bornée à 2–15 s, prompt image borné, cache de recherche HF
+    plafonné (128 entrées, 200 caractères, skip ≤ 10 000).
+  - **Auth** : réservation atomique des tentatives de connexion avant le KDF
+    (une rafale concurrente ne dépasse plus 6 essais) ; challenges passkey
+    consommés atomiquement (`DELETE … RETURNING`) et compteur de signature en
+    compare-and-set ; `email_verified` doit être explicitement vrai pour le
+    repli sur l’adresse, l’émetteur OIDC est obligatoire ; `revoke_one` compare
+    un préfixe exact (plus de jokers `LIKE`) ; le renommage de clé compare la
+    forme scellée.
+  - **Runner/ops** : la commande est construite avant tout arrêt du modèle
+    (un refus de build ne tue plus le service et ne désarme plus l’auto-reprise) ;
+    `killed_for_memory` est remis à zéro au lancement ; le pipe de sortie
+    tolère l’UTF-8 invalide ; un seul tokenizer d’arguments (chat, OCR,
+    décisions) ; garde mémoire/verrou GPU pour l’upscale ESRGAN et la voix
+    Kyutai ; timeouts réels des sondes de recherche web ; `backup.sh` définit
+    `fail` avant de l’appeler ; l’archive logs-to-S3 reste dans le `mktemp`
+    privé en 0600 ; les sidecars voix ont des caches HF dédiés ; SMTP du
+    moniteur déchiffré ; `inflight.db` lisible par le portail (groupe 10001,
+    0640) ; secrets retirés des argv `curl` de `register-media-models.sh` ;
+    sortie du gate de secrets expurgée (hash + longueur) et logs de validation
+    non lisibles par les autres comptes.
+- **Documentation alignée** : sécurité (mode clair legacy vs clé invalide,
+  S3, validation, médias), configuration (budget média), dépannage (caches voix
+  dédiés), développement (tests directs sans image jetable), `SECURITY.md`
+  (publication loopback du portail), `.env.example` (réglages `MEDIA_*`).
+
 - **Documentation alignée sur l’état réel du service (23/12/2026)** : README
   (modèles API média vs outils, OCR hors API, LDAP/OIDC optionnels, 35 contrôles
   de validation), operations (NemoChonk 4 × 512k, 393 216/131 072, `LLAMA_BIN`

@@ -80,10 +80,11 @@ must not be undone:
   on `[::]` and userland-proxy forwarding never passes the IPv4 chain (pen test
   M4). `dgx-docker-restrict.service` applies both at boot.
 - **`comfyui-relay.service`** (socat 172.19.0.1:8188 → 127.0.0.1:8188) exists so
-  the portal can reach ComfyUI, which deliberately listens on loopback; the
-  firewall accepts 8188 from the PORTAL's address only (pen test H1). If the
-  portal container is recreated its IP may change — update the rule in
-  `vllm-restrict.service`.
+  the portal can reach ComfyUI, which deliberately listens on loopback. The
+  firewall accepts 8188 from loopback and the stack's default network
+  (172.19.0.0/16, where the relay lives), not from a sidecar network; it is not
+  tied to one portal address, so recreating the portal needs no rule change
+  (verified 2026-10-14, pen test H1).
 
 The remaining operator actions are NOT code: rotating the Authentik→LiteLLM
 OAuth secret and the SMTP mailbox identity (both were scrubbed from the git
@@ -131,9 +132,40 @@ existed still read, which is what makes the migration a matter of re-writing the
 rows rather than a cut-over.
 
 The key lives in `PORTAL_DB_KEY` (base64, exactly 32 bytes) and is generated with
-`openssl rand -base64 32`. Without it the portal starts and logs one warning:
-writes stay in clear. With a malformed key it also starts, logs an error, and
-keeps clear — a typo must not brick the platform, but it must be visible.
+`openssl rand -base64 32`. **Absent** is the documented legacy mode: the portal
+starts and logs one warning, and writes stay in clear. **Present but malformed**
+is a hard error: `main` refuses to start, and every seal returns an error instead
+of silently storing its input in clear (RNG/AEAD failures included). A typo must
+be visible, not become a quiet plaintext mode.
+
+The at-rest gate (`scripts/check-at-rest.sh`, validation check 1.8) inspects
+`api_keys`, `mcp_servers.auth_header` and the seven secret settings. MCP server
+updates seal a new auth header and probe with the decrypted stored value; the
+Support `create_api_key` tool stores `keys::seal_key` like `POST /keys`.
+
+**Media budget.** Media models are registered with token-equivalent costs in
+`litellm_params` (image 25k/image, dictation 200/s, video 10k/s, voice 50/char +
+5k/s; `MEDIA_*_UNITS*` overrides), so the account `max_budget` bounds media GPU
+work. Run `scripts/register-media-models.sh` after upgrading.
+
+**S3 destination binding.** The admin config form requires re-entering a
+write-only secret when its destination changes: LDAP URI/bind password, OIDC
+metadata/client secret, SMTP host/password, and the S3 endpoint, bucket and
+access key paired with `cfg_s3_secret_key`. Moving `s3_endpoint` alone while
+the secret stays stored is refused (run-6), and an S3 endpoint must be HTTPS
+(localhost excepted) while a secret is stored.
+
+**Validation unit.** `dgx-validation.service` runs repository code with root's
+read access to `/root` and `.env`; the sandbox limits writes, not reads. Its
+cargo target now lives in systemd's `CacheDirectory` (`/var/cache/dgx-validation`,
+XDG_CACHE_HOME), which fixes the 226/NAMESPACE failure caused by the absent
+`/root/ai-platform/.cache`. Removing root from the code-gate path requires
+splitting groups 2–4 (Docker/host probes) from the repository code gates; until
+then, treat validation code as untrusted and review merges accordingly. The
+validation control directory is `3770 root:10001` (sticky + setgid): the portal
+can create `demande.txt` but cannot unlink or replace the root-owned
+`courante.log`; a per-run token in `demande.txt`/`courante.log` prevents a stale
+verdict from being reported for a new run.
 
 **Is it quantum-safe?** For data at rest the only primitive involved is the
 symmetric cipher: there is no key exchange and no signature to break, so

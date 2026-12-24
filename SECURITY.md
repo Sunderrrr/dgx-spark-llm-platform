@@ -28,9 +28,11 @@ client → Cloudflare → Traefik → dgx-portal-frontend (:5000) → portal-rs 
 ```
 
 TLS terminates at Cloudflare/Traefik. Everything behind it is plain HTTP on
-docker networks. `portal-rs` has **no published port** — only the Next.js
-frontend is reachable from outside, and it talks to the portal over the internal
-network.
+docker networks. `portal-rs` is published **only on loopback** (`127.0.0.1:5100`,
+for the host healthcheck/probes) — it is not reachable over LAN/VPN; the Next.js
+frontend is the only externally reachable web entry and talks to the portal over
+the internal network. LiteLLM publishes loopback `:4001` and is opened on the VPN
+by the separate perimeter rule; the host firewall and Traefik enforce the rest.
 
 ### Who is trusted with what
 

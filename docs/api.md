@@ -101,15 +101,24 @@ normal key RBAC instead, so no enterprise feature is needed.
 and the filename are untouched, `tests` covers it) rather than forcing every
 client to know our shape.
 
-**Billing, honestly.** `dictation` is priced per audio second
-(`input_cost_per_second`) and its calls appear in `LiteLLM_SpendLogs` with a
-non-zero cost. `image` and `voice` are **authenticated and logged but currently
-recorded at cost 0**: this LiteLLM build drops `input_cost_per_image` /
-`output_cost_per_second` from `model_info` on `/model/new` (verified in
-`/model/info`). They still consume the key's *rate* limits and are visible in the
-logs. Pricing them needs either a LiteLLM version that keeps those fields, or a
-custom cost map. Do not read « spend 0 » as « free access »: an API key is
-required, and a revoked key stops the service as it stops chat.
+**Billing, honestly.** Media calls are billed in the same **token-equivalent
+budget unit** as chat: `scripts/register-media-models.sh` registers the cost
+fields under `litellm_params` (where LiteLLM 1.114.2 keeps them; it drops the
+same fields from a top-level `model_info` on `/model/new`) with these defaults,
+overridable through `MEDIA_*_UNITS*` in `.env`:
+
+| model | cost field | default units |
+|---|---|---:|
+| `image` | `output_cost_per_image` | 25,000 / image |
+| `dictation` | `input_cost_per_second` | 200 / audio second |
+| `video` | `output_cost_per_second` | 10,000 / output second (2–15 s clamped) |
+| `voice` | `input_cost_per_character` + `input_cost_per_second` | 50 / character, 5,000 / second |
+
+So the account's `max_budget` (200M units/week by default) bounds media GPU
+work too: roughly 8,000 images, 277 h of dictation, 5.5 h of video or ~20,000
+200-character voice calls per week. Before run-6 these routes were registered
+with fractional per-second prices (or recorded at cost 0), so the token budget
+never bound media consumption. Costs remain visible in `LiteLLM_SpendLogs`.
 
 **Costs are the token budget.** Chat and decision routes are registered at one
 budget unit per token, cache-read and cache-creation tokens included explicitly at

@@ -77,8 +77,12 @@ pub async fn mcp_form(State(state): State<AppState>, headers: HeaderMap, body: a
                 Ok(n) => n,
                 Err(e) => return refuse(&e),
             };
+            let sealed_auth = match crate::mcp::seal_auth(auth_header.as_deref()) {
+                Ok(v) => v,
+                Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"ok": false, "error": format!("Scellement du header d'authentification impossible : {e}")}))).into_response(),
+            };
             match sqlx::query("INSERT INTO mcp_servers (username, name, url, auth_header, description, allowed_tools, enabled, created_at) VALUES (?,?,?,?,?,?,1,?)")
-                .bind(user).bind(&name).bind(&url).bind(crate::mcp::seal_auth(auth_header.as_deref())).bind(&description).bind(&allowed)
+                .bind(user).bind(&name).bind(&url).bind(sealed_auth).bind(&description).bind(&allowed)
                 .bind(keys::iso(&chrono::Local::now().naive_local()))
                 .execute(pool).await
             {
@@ -97,6 +101,9 @@ pub async fn mcp_form(State(state): State<AppState>, headers: HeaderMap, body: a
             let (name, url) = (field("name", 60), field("url", usize::MAX));
             let (description, allowed) = (field("description", 300), field("allowed_tools", 500));
             // Left empty on redisplay = unchanged (the secret is never sent back); « - » clears it.
+            // The stored value is ciphertext when a key is configured: open it for
+            // the probe, and seal every new value before it reaches the UPDATE.
+            let stored_auth = crate::mcp::open_auth(stored_auth.as_deref());
             let raw_auth = raw("auth_header");
             let trimmed = raw_auth.trim_matches(memory::py_is_space);
             let auth_header = if trimmed == "-" {
@@ -119,31 +126,44 @@ pub async fn mcp_form(State(state): State<AppState>, headers: HeaderMap, body: a
                 Ok(n) => n,
                 Err(e) => return refuse(&e),
             };
+            let sealed_auth = match crate::mcp::seal_auth(auth_header.as_deref()) {
+                Ok(v) => v,
+                Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"ok": false, "error": format!("Scellement du header d'authentification impossible : {e}")}))).into_response(),
+            };
             // Writing a key is what brings a server waiting for it to life; nothing
             // is ever disabled behind the user's back.
             match sqlx::query("UPDATE mcp_servers SET name=?, url=?, auth_header=?, description=?, allowed_tools=?, enabled=CASE WHEN ? THEN 1 ELSE enabled END WHERE id=? AND username=?")
-                .bind(&name).bind(&url).bind(&auth_header).bind(&description).bind(&allowed)
+                .bind(&name).bind(&url).bind(&sealed_auth).bind(&description).bind(&allowed)
                 .bind(i64::from(auth_header.is_some())).bind(&id).bind(user)
                 .execute(pool).await
             {
                 // Flask also forgets its own per-process tools cache here (TTL 120 s).
-                Ok(_) => Json(json!({"ok": true, "tool_count": tools})).into_response(),
+                Ok(_) => {
+                    crate::mcp::invalidate_tools_cache(id.parse::<i64>().unwrap_or(-1));
+                    Json(json!({"ok": true, "tool_count": tools})).into_response()
+                }
                 Err(e) if unique(&e) => refuse("Tu as déjà un serveur MCP avec ce nom."),
                 Err(_) => server_error(),
             }
         }
         Some("toggle") => {
             let enabled = i64::from(raw("enabled") == "1");
-            match sqlx::query("UPDATE mcp_servers SET enabled=? WHERE id=? AND username=?").bind(enabled).bind(raw("id")).bind(user).execute(pool).await {
-                Ok(_) => Json(json!({"ok": true})).into_response(),
+            let id = raw("id").to_string();
+            match sqlx::query("UPDATE mcp_servers SET enabled=? WHERE id=? AND username=?").bind(enabled).bind(&id).bind(user).execute(pool).await {
+                Ok(_) => {
+                    crate::mcp::invalidate_tools_cache(id.parse::<i64>().unwrap_or(-1));
+                    Json(json!({"ok": true})).into_response()
+                }
                 Err(_) => server_error(),
             }
         }
         other => {
             if other == Some("delete") {
-                if sqlx::query("DELETE FROM mcp_servers WHERE id=? AND username=?").bind(raw("id")).bind(user).execute(pool).await.is_err() {
+                let id = raw("id").to_string();
+                if sqlx::query("DELETE FROM mcp_servers WHERE id=? AND username=?").bind(&id).bind(user).execute(pool).await.is_err() {
                     return server_error();
                 }
+                crate::mcp::invalidate_tools_cache(id.parse::<i64>().unwrap_or(-1));
             }
             (StatusCode::NO_CONTENT, [(axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8")]).into_response()
         }

@@ -30,9 +30,13 @@ pub fn open_auth(stored: Option<&str>) -> Option<String> {
     stored.map(|v| crate::secretbox::open_opt(crate::secretbox::global(), "mcp_servers.auth_header", v))
 }
 
-/// The stored form to write: sealed when a key is configured.
-pub fn seal_auth(value: Option<&str>) -> Option<String> {
-    value.map(|v| crate::secretbox::seal_opt(crate::secretbox::global(), "mcp_servers.auth_header", v))
+/// The stored form to write: sealed when a key is configured; an error when
+/// the configured key is unusable.
+pub fn seal_auth(value: Option<&str>) -> Result<Option<String>, String> {
+    match value {
+        Some(v) => crate::secretbox::seal_opt(crate::secretbox::global(), "mcp_servers.auth_header", v).map(Some),
+        None => Ok(None),
+    }
 }
 
 impl Client {
@@ -121,6 +125,13 @@ impl Client {
 /// Per-server tools, cached 120 s — failures too (a dead server must not cost
 /// its timeouts on every message).
 static TOOLS_CACHE: std::sync::Mutex<Option<std::collections::HashMap<i64, (std::time::Instant, Vec<Value>)>>> = std::sync::Mutex::new(None);
+
+/// Forget one server's cached tools after a write (update, toggle, delete).
+pub fn invalidate_tools_cache(server_id: i64) {
+    if let Some(map) = TOOLS_CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        map.remove(&server_id);
+    }
+}
 
 /// `list_tools_cached`.
 pub async fn list_tools_cached(server_id: i64, url: &str, auth: Option<&str>, ldap_host: &str) -> Vec<Value> {

@@ -134,8 +134,9 @@ pub async fn key_infos(pool: Option<&PgPool>, keys: &[String]) -> HashMap<String
 }
 
 /// The stored form of a key value: sealed when a key is configured, unchanged
-/// otherwise. Every write goes through this.
-pub fn seal_key(raw: &str) -> String {
+/// otherwise. Every write goes through this; an unusable configured key is an
+/// error so the write is refused rather than stored in clear.
+pub fn seal_key(raw: &str) -> Result<String, String> {
     crate::secretbox::seal_opt(crate::secretbox::global(), "api_keys.key_value", raw)
 }
 

@@ -37,6 +37,10 @@ if [ ! -f "$VOICE/model.safetensors" ] || [ ! -f "$VOICE/config.json" ]; then
 fi
 SPEAKER=$(basename "$VOICE")
 
+# Dedicated voice cache: never the runner's shared HF_HOME (run-6).
+VOICE_CUSTOM_CACHE="${HOME}/.cache/huggingface-voice-qwen-custom"
+mkdir -p "$VOICE_CUSTOM_CACHE"
+
 docker rm -f voice >/dev/null 2>&1 || true
 
 # No published port: only the portal reaches it, via voice_net, on 8004 (the
@@ -47,9 +51,10 @@ exec docker run -d --name voice --restart unless-stopped \
   --network ai-platform_voice_net --gpus all --shm-size=4g \
   --pids-limit 512 \
   --security-opt no-new-privileges --cap-drop ALL \
-  -v "${HOME}/.cache/huggingface:/app/hf_cache" \
+  -v "${VOICE_CUSTOM_CACHE}:/app/hf_cache" \
   -v "$VOICE:/app/finetune:ro" \
   -e HF_HOME=/app/hf_cache \
+  -e HF_TOKEN_PATH=/app/no-hf-token \
   -e QWEN_TTS_FINETUNE_DIR=/app/finetune \
   -e QWEN_TTS_SPEAKER="$SPEAKER" \
   qwen3-tts-voice:1.7b-cu130 \

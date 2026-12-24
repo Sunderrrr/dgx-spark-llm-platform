@@ -126,16 +126,25 @@ impl Config {
     }
 }
 
+/// A fully built launch: command, model env, process env and cwd, with no side
+/// effect. Built before the previous model is stopped (audit run-6).
+struct Prepared {
+    cmd: Vec<String>,
+    model_env: BTreeMap<String, String>,
+    env: BTreeMap<String, String>,
+    cwd: Option<String>,
+}
+
 impl App {
     /// `_append`, for the callers outside the reader threads.
     pub fn log(&self, line: &str) {
         self.sup.lock().logs.append(line);
     }
 
-    /// `_start_process`: the command is built BEFORE the running model is stopped,
-    /// so a refusal leaves the service as it is. Holds `ops`.
-    pub fn start_process(&self, hf_id: &str, name: &str, extra: &[String], engine: &str) -> Result<Arc<Proc>, String> {
-        let original: Vec<String> = extra.to_vec();
+    /// Build everything a launch needs WITHOUT touching the running model.
+    /// `launch` calls this before any stop so a build refusal leaves the
+    /// serving model and its auto-resume state untouched (audit run-6).
+    fn prepare(&self, hf_id: &str, name: &str, extra: &[String], engine: &str) -> Result<Prepared, String> {
         let mut tokens: Vec<String> = extra.to_vec();
         let mut model_env: BTreeMap<String, String> = BTreeMap::new();
         for (flag, var, val) in flags::ENV_FLAG_VARS {
@@ -152,7 +161,14 @@ impl App {
             }
         }
         let cmd = build_cmd(&self.cfg.paths, hf_id, name, &tokens, engine, bin_override.as_deref()).map_err(|e| e.message().to_string())?;
+        let env = launch_env::build(engine, &model_env, &self.cfg.hf_home, &|k| std::env::var(k).ok());
+        let cwd = if engine == "exllamav3" { Some(self.cfg.paths.tabby_dir.clone()) } else { None };
+        Ok(Prepared { cmd, model_env, env, cwd })
+    }
 
+    /// `_start_process`: spawn a PREPARED command (the command was built before
+    /// any running model was stopped).
+    fn start_prepared(&self, hf_id: &str, name: &str, original: &[String], engine: &str, prep: Prepared) -> Result<Arc<Proc>, String> {
         let previous = self.sup.lock().proc.clone();
         let killed = previous.as_ref().is_some_and(|p| p.alive());
         if let Some(p) = previous.filter(|p| p.alive()) {
@@ -166,6 +182,9 @@ impl App {
             s.engine = Some(engine.to_string());
             s.status = "starting".into();
             s.starting_since = Some(std::time::Instant::now());
+            // A new launch starts with a clean OOM flag: the previous model's
+            // memory kill must not label this one's exit as "oom".
+            s.killed_for_memory = false;
         }
         let stamp = (self.log_stamp_clock)();
         let mut run_log = state::open_run_log(&self.cfg.log_dir, name, engine, &stamp);
@@ -175,21 +194,19 @@ impl App {
         if killed {
             self.wait_mem_release_logged();
         }
-        let shown = cmd.join(" ");
+        let shown = prep.cmd.join(" ");
         self.log(&format!("[runner] ({engine}) $ {shown}"));
         if let Some(j) = run_log.as_mut() {
             j.write(&format!("$ {shown}"));
         }
-        if !model_env.is_empty() {
-            let line = format!("[runner] model-specific env: {}", py_dict_repr(&model_env));
+        if !prep.model_env.is_empty() {
+            let line = format!("[runner] model-specific env: {}", py_dict_repr(&prep.model_env));
             self.log(&line);
             if let Some(j) = run_log.as_mut() {
                 j.write(&line);
             }
         }
-        let env = launch_env::build(engine, &model_env, &self.cfg.hf_home, &|k| std::env::var(k).ok());
-        let cwd = if engine == "exllamav3" { Some(self.cfg.paths.tabby_dir.as_str()) } else { None };
-        let proc = match self.sup.spawn(&cmd, &env, cwd, run_log) {
+        let proc = match self.sup.spawn(&prep.cmd, &prep.env, prep.cwd.as_deref(), run_log) {
             Ok(p) => p,
             Err(e) => {
                 // The old path returned Err with `status` still "starting": the
@@ -204,10 +221,16 @@ impl App {
                 return Err(e.to_string());
             }
         };
-        if let Err(e) = state::save_last_launch(&self.cfg.state_file, hf_id, name, &original, engine) {
+        if let Err(e) = state::save_last_launch(&self.cfg.state_file, hf_id, name, original, engine) {
             self.log(&format!("[runner] could not save state for auto-resume: {e}"));
         }
         Ok(proc)
+    }
+
+    /// `_start_process`: prepare then spawn (watchdog / direct callers).
+    pub fn start_process(&self, hf_id: &str, name: &str, extra: &[String], engine: &str) -> Result<Arc<Proc>, String> {
+        let prep = self.prepare(hf_id, name, extra, engine)?;
+        self.start_prepared(hf_id, name, extra, engine, prep)
     }
 
     /// `_wait_mem_release`, with its journal line.
@@ -276,6 +299,14 @@ impl App {
             Ok(t) => t,
             Err(e) => return err(400, serde_json::json!({"error": e})),
         };
+        // Build the command BEFORE anything stops the serving model: a refuse
+        // from build_cmd (bad flag/path/engine) must leave the current model and
+        // its auto-resume state untouched (audit run-6; stop() used to run first
+        // and cleared last_model.json, so a build refusal disarmed auto-resume).
+        let prepared = match self.prepare(&hf_id, &name, &tokens, &engine) {
+            Ok(p) => p,
+            Err(e) => return err(500, serde_json::json!({"error": e})),
+        };
         // The memory floor BEFORE the launch, not only in the watchdog. On
         // 2026-11-23 a launch with 28 GiB free sailed through this check (it did
         // not exist here), the engine's CUDA allocation drove MemAvailable to 0,
@@ -283,10 +314,7 @@ impl App {
         // instead.
         //
         // Order, and why: check BEFORE stopping. A refusal must not cost the model
-        // that is serving — and it did: `stop()` clears `last_model.json`, so a 409
-        // left the platform with no model AND auto-resume disarmed. The wait for
-        // the driver to hand the previous pool back only happens when something is
-        // actually running, which is exactly when it is needed.
+        // that is serving.
         let running = self.sup.lock().proc.as_ref().is_some_and(|p| p.alive());
         if running {
             self.wait_mem_release_logged();
@@ -303,10 +331,10 @@ impl App {
                 }),
             );
         }
-        // Only now: the memory is there, so the old model can go.
-        let _ = self.stop();
+        // Only now: the memory is there and the command is valid, so the old
+        // model can go. start_prepared kills it, waits for its pool and spawns.
         let _ops = lock(&self.ops);
-        match self.start_process(&hf_id, &name, &tokens, &engine) {
+        match self.start_prepared(&hf_id, &name, &tokens, &engine, prepared) {
             Ok(proc) => {
                 self.sup.lock().auto_retries = 0;
                 Ok((200, serde_json::json!({"status": "starting", "model": name, "engine": engine, "pid": proc.pid})))

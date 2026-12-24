@@ -93,41 +93,8 @@ impl DecisionsCfg {
     }
 }
 
-/// A small `shlex.split`: the arguments come from one environment variable, so
-/// quoted values must survive (`--chat-template-kwargs '{"a": 1}'`).
-pub fn shell_words(raw: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut cur = String::new();
-    let mut quote: Option<char> = None;
-    let mut any = false;
-    for c in raw.chars() {
-        match quote {
-            Some(q) if c == q => quote = None,
-            Some(_) => {
-                cur.push(c);
-                any = true;
-            }
-            None if c == '\'' || c == '"' => {
-                quote = Some(c);
-                any = true;
-            }
-            None if c.is_whitespace() => {
-                if any || !cur.is_empty() {
-                    out.push(std::mem::take(&mut cur));
-                    any = false;
-                }
-            }
-            None => {
-                cur.push(c);
-                any = true;
-            }
-        }
-    }
-    if any || !cur.is_empty() {
-        out.push(cur);
-    }
-    out
-}
+/// Shared with `validate_args`: one tokenizer for every runner path.
+pub use crate::validate::shell_words;
 
 /// The decision service: one process, started and stopped explicitly.
 pub struct Decisions {

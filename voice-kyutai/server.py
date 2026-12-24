@@ -45,6 +45,7 @@ app = FastAPI(title="DGX Kyutai TTS", docs_url=None, redoc_url=None, openapi_url
 
 _tts = None
 _conds = {}
+_ready = False
 _load_error = None
 # One model, one GPU stream: concurrent requests wait their turn.
 _gpu_lock = threading.Lock()
@@ -55,7 +56,7 @@ class _Cancelled(Exception):
 
 
 def _load():
-    global _tts, _load_error
+    global _tts, _ready, _load_error
     try:
         from moshi.models.loaders import CheckpointInfo
         from moshi.models.tts import TTSModel
@@ -68,8 +69,13 @@ def _load():
         # paid here, not by the first sentence of the first conversation.
         for _ in _generate("Bonjour.", DEFAULT_VOICE, threading.Event()):
             pass
+        # Publish readiness ONLY after the voices are built and the warm-up
+        # finished: _tts is assigned earlier, and model_info/speak used to treat
+        # that as ready while the first request still compiled kernels (run-6).
+        _ready = True
         log.info("Kyutai TTS ready in %.1f s (%d voices)", time.time() - t, len(_conds))
     except Exception as e:                       # noqa: BLE001
+        _ready = False
         _load_error = f"{type(e).__name__}: {e}"
         log.exception("Kyutai TTS failed to load")
 
@@ -115,7 +121,7 @@ async def _startup():
 async def model_info():
     return JSONResponse({
         "engine": "kyutai", "type": "kyutai", "repo_id": MODEL_REPO,
-        "loaded": _tts is not None and _load_error is None,
+        "loaded": _ready and _tts is not None and _load_error is None,
         "error": _load_error,
         "sample_rate": int(_tts.mimi.sample_rate) if _tts is not None else 24000,
         "voices": list(VOICES), "default_voice": DEFAULT_VOICE,
@@ -129,7 +135,7 @@ class SpeakIn(BaseModel):
 
 @app.post("/api/speak")
 async def speak(body: SpeakIn):
-    if _tts is None:
+    if not _ready or _tts is None:
         raise HTTPException(503, _load_error or "model loading")
     text = " ".join(body.text.split())
     if not text:

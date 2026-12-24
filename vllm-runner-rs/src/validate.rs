@@ -25,13 +25,57 @@ pub fn repo_id_of(hf_id: &str) -> String {
     }
 }
 
+/// The ONE argument tokenizer of the runner. Chat launches, OCR, decisions and
+/// the allowlist all use it, so a quoted value with spaces means the same thing
+/// everywhere (two tokenizers used to disagree: `split_whitespace` here vs
+/// `shell_words` in the decisions path — audit run-6).
+pub fn shell_words(raw: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut any = false;
+    for c in raw.chars() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => {
+                cur.push(c);
+                any = true;
+            }
+            None if c == '\'' || c == '"' => {
+                quote = Some(c);
+                any = true;
+            }
+            None if c.is_whitespace() => {
+                if any || !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                    any = false;
+                }
+            }
+            None => {
+                cur.push(c);
+                any = true;
+            }
+        }
+    }
+    if any || !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
 /// `_validate_vllm_args(extra, engine, hf_id)`: Ok(tokens) or the refusal.
 pub fn validate_args(extra: &str, engine: &str, hf_id: &str) -> Result<Vec<String>, String> {
+    let tokens = shell_words(extra);
+    validate_tokens(&tokens, engine, hf_id)?;
+    Ok(tokens)
+}
+
+/// Validate an already-tokenized argument vector (decisions uses `cfg.args`).
+pub fn validate_tokens(tokens: &[String], engine: &str, hf_id: &str) -> Result<(), String> {
     let (bools, values) = flags_for(engine);
-    let tokens: Vec<&str> = extra.split_whitespace().collect();
     let mut i = 0;
     while i < tokens.len() {
-        let tok = tokens[i];
+        let tok = tokens[i].as_str();
         // Binary-selection pseudo-flags (`BIN_FLAG_PATHS`) are resolved by
         // `start_process` for host binaries only: `vllm-docker` always serves
         // its pinned image and OCR forwards arguments to ocr-recreate.sh, so
@@ -59,12 +103,20 @@ pub fn validate_args(extra: &str, engine: &str, hf_id: &str) -> Result<Vec<Strin
             return Err(format!("flag not allowed: {tok}"));
         }
     }
-    Ok(tokens.into_iter().map(str::to_string).collect())
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_quoted_value_with_spaces_is_one_token_everywhere() {
+        let tokens = validate_args("--chat-template-kwargs '{\"enable_thinking\": false}'", "llamacpp", "org/model").unwrap();
+        assert_eq!(tokens, vec!["--chat-template-kwargs", "{\"enable_thinking\": false}"]);
+        // The decisions path hands the SAME token vector to validate_tokens.
+        assert!(validate_tokens(&tokens, "llamacpp", "org/model").is_ok());
+    }
 
     #[test]
     fn binary_selection_flags_are_refused_where_they_cannot_take_effect() {

@@ -18,6 +18,10 @@ case "$1" in
   *) echo "repo id invalide : $1" >&2; exit 2 ;;
 esac
 
+# Dedicated voice cache: never the runner's shared HF_HOME (run-6).
+VOICE_KYUTAI_CACHE="${HOME}/.cache/huggingface-voice-kyutai"
+mkdir -p "$VOICE_KYUTAI_CACHE"
+
 docker rm -f voice >/dev/null 2>&1 || true
 
 # The model and voices are public: the host's HF token file (0600, owned by
@@ -32,7 +36,7 @@ exec docker run -d --name voice --restart unless-stopped \
   --network ai-platform_voice_net --gpus all --shm-size=2g \
   --pids-limit 512 \
   --security-opt no-new-privileges --cap-drop ALL \
-  -v "${HOME}/.cache/huggingface:/app/hf_cache" \
+  -v "${VOICE_KYUTAI_CACHE}:/app/hf_cache" \
   -e HF_HOME=/app/hf_cache \
   -e HF_TOKEN_PATH=/app/no-hf-token \
   -e KYUTAI_TTS_REPO="$1" \

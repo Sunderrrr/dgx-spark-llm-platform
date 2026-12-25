@@ -240,7 +240,7 @@ export const dictServer: Record<string, string> = {
   "Jeton interne absent ou invalide : cette route n'est servie qu'à la passerelle (LiteLLM).": "Missing or invalid internal token: this route is only served to the gateway (LiteLLM).",
   "La compétence n'existe plus dans le dépôt.": "The skill no longer exists in the repository.",
   "La métadonnée OIDC doit être en https tant qu'un secret client est enregistré.": "The OIDC metadata must be https while a client secret is stored.",
-  "L'endpoint S3 doit être en https tant qu'une clé secrète est enregistrée.": "The S3 endpoint must be https while a secret key is stored.",
+  "L'endpoint S3 doit être en https tant qu'une clé secrète est enregistrée : mets un endpoint https, ou efface s3_secret_key pour retirer le secret.": "The S3 endpoint must be https while a secret key is stored: set an https endpoint, or clear s3_secret_key to remove the stored secret.",
   "La voix a refusé la phrase.": "The voice engine refused the sentence.",
   "La voix ne répond pas.": "The voice engine is not answering.",
   "Le nombre de tokens par défaut doit être un nombre positif, au plus 1e+12.": "The default token count must be a positive number, at most 1e+12.",
@@ -257,7 +257,7 @@ export const dictServer: Record<string, string> = {
   "Un modèle image porte déjà ce nom.": "An image model already has this name.",
   "Un modèle vidéo porte déjà ce nom.": "A video model already has this name.",
   "Une métadonnée OIDC doit être en https quand un secret client est enregistré.": "OIDC metadata must be https when a client secret is stored.",
-  "Un endpoint S3 doit être en https quand une clé secrète est enregistrée.": "An S3 endpoint must be https when a secret key is stored.",
+  "Un endpoint S3 doit être en https quand une clé secrète est enregistrée : mets un endpoint https, ou efface s3_secret_key pour retirer le secret.": "An S3 endpoint must be https when a secret key is stored: set an https endpoint, or clear s3_secret_key to remove the stored secret.",
   "Une vérification est déjà en cours.": "A check is already running.",
   "réponse illisible": "unreadable answer",
   "SMTP non configuré (renseigne-le dans Admin → Config, hôte, utilisateur, mot de passe et destinataire des alertes).":

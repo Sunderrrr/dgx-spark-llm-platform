@@ -50,9 +50,18 @@ RUN_TOKEN=$(head -c 128 "$_REPO_ROOT/runtime/validation/demande.txt" 2>/dev/null
 # Install the END marker BEFORE any path that can exit: config.sh refuses
 # example domains, the prerequisite loop exits, `cd` can fail. Without the trap
 # a matched RUN token had no END and the portal waited 1200 s (Kody, PR #85).
+# Capture $? and re-exit with it so the hook/CI still sees the real status;
+# VALIDATION_ENDED keeps exactly one END line per run.
+VALIDATION_ENDED=0
 finish_validation() {
+  local rc=$?
   if declare -F close_journey_sessions >/dev/null; then close_journey_sessions || true; fi
-  if [ -n "${RUN_TOKEN:-}" ]; then printf 'VALIDATION END: %s\n' "$RUN_TOKEN"; fi
+  if [ "$VALIDATION_ENDED" = 0 ] && [ -n "${RUN_TOKEN:-}" ]; then
+    VALIDATION_ENDED=1
+    printf 'VALIDATION END: %s\n' "$RUN_TOKEN"
+  fi
+  trap - EXIT
+  exit "$rc"
 }
 trap finish_validation EXIT
 [ -n "$RUN_TOKEN" ] && printf 'VALIDATION RUN: %s\n' "$RUN_TOKEN"

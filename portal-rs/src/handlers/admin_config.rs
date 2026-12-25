@@ -180,7 +180,7 @@ pub async fn admin_config_post(State(state): State<AppState>, headers: HeaderMap
                 Json(json!({
                     "ok": false,
                     "error": if destination == "s3_endpoint" {
-                        "Un endpoint S3 doit être en https quand une clé secrète est enregistrée."
+                        "Un endpoint S3 doit être en https quand une clé secrète est enregistrée : mets un endpoint https, ou efface s3_secret_key pour retirer le secret."
                     } else {
                         "Une métadonnée OIDC doit être en https quand un secret client est enregistré."
                     }
@@ -213,7 +213,7 @@ pub async fn admin_config_post(State(state): State<AppState>, headers: HeaderMap
         if !endpoint.is_empty() && !https_or_local(&endpoint) {
             return (
                 axum::http::StatusCode::CONFLICT,
-                Json(json!({"ok": false, "error": "L'endpoint S3 doit être en https tant qu'une clé secrète est enregistrée."})),
+                Json(json!({"ok": false, "error": "L'endpoint S3 doit être en https tant qu'une clé secrète est enregistrée : mets un endpoint https, ou efface s3_secret_key pour retirer le secret."})),
             )
                 .into_response();
         }

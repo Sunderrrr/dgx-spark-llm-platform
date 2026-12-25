@@ -84,17 +84,25 @@ for m in json.load(sys.stdin)['data']:
 # ~5.5 h of video, ~20,000 voice calls of 200 chars. Tune via .env if needed.
 # The knobs are documented in .env and .env.example, like the gateway key
 # above: read them from .env when the invoking shell did not export them.
-dotenv_get() { grep -E "^$1=" .env 2>/dev/null | tail -n1 | cut -d= -f2- || true; }
-MEDIA_IMAGE_UNITS=${MEDIA_IMAGE_UNITS:-$(dotenv_get MEDIA_IMAGE_UNITS)}
-MEDIA_IMAGE_UNITS=${MEDIA_IMAGE_UNITS:-25000}
-MEDIA_DICTATION_UNITS_PER_SECOND=${MEDIA_DICTATION_UNITS_PER_SECOND:-$(dotenv_get MEDIA_DICTATION_UNITS_PER_SECOND)}
-MEDIA_DICTATION_UNITS_PER_SECOND=${MEDIA_DICTATION_UNITS_PER_SECOND:-200}
-MEDIA_VIDEO_UNITS_PER_SECOND=${MEDIA_VIDEO_UNITS_PER_SECOND:-$(dotenv_get MEDIA_VIDEO_UNITS_PER_SECOND)}
-MEDIA_VIDEO_UNITS_PER_SECOND=${MEDIA_VIDEO_UNITS_PER_SECOND:-10000}
-MEDIA_VOICE_UNITS_PER_CHAR=${MEDIA_VOICE_UNITS_PER_CHAR:-$(dotenv_get MEDIA_VOICE_UNITS_PER_CHAR)}
-MEDIA_VOICE_UNITS_PER_CHAR=${MEDIA_VOICE_UNITS_PER_CHAR:-50}
-MEDIA_VOICE_UNITS_PER_SECOND=${MEDIA_VOICE_UNITS_PER_SECOND:-$(dotenv_get MEDIA_VOICE_UNITS_PER_SECOND)}
-MEDIA_VOICE_UNITS_PER_SECOND=${MEDIA_VOICE_UNITS_PER_SECOND:-5000}
+# Strip CR, trailing whitespace and an inline `# comment`; a non-numeric value
+# would otherwise produce invalid JSON for /model/new (Kody, PR #85).
+dotenv_get() {
+  grep -E "^$1=" .env 2>/dev/null | tail -n1 | cut -d= -f2- | tr -d '\r' | sed -E 's/[[:space:]]+#.*$//; s/[[:space:]]+$//' || true
+}
+# media_units <name> <raw> <default>: positive number, else warn + default.
+media_units() {
+  local name=$1 raw=$2 default=$3
+  case "$raw" in
+    '') printf '%s\n' "$default" ;;
+    *[!0-9.]*|*.*.*) printf 'warning: %s=%q is not a number; using %s\n' "$name" "$raw" "$default" >&2; printf '%s\n' "$default" ;;
+    *) printf '%s\n' "$raw" ;;
+  esac
+}
+MEDIA_IMAGE_UNITS=$(media_units MEDIA_IMAGE_UNITS "${MEDIA_IMAGE_UNITS:-$(dotenv_get MEDIA_IMAGE_UNITS)}" 25000)
+MEDIA_DICTATION_UNITS_PER_SECOND=$(media_units MEDIA_DICTATION_UNITS_PER_SECOND "${MEDIA_DICTATION_UNITS_PER_SECOND:-$(dotenv_get MEDIA_DICTATION_UNITS_PER_SECOND)}" 200)
+MEDIA_VIDEO_UNITS_PER_SECOND=$(media_units MEDIA_VIDEO_UNITS_PER_SECOND "${MEDIA_VIDEO_UNITS_PER_SECOND:-$(dotenv_get MEDIA_VIDEO_UNITS_PER_SECOND)}" 10000)
+MEDIA_VOICE_UNITS_PER_CHAR=$(media_units MEDIA_VOICE_UNITS_PER_CHAR "${MEDIA_VOICE_UNITS_PER_CHAR:-$(dotenv_get MEDIA_VOICE_UNITS_PER_CHAR)}" 50)
+MEDIA_VOICE_UNITS_PER_SECOND=$(media_units MEDIA_VOICE_UNITS_PER_SECOND "${MEDIA_VOICE_UNITS_PER_SECOND:-$(dotenv_get MEDIA_VOICE_UNITS_PER_SECOND)}" 5000)
 
 echo "Registering the media models on $LITELLM"
 register image     openai/image      image_generation   "\"output_cost_per_image\": $MEDIA_IMAGE_UNITS"

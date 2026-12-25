@@ -48,6 +48,41 @@ const CONFIGURABLE: [(&str, &str, bool, &str); 35] = [
 /// Sent by the panel to clear a secret (an empty secret field means unchanged).
 const CLEAR: &str = "__effacer__";
 
+/// The value a form field will have after this POST: the submitted value, or
+/// the stored one when the field is absent. Used to validate the MERGED pair
+/// before any write, so a refused request cannot leave a bad pair persisted.
+fn merged_value(form: &HashMap<String, String>, name: &str, current: &str) -> String {
+    match form.get(name) {
+        Some(raw) => crate::memory::py_strip(raw).to_string(),
+        None => current.to_string(),
+    }
+}
+
+/// Whether a write-only secret will be stored after this POST.
+fn merged_secret_present(form: &HashMap<String, String>, name: &str, current: &str) -> bool {
+    match form.get(name) {
+        Some(raw) => {
+            let v = crate::memory::py_strip(raw);
+            !v.is_empty() && v != CLEAR
+        }
+        None => !current.is_empty(),
+    }
+}
+
+/// HTTPS, or plain HTTP only for a loopback authority.
+fn https_or_local(url: &str) -> bool {
+    let local = url
+        .strip_prefix("http://")
+        .and_then(|rest| rest.split('/').next())
+        .is_some_and(|authority| {
+            authority == "localhost"
+                || authority.starts_with("localhost:")
+                || authority == "127.0.0.1"
+                || authority.starts_with("127.0.0.1:")
+        });
+    url.starts_with("https://") || local
+}
+
 /// (destination, write-only secret) pairs: moving a destination while its secret
 /// is stored requires re-entering that secret in the same request. S3's endpoint,
 /// bucket and access key are all destinations for the stored secret (run-6).
@@ -139,16 +174,7 @@ pub async fn admin_config_post(State(state): State<AppState>, headers: HeaderMap
             )
                 .into_response();
         }
-        let local_http = new_destination
-            .strip_prefix("http://")
-            .and_then(|rest| rest.split('/').next())
-            .is_some_and(|authority| {
-                authority == "localhost"
-                    || authority.starts_with("localhost:")
-                    || authority == "127.0.0.1"
-                    || authority.starts_with("127.0.0.1:")
-            });
-        if (destination == "oidc_metadata_url" || destination == "s3_endpoint") && secret_stored && !secret_cleared && !new_destination.starts_with("https://") && !local_http {
+        if (destination == "oidc_metadata_url" || destination == "s3_endpoint") && secret_stored && !secret_cleared && !https_or_local(&new_destination) {
             return (
                 axum::http::StatusCode::CONFLICT,
                 Json(json!({
@@ -159,6 +185,35 @@ pub async fn admin_config_post(State(state): State<AppState>, headers: HeaderMap
                         "Une métadonnée OIDC doit être en https quand un secret client est enregistré."
                     }
                 })),
+            )
+                .into_response();
+        }
+    }
+    // Validate the MERGED pair before writing anything: a refusal must not leave
+    // an HTTP endpoint + stored secret persisted (Kody, PR #85). This covers a
+    // first-time secret plus HTTP endpoint, and a secret added while a legacy
+    // HTTP endpoint is already stored.
+    let oidc_secret_after = merged_secret_present(&form, "oidc_client_secret", &stored(pool, "oidc_client_secret").await);
+    if oidc_secret_after {
+        let url = merged_value(&form, "oidc_metadata_url", &stored(pool, "oidc_metadata_url").await);
+        if !url.is_empty() && !https_or_local(&url) {
+            return (
+                axum::http::StatusCode::CONFLICT,
+                Json(json!({
+                    "ok": false,
+                    "error": "La métadonnée OIDC doit être en https tant qu'un secret client est enregistré."
+                })),
+            )
+                .into_response();
+        }
+    }
+    let s3_secret_after = merged_secret_present(&form, "s3_secret_key", &stored(pool, "s3_secret_key").await);
+    if s3_secret_after {
+        let endpoint = merged_value(&form, "s3_endpoint", &stored(pool, "s3_endpoint").await);
+        if !endpoint.is_empty() && !https_or_local(&endpoint) {
+            return (
+                axum::http::StatusCode::CONFLICT,
+                Json(json!({"ok": false, "error": "L'endpoint S3 doit être en https tant qu'une clé secrète est enregistrée."})),
             )
                 .into_response();
         }
@@ -193,54 +248,6 @@ pub async fn admin_config_post(State(state): State<AppState>, headers: HeaderMap
             let _ = sqlx::query("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(&key).bind(&value).execute(pool).await;
         } else {
             let _ = sqlx::query("DELETE FROM settings WHERE key=?").bind(&key).execute(pool).await;
-        }
-    }
-    // The https rule used to live inside the per-field loop, so it only fired when
-    // the URL and the secret arrived in the same request. Saving the metadata URL
-    // first, then the client secret, stored an http pair and never re-validated it.
-    // The final state is what leaves this handler, so the final state is what is
-    // checked (audit run-5, high).
-    let final_secret = stored(pool, "oidc_client_secret").await;
-    if !final_secret.is_empty() {
-        let url = stored(pool, "oidc_metadata_url").await;
-        let local_http = url
-            .strip_prefix("http://")
-            .and_then(|rest| rest.split('/').next())
-            .is_some_and(|authority| {
-                authority == "localhost"
-                    || authority.starts_with("localhost:")
-                    || authority == "127.0.0.1"
-                    || authority.starts_with("127.0.0.1:")
-            });
-        if !url.is_empty() && !url.starts_with("https://") && !local_http {
-            return (
-                axum::http::StatusCode::CONFLICT,
-                Json(json!({
-                    "ok": false,
-                    "error": "La métadonnée OIDC doit être en https tant qu'un secret client est enregistré."
-                })),
-            )
-                .into_response();
-        }
-    }
-    let final_s3_secret = stored(pool, "s3_secret_key").await;
-    if !final_s3_secret.is_empty() {
-        let endpoint = stored(pool, "s3_endpoint").await;
-        let local_http = endpoint
-            .strip_prefix("http://")
-            .and_then(|rest| rest.split('/').next())
-            .is_some_and(|authority| {
-                authority == "localhost"
-                    || authority.starts_with("localhost:")
-                    || authority == "127.0.0.1"
-                    || authority.starts_with("127.0.0.1:")
-            });
-        if !endpoint.is_empty() && !endpoint.starts_with("https://") && !local_http {
-            return (
-                axum::http::StatusCode::CONFLICT,
-                Json(json!({"ok": false, "error": "L'endpoint S3 doit être en https tant qu'une clé secrète est enregistrée."})),
-            )
-                .into_response();
         }
     }
     crate::sessions::log_audit(pool, &s.username, "config.modifiee", &format!("{changed} valeur(s) — LDAP/SSO/SMTP/sécurité")).await;
@@ -383,7 +390,11 @@ async fn follow(path: std::path::PathBuf, run_id: String, mut on_line: impl FnMu
         if let Ok(mut f) = tokio::fs::File::open(&path).await {
             let len = f.metadata().await.map(|m| m.len()).unwrap_or(0);
             if len < pos {
+                // The file was truncated/replaced: a partial line kept from the
+                // previous content would glue itself to the new run's marker
+                // (Kody, PR #85).
                 pos = 0;
+                pending.clear();
             }
             let mut buf = Vec::new();
             if f.seek(std::io::SeekFrom::Start(pos)).await.is_ok() && f.read_to_end(&mut buf).await.is_ok() {
@@ -742,6 +753,25 @@ mod tests {
         assert!(!refused("http://localhost:9000/metadata", true));
         assert!(!refused("https://idp/metadata", true));
         assert!(!refused("http://attacker/metadata", false));
+    }
+
+    #[test]
+    fn merged_pair_validation_rejects_before_writing() {
+        let form = HashMap::from([
+            ("s3_endpoint".to_string(), "http://attacker".to_string()),
+            ("s3_secret_key".to_string(), "fresh-secret".to_string()),
+        ]);
+        let endpoint = merged_value(&form, "s3_endpoint", "");
+        let secret = merged_secret_present(&form, "s3_secret_key", "");
+        assert!(secret && !endpoint.is_empty() && !https_or_local(&endpoint), "new http endpoint + new secret is refused");
+        // Secret stored, endpoint untouched (legacy http) and only a secret is sent.
+        let form = HashMap::from([("s3_secret_key".to_string(), "fresh".to_string())]);
+        assert!(merged_secret_present(&form, "s3_secret_key", "") && !https_or_local("http://attacker"));
+        // Clearing the secret lifts the transport constraint.
+        let form = HashMap::from([("s3_secret_key".to_string(), CLEAR.to_string())]);
+        assert!(!merged_secret_present(&form, "s3_secret_key", "v1:old"));
+        assert!(https_or_local("https://s3.example") && https_or_local("http://localhost:9000"));
+        assert!(!https_or_local("http://localhost.evil.com:9000"));
     }
 
     #[test]

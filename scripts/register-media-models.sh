@@ -82,10 +82,18 @@ for m in json.load(sys.stdin)['data']:
 #                 when LiteLLM can measure duration)
 # With the 200M-unit default weekly budget: ~8,000 images, ~277 h of dictation,
 # ~5.5 h of video, ~20,000 voice calls of 200 chars. Tune via .env if needed.
+# The knobs are documented in .env and .env.example, like the gateway key
+# above: read them from .env when the invoking shell did not export them.
+dotenv_get() { grep -E "^$1=" .env 2>/dev/null | tail -n1 | cut -d= -f2- || true; }
+MEDIA_IMAGE_UNITS=${MEDIA_IMAGE_UNITS:-$(dotenv_get MEDIA_IMAGE_UNITS)}
 MEDIA_IMAGE_UNITS=${MEDIA_IMAGE_UNITS:-25000}
+MEDIA_DICTATION_UNITS_PER_SECOND=${MEDIA_DICTATION_UNITS_PER_SECOND:-$(dotenv_get MEDIA_DICTATION_UNITS_PER_SECOND)}
 MEDIA_DICTATION_UNITS_PER_SECOND=${MEDIA_DICTATION_UNITS_PER_SECOND:-200}
+MEDIA_VIDEO_UNITS_PER_SECOND=${MEDIA_VIDEO_UNITS_PER_SECOND:-$(dotenv_get MEDIA_VIDEO_UNITS_PER_SECOND)}
 MEDIA_VIDEO_UNITS_PER_SECOND=${MEDIA_VIDEO_UNITS_PER_SECOND:-10000}
+MEDIA_VOICE_UNITS_PER_CHAR=${MEDIA_VOICE_UNITS_PER_CHAR:-$(dotenv_get MEDIA_VOICE_UNITS_PER_CHAR)}
 MEDIA_VOICE_UNITS_PER_CHAR=${MEDIA_VOICE_UNITS_PER_CHAR:-50}
+MEDIA_VOICE_UNITS_PER_SECOND=${MEDIA_VOICE_UNITS_PER_SECOND:-$(dotenv_get MEDIA_VOICE_UNITS_PER_SECOND)}
 MEDIA_VOICE_UNITS_PER_SECOND=${MEDIA_VOICE_UNITS_PER_SECOND:-5000}
 
 echo "Registering the media models on $LITELLM"

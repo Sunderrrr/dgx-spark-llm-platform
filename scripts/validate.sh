@@ -47,6 +47,14 @@
 # verdict can no longer be reported as this run's (audit run-6).
 _REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 RUN_TOKEN=$(head -c 128 "$_REPO_ROOT/runtime/validation/demande.txt" 2>/dev/null | tr -d '\r\n')
+# Install the END marker BEFORE any path that can exit: config.sh refuses
+# example domains, the prerequisite loop exits, `cd` can fail. Without the trap
+# a matched RUN token had no END and the portal waited 1200 s (Kody, PR #85).
+finish_validation() {
+  if declare -F close_journey_sessions >/dev/null; then close_journey_sessions || true; fi
+  if [ -n "${RUN_TOKEN:-}" ]; then printf 'VALIDATION END: %s\n' "$RUN_TOKEN"; fi
+}
+trap finish_validation EXIT
 [ -n "$RUN_TOKEN" ] && printf 'VALIDATION RUN: %s\n' "$RUN_TOKEN"
 
 # scripts/config.sh: nothing hard-coded here.
@@ -312,11 +320,6 @@ fi
 close_journey_sessions() {
   (cd tests/e2e && "$PYTHON_E2E" close_sessions.py "$START") || true
 }
-finish_validation() {
-  if declare -F close_journey_sessions >/dev/null; then close_journey_sessions || true; fi
-  [ -n "${RUN_TOKEN:-}" ] && printf 'VALIDATION END: %s\n' "$RUN_TOKEN"
-}
-trap finish_validation EXIT
 
 # ════════════════════════════════════════════════════════════════════════════
 # GROUP 1 — Code gates

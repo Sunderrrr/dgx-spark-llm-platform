@@ -26,6 +26,11 @@ esac
 
 STATE_DIR=/var/lib/voice-tts
 mkdir -p "$STATE_DIR"/{model_cache,reference_audio,outputs,voices,logs}
+# Dedicated voice cache: never the runner's shared HF_HOME (run-6). OCR and ASR
+# already use their own cache; the shared one exposed the host HF token and the
+# weights the runner will load.
+VOICE_CACHE="${HOME}/.cache/huggingface-voice"
+mkdir -p "$VOICE_CACHE"
 
 cat > "$STATE_DIR/config.yaml" <<EOF
 server:
@@ -81,6 +86,7 @@ exec docker run -d --name voice --restart unless-stopped \
   -v "$STATE_DIR/outputs:/app/outputs" \
   -v "$STATE_DIR/voices:/app/voices" \
   -v "$STATE_DIR/logs:/app/logs" \
-  -v "${HOME}/.cache/huggingface:/app/hf_cache" \
+  -v "${VOICE_CACHE}:/app/hf_cache" \
   -e HF_HOME=/app/hf_cache \
+  -e HF_TOKEN_PATH=/app/no-hf-token \
   chatterbox-voice:v2.0.0-cu130

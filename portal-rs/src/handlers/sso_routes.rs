@@ -101,9 +101,13 @@ pub async fn oauth_callback(State(state): State<AppState>, connect: Option<axum:
     let text = |k: &str| userinfo.get(k).filter(|v| keys::truthy(v)).and_then(Value::as_str).map(|s| crate::memory::py_strip(s).to_string()).unwrap_or_default();
     let sub = text("sub");
     let mut email = text("email").to_lowercase();
-    if userinfo.get("email_verified") == Some(&json!(false)) && !email.is_empty() {
+    // Email fallback requires an EXPLICIT email_verified=true: an absent claim
+    // is not a verified address (run-6). The `sub` match still works when the
+    // address is rejected.
+    let email_verified = userinfo.get("email_verified").and_then(Value::as_bool).unwrap_or(false);
+    if !email_verified && !email.is_empty() {
         let short: String = sub.chars().take(64).collect();
-        crate::sessions::log_audit(pool, "sso", "sso.email_non_verifie", &format!("repli sur l'adresse refusé pour sub={short} (email_verified=false)")).await;
+        crate::sessions::log_audit(pool, "sso", "sso.email_non_verifie", &format!("repli sur l'adresse refusé pour sub={short} (email_verified absent ou faux)")).await;
         email.clear();
     }
     let Some((username, mut is_admin, fullname, ldap_groups)) = crate::ldap::resolve_sso_identity(pool, &sub, &email).await else { return to("/login") };

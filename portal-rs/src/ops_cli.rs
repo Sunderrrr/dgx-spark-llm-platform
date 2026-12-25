@@ -212,13 +212,18 @@ async fn seal_secrets(db_url: &str, seal: bool, only: Option<&str>) -> i32 {
             if seal == already {
                 continue;
             }
-            let new_value = if seal { sb.seal(&serialized, &stored) } else { sb.open(&serialized, &stored) };
-            // A seal that returns its input is a failure (no RNG, AEAD error), not a
-            // success: counting it would report a migration that never happened.
-            if seal && new_value == stored {
-                failed += 1;
-                continue;
-            }
+            let new_value = if seal {
+                match sb.seal(&serialized, &stored) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        eprintln!("{table}.{column}: seal failed ({e})");
+                        failed += 1;
+                        continue;
+                    }
+                }
+            } else {
+                sb.open(&serialized, &stored)
+            };
             match sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE {table} SET {column} = ? WHERE rowid = ?")))
                 .bind(&new_value)
                 .bind(rowid)
@@ -256,12 +261,18 @@ async fn seal_secrets(db_url: &str, seal: bool, only: Option<&str>) -> i32 {
             if seal == already {
                 continue;
             }
-            let new_value =
-                if seal { sb.seal("settings.value", &stored) } else { sb.open("settings.value", &stored) };
-            if seal && new_value == stored {
-                failed += 1;
-                continue;
-            }
+            let new_value = if seal {
+                match sb.seal("settings.value", &stored) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        eprintln!("settings.value: seal failed ({e})");
+                        failed += 1;
+                        continue;
+                    }
+                }
+            } else {
+                sb.open("settings.value", &stored)
+            };
             match sqlx::query("UPDATE settings SET value = ? WHERE key = ?")
                 .bind(&new_value)
                 .bind(key)

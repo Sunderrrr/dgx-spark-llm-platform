@@ -15,6 +15,12 @@ FORBIDDEN_FILE_ALLOW='(^|/)\.env\.example$'
 
 hit=0
 say() { printf '\033[31m✗ %s\033[0m\n' "$*" >&2; }
+# Same redaction helper as pre-push-check.sh: never print the matched value.
+redacted() {
+  local line="$1" hash
+  hash=$(printf '%s' "$line" | sha256sum | cut -c1-12)
+  printf 'match redacted (sha256:%s, %d chars)' "$hash" "${#line}"
+}
 
 # 1. The message about to be committed (the exact hole of 2026-10-06).
 # The commit-msg path arrives as \$1; git also keeps the message under
@@ -25,7 +31,7 @@ if [ -n "${1:-}" ] && [ -f "${1:-}" ]; then msg=$(cat "$1"); fi
 if [ -z "$msg" ] && [ -f .git/MERGE_MSG ]; then msg=$(cat .git/MERGE_MSG); fi
 if [ -n "$msg" ]; then
   if printf '%s' "$msg" | grep -qE "$SECRET_VALUE_RE" && ! printf '%s' "$msg" | grep -qEi "$PLACEHOLDER_RE"; then
-    say "This commit message contains what looks like a secret."
+    say "This commit message contains what looks like a secret: $(redacted "$msg")"
     hit=1
   fi
 fi
@@ -44,7 +50,7 @@ while IFS= read -r line; do
   content=${line#+}
   printf '%s' "$content" | grep -qEi "$PLACEHOLDER_RE" && continue
   if printf '%s' "$content" | grep -qE "$SECRET_VALUE_RE"; then
-    say "Secret-looking value in an added line: $(printf '%.60s' "$content")"
+    say "Secret-looking value in an added line: $(redacted "$content")"
     hit=1
   fi
 done < <(git diff --cached -U0 --diff-filter=AM 2>/dev/null | grep -E '^\+[^+]')

@@ -26,17 +26,26 @@ SERVICES=${*:-"portal-rs dgx-portal-frontend"}
 # control directory, which belongs to root and to the portal (uid 10001) — the
 # gateway used to mount the whole tree and could therefore write the file that
 # starts a ROOT validation run (audit run-6, M3).
-# 0755/0644 on the in-flight database: the gateway (65532) writes it and the
-# portal (10001) READS it, so the directory has to be traversable by both. The
-# validation directory below stays closed — that is the point of the split.
-install -d -m 0755 -o 65532 -g 65532 runtime/litellm 2>/dev/null || true
+# runtime/litellm is 2770 65532:10001: the gateway (uid 65532) writes, the
+# portal (uid 10001) reads. Setgid + group 10001 makes new files group-readable
+# by the portal; the callback's 0640 keeps aliases/account names out of other
+# users' reach. The validation directory below stays separate.
+install -d -m 2770 -o 65532 -g 10001 runtime/litellm 2>/dev/null || true
 touch runtime/litellm/litellm.log runtime/litellm/inflight.db
-chown 65532:65532 runtime/litellm/litellm.log runtime/litellm/inflight.db 2>/dev/null || true
-chmod 644 runtime/litellm/inflight.db 2>/dev/null || true
-chmod 664 runtime/litellm/litellm.log 2>/dev/null || true
-install -d -m 0770 runtime/validation 2>/dev/null || true
+chown 65532:10001 runtime/litellm/litellm.log runtime/litellm/inflight.db 2>/dev/null || true
+chmod 640 runtime/litellm/inflight.db runtime/litellm/litellm.log 2>/dev/null || true
+# 3770 = setgid (new files belong to group 10001 so the portal can read the
+# log) + sticky (the portal may create/remove its own demande.txt, but cannot
+# unlink or replace the root-owned courante.log). 0770 had no sticky bit and
+# the portal could forge the verdict log (audit run-6). The unit's UMask=0027
+# keeps the log 0640 root:10001.
+install -d -m 3770 -o root -g 10001 runtime/validation 2>/dev/null || true
 chown -R root:10001 runtime/validation 2>/dev/null || true
-chmod 0770 runtime/validation 2>/dev/null || true
+chmod 3770 runtime/validation 2>/dev/null || true
+if [ -f runtime/validation/courante.log ]; then
+  chown root:10001 runtime/validation/courante.log 2>/dev/null || true
+  chmod 0640 runtime/validation/courante.log 2>/dev/null || true
+fi
 
 
 echo "· build: $SERVICES"

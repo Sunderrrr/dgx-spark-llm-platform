@@ -686,7 +686,13 @@ with the database key, outside the machine.
 - **`dgx-logs.timer`/`.service`** (daily 03:30) → `scripts/logs-to-s3.sh`:
   ships the platform logs to `DGX_S3_LOGS`.
 - **`dgx-validation.path`/`.service`** → `scripts/validate.sh`, started when the
-  Admin's « run the validation » button writes `runtime/validation/demande.txt`.
+  Admin's « run the validation » button writes `runtime/validation/demande.txt`
+  (a per-run token that the service echoes; a stale verdict cannot be replayed).
+  Cargo's target directory is `XDG_CACHE_HOME=/var/cache/dgx-validation`
+  (`CacheDirectory=dgx-validation`), not `/root/ai-platform/.cache`; the old
+  ReadWritePaths on the absent directory made systemd fail with 226/NAMESPACE.
+  `runtime/validation` is `3770 root:10001` (sticky + setgid): the portal writes
+  the trigger and reads the log, but cannot replace the root-owned log.
 
 Health endpoints (portal side): `GET /healthz` gives minimal **public** liveness
 `{ok, time}` (healthcheck / probe). `GET /api/health` gives aggregated
@@ -792,3 +798,9 @@ with « not in HF cache — download it first ».
 `HF_HOME=/root/.cache/huggingface`, so the Hugging Face token there must be
 readable by that account — `0640 root:vllmrunner`, not `0600 root:root`.
 Otherwise every download dies on `PermissionError: … /token`.
+
+Voice sidecars no longer mount that cache (run-6): each engine uses its own
+`~/.cache/huggingface-voice*` directory and `HF_TOKEN_PATH=/app/no-hf-token`, so
+the host token is not exposed and the runner's cached weights cannot be altered
+from a voice workload. Only the runner and the read-only decisions container
+share the runner cache now.

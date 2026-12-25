@@ -299,6 +299,10 @@ and can no longer read a file owned by another user, even in `0600`. The HF toke
 of the host cache (`/root/.cache/huggingface/token`) was owned by `vllmrunner`
 with an ACL whose mask was `---`, so the container could not read it.
 
-Fix (measured 2026-10-29): `chown root:root` the token, drop the ACL
-(`setfacl -b`) and keep `0600`. The host runs everything as root, so nothing loses
-access, and the container reads it through the owner bits.
+**Since run-6**, voice sidecars no longer mount the runner's HF cache at all:
+each engine gets its own `~/.cache/huggingface-voice*` directory and
+`HF_TOKEN_PATH=/app/no-hf-token`, so the host token is not inside the container
+and the runner's cached weights cannot be altered through a voice workload.
+Public models download into the dedicated cache on first use. The historical
+fix (owner-root token, no ACL) still applies to the runner's own cache, which is
+now shared only with the runner and the read-only decisions container.

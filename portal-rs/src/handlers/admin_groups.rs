@@ -64,6 +64,9 @@ pub(crate) async fn default_budget(state: &AppState) -> f64 {
 /// (its own, else its group's, else the default) written at LiteLLM.
 pub(crate) async fn sync_local_budget(state: &AppState, row: &Local) -> bool {
     let pool = state.db.pool();
+    // A local account's role never comes from the directory fallback: clear
+    // any stale last_is_admin left by older local sign-ins.
+    let _ = sqlx::query("UPDATE user_sources SET last_is_admin=0 WHERE username=?").bind(&row.username).execute(pool).await;
     // Admins are uncapped: never write the default/group quota onto them.
     if crate::handlers::internal::is_admin_username(pool, &row.username).await {
         return clear_admin_quota(pool, &row.username).await;

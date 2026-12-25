@@ -471,6 +471,12 @@ async fn turns(state: &AppState, t: &mut Turn, out: &Out, response: &mut Vec<Str
             let ms = started.elapsed().as_millis() as i64;
             out.send(tool_event(&tc_id, &label, target.as_deref(), if ok { "complete" } else { "error" }, Some(ms), if ok { None } else { Some(res.as_str()) })).await;
             t.msgs.push(tool_msg(res));
+            // Service logs are external content too: once read, the rest of
+            // this turn may not run actions that deliver secrets or change the
+            // host (run-6).
+            if route.is_none() && fname == "read_logs" {
+                untrusted_seen = true;
+            }
         }
     }
     // Too many tool rounds: a last answer WITHOUT tools.

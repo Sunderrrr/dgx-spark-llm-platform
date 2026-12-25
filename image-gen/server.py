@@ -228,8 +228,11 @@ def generate(prompt: str = Form(...),
                 out = _pipe(prompt=prompt, num_inference_steps=steps,
                             guidance_scale=float(guidance), width=width, height=height)
             image = _first_image(out)
-        if out_width and out_height:
-            image = _upscale(image, out_width, out_height)
+            # ESRGAN also runs on the GPU: it must stay under the same lock as
+            # the diffusion pass, otherwise two requests overlap two models
+            # (audit run-6).
+            if out_width and out_height:
+                image = _upscale(image, out_width, out_height)
         # JPEG cannot encode an alpha channel: we flatten to RGB first.
         if fmt == "JPEG" and image.mode in ("RGBA", "LA", "P"):
             image = image.convert("RGB")

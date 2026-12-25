@@ -248,8 +248,20 @@ pub async fn exec(state: &AppState, name: &str, args: &Value, username: &str, fu
             let Some(new_key) = crate::handlers::create_key(state, &alias, username, is_admin).await else {
                 return ("Échec de la création (alias déjà pris ou LiteLLM injoignable).".into(), false);
             };
-            let _ = sqlx::query("INSERT OR REPLACE INTO api_keys (username, key_alias, key_value, created_at) VALUES (?,?,?,?)")
-                .bind(username).bind(&alias).bind(&new_key).bind(crate::keys::iso(&chrono::Local::now().naive_local())).execute(pool).await;
+            let sealed = match crate::keys::seal_key(&new_key) {
+                Ok(v) => v,
+                Err(e) => {
+                    let _ = crate::handlers::revoke_key(&new_key).await;
+                    return (format!("Échec du scellement de la clé : {e}"), false);
+                }
+            };
+            let inserted = sqlx::query("INSERT OR REPLACE INTO api_keys (username, key_alias, key_value, created_at) VALUES (?,?,?,?)")
+                .bind(username).bind(&alias).bind(&sealed).bind(crate::keys::iso(&chrono::Local::now().naive_local())).execute(pool).await;
+            if inserted.is_err() {
+                let _ = crate::handlers::revoke_key(&new_key).await;
+                return ("Échec de l'enregistrement de la clé.".into(), false);
+            }
+            crate::handlers::keys_cache_invalidate(username);
             (format!("Clé créée (alias={alias}). CLÉ COMPLÈTE à montrer une fois : {new_key}"), true)
         }
         "revoke_api_key" => {

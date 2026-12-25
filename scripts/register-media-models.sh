@@ -45,7 +45,7 @@ if [ "${1:-}" = "--check" ]; then
   exit 0
 fi
 
-# name | upstream | mode | cost field
+# name | upstream | mode | cost fields (litellm_params JSON fragment)
 register() {
   local name=$1 upstream=$2 mode=$3 cost=$4
   local existing
@@ -61,21 +61,55 @@ for m in json.load(sys.stdin)['data']:
     api /model/delete "{\"id\": \"$existing\"}" >/dev/null
     echo "  removed the previous « $name »"
   fi
+  # Cost fields MUST live under litellm_params: this LiteLLM build drops
+  # output_cost_per_image / output_cost_per_second / input_cost_per_second from
+  # a top-level model_info on /model/new (probed on 1.114.2), while the same
+  # fields under litellm_params are persisted into model_info and billed.
   api /model/new "{\"model_name\": \"$name\",
-    \"litellm_params\": {\"model\": \"$upstream\", \"api_base\": \"$MEDIA_BASE\", \"api_key\": \"$runner\"},
-    \"model_info\": {\"mode\": \"$mode\", $cost}}" >/dev/null
+    \"litellm_params\": {\"model\": \"$upstream\", \"api_base\": \"$MEDIA_BASE\", \"api_key\": \"$runner\", $cost},
+    \"model_info\": {\"mode\": \"$mode\"}}" >/dev/null
   echo "  registered « $name » ($mode)"
 }
 
+# Accounting unit: one budget unit is one token for chat/decisions. Media calls
+# are priced in the SAME unit (token-equivalent budget units) so the account's
+# max_budget actually bounds GPU work (audit run-6). The defaults below are
+# deliberately visible and overridable, not a hidden currency:
+#   image     25,000 units/image
+#   dictation    200 units/audio-second
+#   video     10,000 units/output-second
+#   voice         50 units/input-character (plus 5,000 units/output-second
+#                 when LiteLLM can measure duration)
+# With the 200M-unit default weekly budget: ~8,000 images, ~277 h of dictation,
+# ~5.5 h of video, ~20,000 voice calls of 200 chars. Tune via .env if needed.
+# The knobs are documented in .env and .env.example, like the gateway key
+# above: read them from .env when the invoking shell did not export them.
+# Strip CR, trailing whitespace and an inline `# comment`; a non-numeric value
+# would otherwise produce invalid JSON for /model/new (Kody, PR #85).
+dotenv_get() {
+  grep -E "^$1=" .env 2>/dev/null | tail -n1 | cut -d= -f2- | tr -d '\r' | sed -E 's/[[:space:]]+#.*$//; s/[[:space:]]+$//' || true
+}
+# media_units <name> <raw> <default>: positive number, else warn + default.
+media_units() {
+  local name=$1 raw=$2 default=$3
+  case "$raw" in
+    '') printf '%s\n' "$default" ;;
+    *[!0-9.]*|*.*.*) printf 'warning: %s=%q is not a number; using %s\n' "$name" "$raw" "$default" >&2; printf '%s\n' "$default" ;;
+    *) printf '%s\n' "$raw" ;;
+  esac
+}
+MEDIA_IMAGE_UNITS=$(media_units MEDIA_IMAGE_UNITS "${MEDIA_IMAGE_UNITS:-$(dotenv_get MEDIA_IMAGE_UNITS)}" 25000)
+MEDIA_DICTATION_UNITS_PER_SECOND=$(media_units MEDIA_DICTATION_UNITS_PER_SECOND "${MEDIA_DICTATION_UNITS_PER_SECOND:-$(dotenv_get MEDIA_DICTATION_UNITS_PER_SECOND)}" 200)
+MEDIA_VIDEO_UNITS_PER_SECOND=$(media_units MEDIA_VIDEO_UNITS_PER_SECOND "${MEDIA_VIDEO_UNITS_PER_SECOND:-$(dotenv_get MEDIA_VIDEO_UNITS_PER_SECOND)}" 10000)
+MEDIA_VOICE_UNITS_PER_CHAR=$(media_units MEDIA_VOICE_UNITS_PER_CHAR "${MEDIA_VOICE_UNITS_PER_CHAR:-$(dotenv_get MEDIA_VOICE_UNITS_PER_CHAR)}" 50)
+MEDIA_VOICE_UNITS_PER_SECOND=$(media_units MEDIA_VOICE_UNITS_PER_SECOND "${MEDIA_VOICE_UNITS_PER_SECOND:-$(dotenv_get MEDIA_VOICE_UNITS_PER_SECOND)}" 5000)
+
 echo "Registering the media models on $LITELLM"
-# dictation carries a working price (input_cost_per_second); image and voice are
-# logged at cost 0 by this LiteLLM build, which drops their cost fields — see
-# docs/api.md, « Billing, honestly ».
-register image     openai/image      image_generation   '"input_cost_per_image": 0.002'
-register dictation openai/whisper-1  audio_transcription '"input_cost_per_second": 0.0001'
+register image     openai/image      image_generation   "\"output_cost_per_image\": $MEDIA_IMAGE_UNITS"
+register dictation openai/whisper-1  audio_transcription "\"input_cost_per_second\": $MEDIA_DICTATION_UNITS_PER_SECOND"
 # Video: LiteLLM's `video_generation` mode speaks `/videos`, `/videos/{id}` and
 # `/videos/{id}/content` to an `openai/...` model; the portal translates those to
 # the ComfyUI workflow (docs/api.md).
-register video     openai/video      video_generation   '"output_cost_per_second": 0.002'
-register voice     openai/tts-1      audio_speech       '"input_cost_per_second": 0.0001'
+register video     openai/video      video_generation   "\"output_cost_per_second\": $MEDIA_VIDEO_UNITS_PER_SECOND"
+register voice     openai/tts-1      audio_speech       "\"input_cost_per_character\": $MEDIA_VOICE_UNITS_PER_CHAR, \"input_cost_per_second\": $MEDIA_VOICE_UNITS_PER_SECOND"
 echo "Done. Verify with: ./scripts/register-media-models.sh --check"

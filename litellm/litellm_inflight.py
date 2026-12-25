@@ -58,10 +58,17 @@ def _open():
     folder = os.path.dirname(PATH)
     if folder:
         os.makedirs(folder, mode=0o700, exist_ok=True)
-    conn = sqlite3.connect(PATH, timeout=2)
-    # 0600: key aliases and account names are business data (2026-10-03 scan).
+    # The portal (uid 10001) reads this DB read-only through a shared group:
+    # 0600 kept it unreadable and the admin in-flight panel stayed empty (run-6).
+    # The host directory is setgid 10001 by deploy.sh; 0640 gives the portal read
+    # access without making aliases/account names world-readable.
     try:
-        os.chmod(PATH, 0o600)
+        os.umask(0o027)
+    except OSError:
+        pass
+    conn = sqlite3.connect(PATH, timeout=2)
+    try:
+        os.chmod(PATH, 0o640)
     except OSError:
         pass
     conn.execute('CREATE TABLE IF NOT EXISTS inflight ('

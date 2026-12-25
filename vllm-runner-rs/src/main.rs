@@ -504,9 +504,9 @@ async fn decisions_start(Extension(d): Extension<Arc<Decisions>>, body: Option<B
         // outside the host perimeter (audit 2026-11-23, finding 3). The model id is
         // passed as the repo for the trust-remote-code exception, which a decision
         // model never needs.
-        match runner_rs::validate::validate_args(&args.join(" "), "llamacpp", &model) {
-            Ok(checked) => {
-                let cfg = d.cfg_for(&model, &name, &checked);
+        match runner_rs::validate::validate_tokens(&args, "llamacpp", &model) {
+            Ok(()) => {
+                let cfg = d.cfg_for(&model, &name, &args);
                 d.start_with(&cfg)
             }
             Err(why) => {

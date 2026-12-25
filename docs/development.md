@@ -108,10 +108,11 @@ example values.
 
 ## Tests and the pre-push gate
 
-- **Backend tests** run in a throwaway Docker image (never touches real data):
-  `cd portal-rs && cargo test --locked` (all) or `cargo test <name>` (one test).
-  `asr/server.py` is mounted READ-ONLY as `tests.asr_sidecar` (the script's "no
-  volume" promise is "no DATA volume").
+- **Backend tests** run directly on the host, in memory/temporary SQLite
+  (never touches the live database): `cd portal-rs && cargo test --locked` (all)
+  or `cargo test <name>` (one test). The runner has its own
+  `vllm-runner-rs/tests` (parity/validation/launch-env). There is no throwaway
+  Docker image and no `asr_sidecar` test mount any more.
 - **Frontend**: `cd dgx-portal-frontend && npm test` (15 files, 137 tests:
   playground parser, OCR preview, ranking, pricing…), `npx tsc --noEmit &&
   npx eslint .` before committing UI changes.

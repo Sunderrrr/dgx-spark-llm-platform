@@ -41,6 +41,27 @@ pub(crate) async fn create_key(state: &AppState, alias: &str, username: &str, is
     // media models are registered as MODELS, which need no such grant: they go
     // through the normal key RBAC.
     let mut payload = json!({"key_alias": alias, "metadata": {"user": username, "created_by": "dgx-portal"}});
+    let mut link_user = !is_admin;
+    if is_admin {
+        // Admin keys are uncapped by role, but they must still belong to the
+        // account's LiteLLM user: a key created without `user_id` ignores the
+        // envelope written on demotion forever (audit run-6, needs-validation).
+        // Link it only when the user exists uncapped, or when we can create /
+        // uncap it; otherwise keep the previous unlinked behaviour rather than
+        // capping an admin key by accident.
+        let info = keys::account_info(username).await;
+        if !info.exists {
+            link_user = litellm_post("/user/new", json!({"user_id": username, "metadata": {"created_by": "dgx-portal"}, "max_budget": null}), 8)
+                .await
+                .is_some_and(|r| r.status().is_success());
+        } else if info.max_budget.is_none() {
+            link_user = true;
+        } else {
+            link_user = litellm_post("/user/update", json!({"user_id": username, "max_budget": null}), 8)
+                .await
+                .is_some_and(|r| r.status().is_success());
+        }
+    }
     if !is_admin {
         // The budget is the ACCOUNT's, shared by all its keys through user_id.
         let key_budget: f64 = std::env::var("KEY_MAX_BUDGET").ok().and_then(|v| v.parse().ok()).unwrap_or(200_000_000.0);
@@ -48,6 +69,8 @@ pub(crate) async fn create_key(state: &AppState, alias: &str, username: &str, is
         let duration = state.db.get_setting("default_key_duration").await.ok().flatten()
             .unwrap_or_else(|| std::env::var("KEY_BUDGET_DURATION").unwrap_or_else(|_| "7d".to_string()));
         ensure_user(username, budget, &duration).await;
+    }
+    if link_user {
         payload["user_id"] = json!(username);
     }
     let r = litellm_post("/key/generate", payload, 10).await?;
@@ -89,8 +112,16 @@ pub async fn keys_form(State(state): State<AppState>, headers: HeaderMap, body: 
             let Some(new_key) = create_key(&state, &alias, user, session.is_admin).await else {
                 return answer(StatusCode::SERVICE_UNAVAILABLE, json!({"ok": false, "error": "La clé n'a pas pu être créée : le service de clés (LiteLLM) n'a pas répondu. Réessaie dans un instant."}));
             };
+            let sealed = match keys::seal_key(&new_key) {
+                Ok(v) => v,
+                Err(e) => {
+                    // Never store a live key in clear: revoke it upstream and refuse.
+                    let _ = revoke_key(&new_key).await;
+                    return answer(StatusCode::INTERNAL_SERVER_ERROR, json!({"ok": false, "error": format!("Scellement de la clé impossible : {e}")}));
+                }
+            };
             match sqlx::query("INSERT OR REPLACE INTO api_keys (username, key_alias, key_value, created_at) VALUES (?,?,?,?)")
-                .bind(user).bind(&alias).bind(keys::seal_key(&new_key)).bind(keys::iso(&chrono::Local::now().naive_local()))
+                .bind(user).bind(&alias).bind(&sealed).bind(keys::iso(&chrono::Local::now().naive_local()))
                 .execute(pool).await
             {
                 Ok(_) => {
@@ -127,7 +158,9 @@ pub async fn keys_form(State(state): State<AppState>, headers: HeaderMap, body: 
             if alias.is_empty() {
                 return answer(StatusCode::BAD_REQUEST, json!({"ok": false, "error": "Le nom doit contenir au moins un caractère (lettres, chiffres, - ou _)."}));
             }
-            let duplicate = sqlx::query_scalar::<_, i64>("SELECT 1 FROM api_keys WHERE username=? AND key_alias=? AND key_value<>?").bind(user).bind(&alias).bind(k).fetch_optional(pool).await;
+            // The column is sealed: compare against the STORED value, not the
+            // plaintext, otherwise the current row is "another key" (run-6).
+            let duplicate = sqlx::query_scalar::<_, i64>("SELECT 1 FROM api_keys WHERE username=? AND key_alias=? AND key_value<>?").bind(user).bind(&alias).bind(&stored).fetch_optional(pool).await;
             match duplicate {
                 Err(_) => return server_error(),
                 Ok(Some(_)) => return answer(StatusCode::CONFLICT, json!({"ok": false, "code": "alias_in_use", "error": "Tu as déjà une clé nommée ainsi."})),
@@ -139,7 +172,10 @@ pub async fn keys_form(State(state): State<AppState>, headers: HeaderMap, body: 
                 return answer(StatusCode::SERVICE_UNAVAILABLE, json!({"ok": false, "error": "Le nom n'a PAS pu être changé : LiteLLM n'a pas répondu. La clé est intacte, réessaie."}));
             }
             match sqlx::query("UPDATE api_keys SET key_alias=? WHERE key_value=? AND username=?").bind(&alias).bind(&stored).bind(user).execute(pool).await {
-                Ok(_) => answer(StatusCode::OK, json!({"ok": true, "key_alias": alias})),
+                Ok(_) => {
+                    crate::handlers::keys_cache_invalidate(user);
+                    answer(StatusCode::OK, json!({"ok": true, "key_alias": alias}))
+                }
                 Err(_) => server_error(),
             }
         }

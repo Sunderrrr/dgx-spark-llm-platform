@@ -465,7 +465,7 @@ check (the counter must grow) is the same.
 
 `/internal/authcheck` is ported (`handlers/internal.rs`, calls from the trusted
 bridge and from loopback); Traefik's `maintenance-authcheck` now points at
-`http://portal-rs:5100/internal/authcheck` (outside this repository, verified
+`http://portal-rs:<PORTAL_RUST_PORT>/internal/authcheck` (outside this repository, verified
 2026-12-23).
 
 `/api/latency` is ported (`portal-rs/src/latency.rs`): the same window and

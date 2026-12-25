@@ -229,9 +229,10 @@ async fn verify_id_token(md: &Value, c: &Oidc, id_token: &str, nonce: &str) -> R
     };
     let mut v = Validation::new(header.alg);
     v.set_audience(&[&c.client_id]);
-    if let Some(iss) = md.get("issuer").and_then(Value::as_str) {
-        v.set_issuer(&[iss]);
-    }
+    // An OIDC provider MUST publish an issuer; validating only "if present"
+    // accepted a metadata document without one (run-6).
+    let issuer = md.get("issuer").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).ok_or("metadata has no issuer")?;
+    v.set_issuer(&[issuer]);
     v.leeway = 120;
     let decode_with = |jwk: &Jwk| -> Result<Value, jsonwebtoken::errors::Error> {
         let key = DecodingKey::from_jwk(jwk)?;

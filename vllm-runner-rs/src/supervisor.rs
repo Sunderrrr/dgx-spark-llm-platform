@@ -162,12 +162,20 @@ impl Supervisor {
     /// `_reader`: the engine's output, line by line, into the buffer and the
     /// journal; the startup line marks it running. At its end the exit is recorded.
     fn read_output(self: Arc<Self>, proc: Arc<Proc>, mut child: std::process::Child, rd: std::io::PipeReader, log: Arc<Mutex<Option<RunLog>>>) {
-        let reader = BufReader::new(rd);
+        let mut reader = BufReader::new(rd);
         let mut failure: Option<String> = None;
-        for raw in reader.lines() {
-            match raw {
-                Ok(line) => {
-                    let line = line.trim_end().to_string();
+        let mut buf: Vec<u8> = Vec::new();
+        loop {
+            buf.clear();
+            match reader.read_until(b'\n', &mut buf) {
+                Ok(0) => break,
+                Ok(_) => {
+                    // Lossy, never `lines()`: one invalid UTF-8 byte on the
+                    // engine's stderr used to break the loop and abandon the
+                    // pipe (audit run-6). A clean pipe matters more than a
+                    // perfect byte: `read_until` keeps reading.
+                    let raw = String::from_utf8_lossy(&buf);
+                    let line = raw.trim_end_matches(['\r', '\n']).to_string();
                     {
                         let mut s = self.lock();
                         s.logs.append(&line);
@@ -181,7 +189,6 @@ impl Supervisor {
                         let mut s = self.lock();
                         if s.proc.as_ref().is_some_and(|c| c.gen == proc.gen) {
                             s.status = "running".into();
-                    s.starting_since = None;
                             s.starting_since = None;
                             s.running_since = Some(Instant::now());
                             s.auto_retries = 0;

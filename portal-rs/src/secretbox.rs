@@ -9,8 +9,10 @@
 //! The key comes from `PORTAL_DB_KEY` (base64, exactly 32 bytes). When it is
 //! absent the process keeps writing plaintext and logs one warning: a portal
 //! that refuses to start because an operator has not generated a key yet is
-//! worse than a portal whose keys are still in clear. `PORTAL_DB_KEY` set to a
-//! wrong length is a hard error — a typo must not silently disable encryption.
+//! worse than a portal whose keys are still in clear. When the variable is
+//! PRESENT but unusable (bad base64, wrong length, RNG/AEAD failure), the
+//! process fails closed: `main` refuses to start and every seal returns an
+//! error instead of silently writing the input in clear.
 //!
 //! Plaintext values written before this module are still readable: `open`
 //! returns them unchanged when the value does not start with `v1:`, which is
@@ -69,24 +71,22 @@ impl SecretBox {
     }
 
     /// Encrypts one value for one column. `aad` is the column name.
-    pub fn seal(&self, aad: &str, plaintext: &str) -> String {
+    ///
+    /// A failure is returned, never converted into plaintext: a caller that
+    /// cannot seal must refuse the write. Storing the clear value here would
+    /// silently defeat the at-rest boundary.
+    pub fn seal(&self, aad: &str, plaintext: &str) -> Result<String, String> {
         let mut nonce_bytes = [0u8; NONCE_LEN];
         let rng = SystemRandom::new();
-        if rng.fill(&mut nonce_bytes).is_err() {
-            // No randomness at all is not a state we can encrypt in: the caller
-            // stores plaintext rather than a nonce we would have to invent.
-            return plaintext.to_string();
-        }
+        rng.fill(&mut nonce_bytes).map_err(|_| "no randomness available to seal a secret".to_string())?;
         let mut in_out = plaintext.as_bytes().to_vec();
         let nonce = Nonce::assume_unique_for_key(nonce_bytes);
-        match self.key.seal_in_place_append_tag(nonce, Aad::from(aad.as_bytes()), &mut in_out) {
-            Ok(()) => {
-                let mut envelope = nonce_bytes.to_vec();
-                envelope.extend_from_slice(&in_out);
-                format!("{PREFIX}{}", base64::engine::general_purpose::STANDARD.encode(envelope))
-            }
-            Err(_) => plaintext.to_string(),
-        }
+        self.key
+            .seal_in_place_append_tag(nonce, Aad::from(aad.as_bytes()), &mut in_out)
+            .map_err(|_| "AES-256-GCM refused to seal the secret".to_string())?;
+        let mut envelope = nonce_bytes.to_vec();
+        envelope.extend_from_slice(&in_out);
+        Ok(format!("{PREFIX}{}", base64::engine::general_purpose::STANDARD.encode(envelope)))
     }
 
     /// Decrypts one value. Values written before encryption was enabled, or
@@ -112,37 +112,72 @@ impl SecretBox {
     }
 }
 
-/// The process-wide box, built once from `PORTAL_DB_KEY`.
+/// The process-wide at-rest state, built once from `PORTAL_DB_KEY`.
 ///
-/// A misconfigured key (wrong length) is logged once and treated as absent: a
-/// portal that cannot start because of one environment line is worse than one
-/// whose next writes are still plaintext.
-pub fn global() -> Option<&'static SecretBox> {
-    use std::sync::OnceLock;
-    static BOXED: OnceLock<Option<SecretBox>> = OnceLock::new();
-    BOXED
-        .get_or_init(|| match SecretBox::from_env() {
-            Ok(Some(sb)) => {
-                tracing::info!("at-rest encryption enabled for the secret columns");
-                Some(sb)
-            }
-            Ok(None) => {
-                tracing::warn!("PORTAL_DB_KEY is not set: API keys, MCP headers and configuration secrets are stored in clear");
-                None
-            }
-            Err(e) => {
-                tracing::error!(error = %e, "PORTAL_DB_KEY is unusable: secrets stay in clear");
-                None
-            }
-        })
-        .as_ref()
+/// `Broken` is NOT the same as `Disabled`: an absent key is the documented
+/// legacy plaintext mode, while a present-but-unusable key refuses writes and
+/// is rejected at startup (`validate_env`).
+enum State {
+    Disabled,
+    Ready(SecretBox),
+    Broken(String),
 }
 
-/// Encrypts `value` when a key is configured; otherwise returns it unchanged.
-pub fn seal_opt(boxed: Option<&SecretBox>, aad: &str, value: &str) -> String {
+fn state() -> &'static State {
+    use std::sync::OnceLock;
+    static STATE: OnceLock<State> = OnceLock::new();
+    STATE.get_or_init(|| match SecretBox::from_env() {
+        Ok(Some(sb)) => {
+            tracing::info!("at-rest encryption enabled for the secret columns");
+            State::Ready(sb)
+        }
+        Ok(None) => {
+            tracing::warn!("PORTAL_DB_KEY is not set: API keys, MCP headers and configuration secrets are stored in clear");
+            State::Disabled
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "PORTAL_DB_KEY is unusable: refusing further secret writes");
+            State::Broken(e)
+        }
+    })
+}
+
+/// Fail-closed startup check: a key that is present must be valid.
+///
+/// `main` calls this before serving so a typo in `PORTAL_DB_KEY` stops the
+/// process with a clear error instead of silently writing secrets in clear.
+pub fn validate_env() -> Result<(), String> {
+    SecretBox::from_env().map(|_| ())
+}
+
+/// The process-wide box when a valid key is configured.
+pub fn global() -> Option<&'static SecretBox> {
+    match state() {
+        State::Ready(sb) => Some(sb),
+        _ => None,
+    }
+}
+
+/// `"enabled"`, `"disabled"` or `"misconfigured"` — for health/validation.
+pub fn status() -> &'static str {
+    match state() {
+        State::Ready(_) => "enabled",
+        State::Disabled => "disabled",
+        State::Broken(_) => "misconfigured",
+    }
+}
+
+/// Encrypts `value` when a key is configured; `Ok(plaintext)` only when the
+/// key is absent (the documented legacy mode). A present-but-unusable key is an
+/// error so every writer refuses the write.
+pub fn seal_opt(boxed: Option<&SecretBox>, aad: &str, value: &str) -> Result<String, String> {
     match boxed {
         Some(sb) => sb.seal(aad, value),
-        None => value.to_string(),
+        None => match state() {
+            State::Disabled => Ok(value.to_string()),
+            State::Ready(_) => Err("at-rest key is configured but the box was not provided".to_string()),
+            State::Broken(e) => Err(format!("PORTAL_DB_KEY is unusable: {e}")),
+        },
     }
 }
 
@@ -165,7 +200,7 @@ mod tests {
     #[test]
     fn round_trips_and_is_not_the_plaintext() {
         let sb = boxed();
-        let sealed = sb.seal("api_keys.key_value", "sk-abc123");
+        let sealed = sb.seal("api_keys.key_value", "sk-abc123").unwrap();
         assert!(sealed.starts_with(PREFIX));
         assert!(!sealed.contains("sk-abc123"));
         assert_eq!(sb.open("api_keys.key_value", &sealed), "sk-abc123");
@@ -174,13 +209,13 @@ mod tests {
     #[test]
     fn two_seals_of_the_same_value_differ() {
         let sb = boxed();
-        assert_ne!(sb.seal("c", "v"), sb.seal("c", "v"));
+        assert_ne!(sb.seal("c", "v").unwrap(), sb.seal("c", "v").unwrap());
     }
 
     #[test]
     fn another_column_or_key_does_not_open() {
         let sb = boxed();
-        let sealed = sb.seal("api_keys.key_value", "v");
+        let sealed = sb.seal("api_keys.key_value", "v").unwrap();
         assert_ne!(sb.open("mcp_servers.auth_header", &sealed), "v");
         let other = SecretBox::from_bytes(&[9u8; 32]).unwrap();
         assert_ne!(other.open("api_keys.key_value", &sealed), "v");
@@ -209,6 +244,14 @@ mod tests {
         let _env = crate::envlock::take();
         std::env::set_var("PORTAL_DB_KEY", "AAAA");
         assert!(SecretBox::from_env().is_err());
+        assert!(validate_env().is_err());
         std::env::remove_var("PORTAL_DB_KEY");
+    }
+
+    #[test]
+    fn a_missing_key_is_the_documented_plaintext_mode() {
+        let _env = crate::envlock::take();
+        std::env::remove_var("PORTAL_DB_KEY");
+        assert!(validate_env().is_ok());
     }
 }

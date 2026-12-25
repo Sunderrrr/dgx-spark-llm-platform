@@ -35,8 +35,9 @@ pub fn is_secret(key: &str) -> bool {
     SECRET_KEYS.contains(&key)
 }
 
-/// The stored form of a value written into `settings`.
-pub fn seal_value(plaintext: &str) -> String {
+/// The stored form of a value written into `settings`; an error when the
+/// configured at-rest key is unusable (fail closed — never write clear text).
+pub fn seal_value(plaintext: &str) -> Result<String, String> {
     crate::secretbox::seal_opt(crate::secretbox::global(), AAD, plaintext)
 }
 
@@ -87,7 +88,7 @@ mod tests {
     #[test]
     fn a_value_survives_the_round_trip() {
         let sb = crate::secretbox::SecretBox::from_bytes(&[7u8; 32]).unwrap();
-        let sealed = sb.seal("settings.value", "hunter2");
+        let sealed = sb.seal("settings.value", "hunter2").unwrap();
         assert_ne!(sealed, "hunter2");
         assert!(sealed.starts_with("v1:"));
         assert_eq!(sb.open("settings.value", &sealed), "hunter2");

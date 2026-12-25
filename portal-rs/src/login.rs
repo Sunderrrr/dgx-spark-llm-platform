@@ -132,8 +132,11 @@ async fn record_source_tx(tx: &mut Transaction<'_, Sqlite>, username: &str, sour
          ON CONFLICT(username) DO UPDATE SET sources=excluded.sources, fullname=COALESCE(excluded.fullname, user_sources.fullname), \
          last_source=excluded.last_source, last_seen=excluded.last_seen, last_is_admin=excluded.last_is_admin",
     )
+    // `last_is_admin` is the directory fallback for accounts WITHOUT a
+    // local_users row. A local sign-in must not write an admin bit there: it
+    // would outlive a demotion (run-6). Local authority is the local row.
     .bind(username).bind(srcs.into_iter().collect::<Vec<_>>().join(",")).bind(fullname).bind(source)
-    .bind(crate::keys::iso(&chrono::Local::now().naive_local())).bind(i64::from(is_admin))
+    .bind(crate::keys::iso(&chrono::Local::now().naive_local())).bind(i64::from(is_admin && source != "local"))
     .execute(&mut **tx).await?;
     Ok(())
 }
@@ -237,6 +240,14 @@ pub async fn login(state: AppState, headers: HeaderMap, connect: Option<std::net
     if lock_left(pre.0) > 0 || lock_left(pre.1) > 0 {
         return (StatusCode::UNAUTHORIZED, [(axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8")], "").into_response();
     }
+    // Reserve an attempt atomically BEFORE the expensive KDF/LDAP check. The
+    // old read-modify-write let N concurrent guesses all pass the lock gate and
+    // overwrite the same failure count (audit run-6). The first six attempts in
+    // the window pass; any concurrent request that gets a value above six is
+    // refused before verification.
+    if !reserve_attempts(pool, &[&key, &ukey]).await {
+        return (StatusCode::TOO_MANY_REQUESTS, [(axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8")], "").into_response();
+    }
     let row: Option<(String, Option<String>, i64)> = match (pre.2, pre.4) {
         (Some(hash), Some(enabled)) => Some((hash, pre.3, enabled)),
         _ => None,
@@ -257,7 +268,7 @@ pub async fn login(state: AppState, headers: HeaderMap, connect: Option<std::net
             if credential_source(true, enabled != 0, ok) == CredentialSource::Local {
                 ("local", fullname, false, None)
             } else {
-                fail_keys(pool, &[&key, &ukey]).await;
+                // The attempt was counted and locked (if needed) in reserve_attempts.
                 return (StatusCode::UNAUTHORIZED, [(axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8")], "").into_response();
             }
         }
@@ -282,7 +293,7 @@ pub async fn login(state: AppState, headers: HeaderMap, connect: Option<std::net
                     ("ldap", Some(name), admin, Some(groups))
                 }
                 None => {
-                    fail_keys(pool, &[&key, &ukey]).await;
+                    // Counted by reserve_attempts before verification.
                     return (StatusCode::UNAUTHORIZED, [(axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8")], "").into_response();
                 }
             }
@@ -486,39 +497,64 @@ async fn reset_attempts_tx(tx: &mut Transaction<'_, Sqlite>, keys: &[&str]) -> R
     q.build().execute(&mut **tx).await.map(|_| ())
 }
 
-/// `_login_fail(keys)`: one more failure in the window for each key; the sixth
-/// locks the key for 15 min, and the lock is audited. The caller's two counters
-/// (per IP+account and per account) are written in ONE statement: one commit
-/// instead of two, and a failed attempt cannot leave them half-updated.
-pub async fn fail_keys(pool: &SqlitePool, keys: &[&str]) {
-    if keys.is_empty() {
-        return;
-    }
-    let t = now_s();
-    let mut rows: Vec<(&str, i64, f64, f64)> = Vec::with_capacity(keys.len());
-    for key in keys {
-        let row: Option<(i64, f64)> = sqlx::query_as("SELECT fails, CAST(first_at AS REAL) FROM login_attempts WHERE key=?").bind(key).fetch_optional(pool).await.ok().flatten();
-        let (fails, first_at) = match row {
-            Some((f, first)) if t - first <= LOGIN_WINDOW => (f + 1, first),
-            _ => (1, t),
-        };
-        let locked_until = if fails >= LOGIN_MAX_FAILS { t + LOGIN_LOCK } else { 0.0 };
-        if locked_until > 0.0 {
+/// Atomically count one attempt for `key` and return the new failure count.
+///
+/// One `INSERT ... ON CONFLICT DO UPDATE ... RETURNING` statement: SQLite
+/// serialises it, so concurrent requests can no longer read the same count and
+/// overwrite each other's increment (audit run-6). The window resets the
+/// counter; reaching LOGIN_MAX_FAILS sets the 15-minute lock.
+async fn bump_attempt(pool: &SqlitePool, key: &str, t: f64) -> Option<(i64, f64)> {
+    let row: Option<(i64, f64)> = sqlx::query_as(
+        "INSERT INTO login_attempts (key, fails, first_at, locked_until) VALUES (?1, 1, ?2, 0) \
+         ON CONFLICT(key) DO UPDATE SET \
+           fails = CASE WHEN ?2 - first_at <= ?3 THEN fails + 1 ELSE 1 END, \
+           first_at = CASE WHEN ?2 - first_at <= ?3 THEN first_at ELSE ?2 END, \
+           locked_until = CASE WHEN (CASE WHEN ?2 - first_at <= ?3 THEN fails + 1 ELSE 1 END) >= ?4 THEN ?2 + ?5 ELSE 0 END \
+         RETURNING fails, CAST(locked_until AS REAL)",
+    )
+    .bind(key)
+    .bind(t)
+    .bind(LOGIN_WINDOW)
+    .bind(LOGIN_MAX_FAILS)
+    .bind(LOGIN_LOCK)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
+    if let Some((fails, locked)) = row {
+        if locked > 0.0 {
             let who = key.rsplit('|').next().unwrap_or(key);
             crate::sessions::log_audit(pool, who, "login.verrouillage", &format!("{key} — {fails} échecs, verrouillé {} min", (LOGIN_LOCK / 60.0) as i64)).await;
         }
-        rows.push((key, fails, first_at, locked_until));
     }
-    let mut q = sqlx::QueryBuilder::<Sqlite>::new(
-        "INSERT INTO login_attempts (key, fails, first_at, locked_until) ",
-    );
-    q.push_values(rows.iter(), |mut row, (key, fails, first_at, locked_until)| {
-        row.push_bind(*key).push_bind(*fails).push_bind(*first_at).push_bind(*locked_until);
-    });
-    q.push(
-        " ON CONFLICT(key) DO UPDATE SET fails=excluded.fails, first_at=excluded.first_at, locked_until=excluded.locked_until",
-    );
-    let _ = q.build().execute(pool).await;
+    row
+}
+
+/// `_login_fail(keys)`: count one failure on each key (kept for the password
+/// re-check and tests). Concurrent callers are safe now: the increment is atomic.
+pub async fn fail_keys(pool: &SqlitePool, keys: &[&str]) {
+    let t = now_s();
+    for key in keys {
+        let _ = bump_attempt(pool, key, t).await;
+    }
+}
+
+/// Reserve an attempt before verification. Returns false when the atomic
+/// counter shows more than LOGIN_MAX_FAILS attempts in the window: the caller
+/// must refuse before running the KDF or binding the directory.
+pub async fn reserve_attempts(pool: &SqlitePool, keys: &[&str]) -> bool {
+    if keys.is_empty() {
+        return true;
+    }
+    let t = now_s();
+    let mut allowed = true;
+    for key in keys {
+        match bump_attempt(pool, key, t).await {
+            Some((fails, _)) if fails <= LOGIN_MAX_FAILS => {}
+            _ => allowed = false,
+        }
+    }
+    allowed
 }
 
 /// `_login_fail(key)` for one counter.
@@ -605,6 +641,33 @@ mod login_flow_tests {
         let combined = t0.elapsed();
         eprintln!("dummy KDF alone: {kdf:?}; directory wait alone: {delay:?}; combined: {combined:?}");
         assert!(combined < kdf + delay, "the KDF must overlap the directory wait, not add to it");
+    }
+
+    /// The concurrent burst that used to bypass the 6-attempt lockout: 12
+    /// simultaneous reservations, at most 6 allowed, and the counters end locked.
+    #[tokio::test]
+    async fn reservation_caps_a_concurrent_burst_at_six() {
+        let pool = memory_pool().await;
+        let k = "203.0.113.10|alice";
+        let u = "user:alice";
+        let mut tasks = Vec::new();
+        for _ in 0..12 {
+            let (p, k, u) = (pool.clone(), k.to_string(), u.to_string());
+            tasks.push(tokio::spawn(async move {
+                let keys: [&str; 2] = [k.as_str(), u.as_str()];
+                reserve_attempts(&p, &keys).await
+            }));
+        }
+        let mut allowed = 0;
+        for t in tasks {
+            if t.await.unwrap() {
+                allowed += 1;
+            }
+        }
+        assert_eq!(allowed, 6, "exactly six attempts may pass before the atomic lock");
+        assert!(locked(&pool, k).await > 0);
+        assert!(locked(&pool, u).await > 0);
+        assert!(!reserve_attempts(&pool, &[k, u]).await, "a 13th attempt is refused");
     }
 
     #[tokio::test]

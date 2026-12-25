@@ -119,12 +119,14 @@ pub async fn revoke_one(db: &SqlitePool, username: &str, ident: &str) -> Result<
     if ident.chars().count() < 8 {
         return Ok(RevokeOne::TooShort);
     }
-    let pattern = format!("{ident}%");
+    // substr comparison, not LIKE: `_` and `%` in the caller's identifier were
+    // wildcards and could match another session (run-6).
     let lines: Vec<String> = sqlx::query_scalar(
-        "SELECT sid FROM user_sessions WHERE username = ? AND revoked = 0 AND sid LIKE ?",
+        "SELECT sid FROM user_sessions WHERE username = ? AND revoked = 0 AND substr(sid, 1, ?) = ?",
     )
     .bind(username)
-    .bind(&pattern)
+    .bind(ident.chars().count() as i64)
+    .bind(ident)
     .fetch_all(db)
     .await?;
     match lines.len() {

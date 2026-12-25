@@ -58,7 +58,10 @@ case "$KIND" in
     case "$ID" in
       # kyutai is the Kyutai voice engine's repo (voice-kyutai): it downloads into
       # the same hub cache, so the chat catalog could delete it too.
-      openai/whisper-*|ResembleAI/*|Qwen/Qwen3-TTS-*|black-forest-labs/*|kyutai/*)
+      # OCR runs its own vLLM (baidu/Unlimited-OCR by default, chandra-ocr-2
+      # several); its weights live in the same HF hub cache and must not be
+      # deletable through the chat catalog either (run-6).
+      openai/whisper-*|ResembleAI/*|Qwen/Qwen3-TTS-*|black-forest-labs/*|kyutai/*|baidu/Unlimited-OCR|*chandra*|*Chandra*|datalab-to/*)
         echo "protected repo (another service): $ID" >&2; exit 4 ;;
     esac
     D="models--${ID/\//--}"

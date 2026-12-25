@@ -21,7 +21,15 @@ async fn main() -> anyhow::Result<()> {
         .init();
     
     dotenvy::dotenv().ok();
-    
+
+    // A PRESENT but unusable PORTAL_DB_KEY is a hard error (fail closed): the
+    // documented plaintext mode is only for an ABSENT key. Without this check
+    // the process would silently keep writing secrets in clear.
+    if let Err(e) = portal_rs::secretbox::validate_env() {
+        eprintln!("PORTAL_DB_KEY is set but unusable: {e}");
+        std::process::exit(2);
+    }
+
     // Get config from env
     let db_url = std::env::var("DATABASE_URL").unwrap_or_else(|_| "sqlite:/app/data/portal.db".to_string());
     // The host monitor's read-only questions, answered without starting the server.

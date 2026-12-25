@@ -158,6 +158,18 @@ negative and points to account blocking. Grant amounts above 1e12 tokens are
 refused (a typo'd approval once set 6.7e12 = de-facto unlimited). Accounts created
 before the budget feature had no envelope at all and are repaired on read.
 
+**Media calls use the same unit.** Image, dictation, video and voice are
+registered by `scripts/register-media-models.sh` with token-equivalent costs
+under `litellm_params` — image 25,000 units/image, dictation 200/audio-second,
+video 10,000/output-second, voice 50/input-character plus 5,000/second
+(overridable with `MEDIA_IMAGE_UNITS`, `MEDIA_DICTATION_UNITS_PER_SECOND`,
+`MEDIA_VIDEO_UNITS_PER_SECOND`, `MEDIA_VOICE_UNITS_PER_CHAR`,
+`MEDIA_VOICE_UNITS_PER_SECOND`). With the 200M-unit default that is roughly
+8,000 images, 277 h of dictation, 5.5 h of video or 20,000 200-char voice calls
+per week. Re-run the registration script once after upgrading; before run-6 the
+media routes were priced in fractional per-second/zero units and escaped the
+account cap.
+
 The token budget and the leaderboard's reference cost are **separate**. LiteLLM
 bills the quota from the per-token cost fields the portal registers (1 per token),
 so `spend` reads as tokens and `max_budget` is a token count; never put a currency

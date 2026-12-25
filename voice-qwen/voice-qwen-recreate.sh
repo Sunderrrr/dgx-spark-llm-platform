@@ -40,6 +40,10 @@ fi
 REF_ARGS=""
 [ -f "$REF_WAV" ] && REF_ARGS="-v ${REF_WAV}:/app/ref.wav:ro -e QWEN_TTS_REFERENCE_WAV=/app/ref.wav"
 
+# Dedicated voice cache: never the runner's shared HF_HOME (run-6).
+VOICE_QWEN_CACHE="${HOME}/.cache/huggingface-voice-qwen"
+mkdir -p "$VOICE_QWEN_CACHE"
+
 docker rm -f voice >/dev/null 2>&1 || true
 
 # No published port (like the OCR container and the Chatterbox container):
@@ -60,8 +64,9 @@ exec docker run -d --name voice --restart unless-stopped \
   --network ai-platform_voice_net --gpus all --shm-size=4g \
   --pids-limit 512 \
   --security-opt no-new-privileges --cap-drop ALL \
-  -v "${HOME}/.cache/huggingface:/app/hf_cache" \
+  -v "${VOICE_QWEN_CACHE}:/app/hf_cache" \
   -e HF_HOME=/app/hf_cache \
+  -e HF_TOKEN_PATH=/app/no-hf-token \
   -e QWEN_TTS_MODEL="Qwen/$MODEL" \
   qwen3-tts-voice:1.7b-cu130 \
   python3 -m uvicorn server:app --host 0.0.0.0 --port 8004

@@ -44,10 +44,6 @@ NAME="dgx-$STAMP.tar.gz"
 # symmetric cipher before it leaves the box: AES-256 (Grover halves it to 128
 # bits, still out of reach) with an iterated SHA-512 key derivation. The
 # passphrase lives in .env and never appears in argv or in the archive name.
-BACKUP_PASSPHRASE=${BACKUP_PASSPHRASE:-$(grep -E '^BACKUP_PASSPHRASE=' "${DGX_ROOT}/.env" 2>/dev/null | cut -d= -f2-)}
-if [ -z "$BACKUP_PASSPHRASE" ]; then
-  fail "BACKUP_PASSPHRASE is empty: refusing to write an unencrypted archive of .env and secrets/ (see docs/operations.md)"
-fi
 TMP=$(mktemp -d /tmp/dgx-backup.XXXXXX)
 DATA="$TMP/data"
 mkdir "$DATA"
@@ -77,6 +73,13 @@ PY
 }
 mkdir -p /var/backups/dgx
 fail() { echo "✗ $1" >&2; record 0 "$(python3 -c 'import json,sys; print(json.dumps({"error": sys.argv[1]}))' "$1")"; exit 1; }
+
+# Defined AFTER fail/record: the check used to call fail before its definition and
+# died with "command not found" instead of the intended clear refusal (run-6).
+BACKUP_PASSPHRASE=${BACKUP_PASSPHRASE:-$(grep -E '^BACKUP_PASSPHRASE=' "${DGX_ROOT}/.env" 2>/dev/null | cut -d= -f2-)}
+if [ -z "$BACKUP_PASSPHRASE" ]; then
+  fail "BACKUP_PASSPHRASE is empty: refusing to write an unencrypted archive of .env and secrets/ (see docs/operations.md)"
+fi
 
 CFG=$(docker exec portal-rs portal backup-settings) || fail "the portal did not answer (settings)"
 get() { python3 -c 'import json,sys; print(json.loads(sys.argv[1])[sys.argv[2]])' "$CFG" "$1"; }

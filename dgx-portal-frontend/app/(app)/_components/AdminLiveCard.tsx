@@ -11,7 +11,7 @@
 // A missing source is shown as missing, never turned into « nobody ».
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { VStack, HStack } from "@astryxdesign/core/Stack";
+import { VStack, HStack, StackItem } from "@astryxdesign/core/Stack";
 import { Grid } from "@astryxdesign/core/Grid";
 import { Card } from "@astryxdesign/core/Card";
 import { Text } from "@astryxdesign/core/Text";
@@ -51,6 +51,7 @@ type LiveUser = {
   fullname: string;
   avatar_id: string | null;
   is_admin: boolean;
+  blocked: boolean;
   live: boolean;
   sessions: number;
   portal_sessions: number;
@@ -183,7 +184,6 @@ export function AdminLiveCard() {
         .sort((a, b) => b.generated_today - a.generated_today || b.total_today - a.total_today || a.username.localeCompare(b.username))
         .slice(0, 8)
     : [];
-  const slotPips = total != null && total > 0 && total <= 8 ? Array.from({ length: total }, (_, i) => i < busy) : null;
   const updatedAt =
     data?.generated_at != null
       ? new Date(data.generated_at * 1000).toLocaleTimeString(numLocale, { hour: "2-digit", minute: "2-digit", second: "2-digit" })
@@ -250,18 +250,12 @@ export function AdminLiveCard() {
                     <Icon icon={BoltIcon} size="sm" />
                     <Text type="supporting" color="secondary">{t("Sessions moteur")}</Text>
                   </HStack>
-                  <HStack gap={2} vAlign="center" wrap="wrap">
-                    <Text size="xl" weight="bold" hasTabularNumbers>
-                      {busy}{total != null ? ` / ${total}` : ""}
-                    </Text>
-                    {slotPips && (
-                      <span className="uif-live-slot-pips" aria-hidden="true">
-                        {slotPips.map((on, i) => (
-                          <span key={i} className={on ? "uif-live-slot-pip uif-live-slot-pip-busy" : "uif-live-slot-pip"} />
-                        ))}
-                      </span>
-                    )}
-                  </HStack>
+                  <Text size="xl" weight="bold" hasTabularNumbers>
+                    {busy}{total != null ? ` / ${total}` : ""}
+                  </Text>
+                  {total != null && total > 0 && (
+                    <ProgressBar label={t("Sessions moteur")} isLabelHidden value={Math.min(busy, total)} max={total} />
+                  )}
                   <Text type="supporting" color="secondary" hasTabularNumbers>
                     {mh && mh.up === false
                       ? t("Aucun modèle actif")
@@ -371,23 +365,26 @@ export function AdminLiveCard() {
                     <Card key={u.username} variant="muted" padding={3}>
                       <HStack gap={3} vAlign="center" wrap="wrap">
                         <UserAvatar avatarId={u.avatar_id} username={u.username} name={u.fullname} size="md" />
-                        <VStack gap={0} style={{ flex: "1 1 220px", minWidth: 0 }}>
-                          <HStack gap={2} vAlign="center" wrap="wrap">
-                            <Text weight="semibold" maxLines={1}>{u.fullname}</Text>
-                            {u.is_admin && <Badge label={t("Admin")} variant="warning" />}
-                            <HStack gap={1} vAlign="center">
-                              <StatusDot variant="success" isPulsing label={t("En cours")} />
-                              <Text type="supporting" color="secondary" hasTabularNumbers>
-                                {t("{n} session(s)").replace("{n}", String(u.sessions))}
-                                {u.since_s != null ? ` · ${sinceText(u.since_s, t)}` : ""}
-                              </Text>
+                        <StackItem size="fill">
+                          <VStack gap={0}>
+                            <HStack gap={2} vAlign="center" wrap="wrap">
+                              <Text weight="semibold" maxLines={1}>{u.fullname}</Text>
+                              {u.is_admin && <Badge label={t("Admin")} variant="warning" />}
+                              {u.blocked && <Badge label={t("Bloqué")} variant="error" />}
+                              <HStack gap={1} vAlign="center">
+                                <StatusDot variant="success" isPulsing label={t("En cours")} />
+                                <Text type="supporting" color="secondary" hasTabularNumbers>
+                                  {t("{n} session(s)").replace("{n}", String(u.sessions))}
+                                  {u.since_s != null ? ` · ${sinceText(u.since_s, t)}` : ""}
+                                </Text>
+                              </HStack>
                             </HStack>
-                          </HStack>
-                          <Text type="supporting" color="secondary" maxLines={1}>
-                            {u.username !== u.fullname ? `@${u.username} · ` : ""}
-                            {modelSummary(u.models) || t("modèle en cours d'identification")}
-                          </Text>
-                        </VStack>
+                            <Text type="supporting" color="secondary" maxLines={1}>
+                              {u.username !== u.fullname ? `@${u.username} · ` : ""}
+                              {modelSummary(u.models) || t("modèle en cours d'identification")}
+                            </Text>
+                          </VStack>
+                        </StackItem>
                         <HStack gap={4} vAlign="center" wrap="wrap">
                           <VStack gap={0} align="end">
                             <Text type="supporting" color="secondary">{t("Tokens en cours")}</Text>
@@ -442,22 +439,23 @@ export function AdminLiveCard() {
                     <VStack key={u.username} gap={0}>
                       {i > 0 && <Divider />}
                       <HStack gap={3} vAlign="center" wrap="wrap" padding={2}>
-                        <span className="uif-live-rank">
-                          <Text type="supporting" color="secondary" hasTabularNumbers>{i + 1}</Text>
-                        </span>
+                        <Text type="supporting" color="secondary" hasTabularNumbers>{i + 1}.</Text>
                         <UserAvatar avatarId={u.avatar_id} username={u.username} name={u.fullname} size="sm" />
-                        <VStack gap={0} style={{ flex: "1 1 160px", minWidth: 0 }}>
-                          <HStack gap={2} vAlign="center" wrap="wrap">
-                            <Text weight="semibold" maxLines={1}>{u.fullname}</Text>
-                            {u.is_admin && <Badge label={t("Admin")} variant="warning" />}
-                            {u.live && <StatusDot variant="success" isPulsing label={t("En cours")} />}
-                          </HStack>
-                          <Text type="supporting" color="secondary" maxLines={1}>
-                            @{u.username}
-                            {" · "}
-                            {u.live ? t("En cours") : ago(u.last_s, t)}
-                          </Text>
-                        </VStack>
+                        <StackItem size="fill">
+                          <VStack gap={0}>
+                            <HStack gap={2} vAlign="center" wrap="wrap">
+                              <Text weight="semibold" maxLines={1}>{u.fullname}</Text>
+                              {u.is_admin && <Badge label={t("Admin")} variant="warning" />}
+                              {u.blocked && <Badge label={t("Bloqué")} variant="error" />}
+                              {u.live && <StatusDot variant="success" isPulsing label={t("En cours")} />}
+                            </HStack>
+                            <Text type="supporting" color="secondary" maxLines={1}>
+                              @{u.username}
+                              {" · "}
+                              {u.live ? t("En cours") : ago(u.last_s, t)}
+                            </Text>
+                          </VStack>
+                        </StackItem>
                         <HStack gap={4} vAlign="center" wrap="wrap">
                           <VStack gap={0} align="end">
                             <Text type="supporting" color="secondary">{t("Générés")}</Text>

@@ -302,7 +302,7 @@ pub async fn api_home(
             }
         }
     }
-    let value = home::index_data(&state.db, state.spend.as_ref(), &session.username, session.is_admin).await;
+    let value = home::index_data(&state.db, state.spend.as_ref(), &session.username).await;
     {
         let mut guard = HOME_CACHE.lock().unwrap_or_else(|e| e.into_inner());
         let map = guard.get_or_insert_with(std::collections::HashMap::new);

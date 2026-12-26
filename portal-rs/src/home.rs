@@ -407,7 +407,10 @@ pub async fn active_users(db: &Database, pool: Option<&PgPool>, model_health: &V
 }
 
 /// app._index_data: the whole /api/home payload for one viewer.
-pub async fn index_data(db: &Database, pool: Option<&PgPool>, username: &str, is_admin: bool) -> Value {
+/// The admin live supervision moved to `/api/admin/live` (live_usage): it must
+/// not wait behind this payload's 15 s cache. `/system/stats` still exposes the
+/// legacy 30-min `active_users` summary through [`active_users`].
+pub async fn index_data(db: &Database, pool: Option<&PgPool>, username: &str) -> Value {
     // The slow reads are independent: on a cold cache the runner/sidecar
     // probes and the engine health each cost tens of milliseconds and used to
     // be awaited one after the other, followed by the LiteLLM envelope and the
@@ -469,14 +472,12 @@ pub async fn index_data(db: &Database, pool: Option<&PgPool>, username: &str, is
     };
     let reset_at: String = reset_at.chars().take(16).collect::<String>().replace('T', " ");
     // The budget query, the token histograms and the runner metrics are
-    // independent of one another; the admin's active-users aggregate needs the
-    // model health, already resolved by the first join.
-    let ((used, remaining), usage, by_model, sysmetrics, active) = tokio::join!(
+    // independent of one another.
+    let ((used, remaining), usage, by_model, sysmetrics) = tokio::join!(
         budget_remaining(pool, username, effective, budget_period_days(&duration)),
         user_hourly(pool, username),
         tokens_by_model(pool),
         runner_metrics(),
-        async { if is_admin { active_users(db, pool, &model_health).await } else { Value::Null } },
     );
     json!({
         "running_models": running,
@@ -488,7 +489,6 @@ pub async fn index_data(db: &Database, pool: Option<&PgPool>, username: &str, is
         "sysmetrics": sysmetrics,
         "sidecar_metrics": sidecar_metrics,
         "modelhealth": model_health,
-        "active_users": active,
         "budget_tokens": thousands(effective),
         "budget_duration": duration,
         "budget_used": used,

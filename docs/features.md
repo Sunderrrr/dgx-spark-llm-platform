@@ -355,6 +355,16 @@ or voice sidecar is running. The page also shows your own hourly token usage ove
 the last 24 h. A backend that is not running is labelled "Available from the app,
 not exposed via the API."
 
+Admins see an additional **live supervision** card on the Home page, refreshed
+every 2 s: engine sessions (busy/total slots and oldest session), gateway
+in-flight/queued/rejected counters from LiteLLM `/health/backlog`, the accounts
+using the model right now (avatar, full name, admin badge, occupied sessions,
+model, live tokens and decode rate), and today's generated-token ranking
+(generated, total, requests, cache reads) from LiteLLM spend logs. Missing
+sources are reported as unavailable, never as "nobody is working". The data
+comes from the admin-only `GET /api/admin/live` endpoint, outside the 15 s
+home cache.
+
 The **live throughput** is what the engine produces RIGHT NOW: engine counters
 for llama.cpp/vLLM, and for TabbyAPI (no `/metrics`) the rate of the ongoing
 generation(s), estimated from the relayed stream and calibrated on the exact

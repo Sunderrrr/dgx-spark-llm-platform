@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+- **Supervision des utilisateurs en direct (26/12/2026)** : les admins disposent
+  sur la page d’accueil d’une carte « Supervision DGX en direct » (visible et
+  interrogée uniquement pour eux), rafraîchie toutes les 2 s.
+  - **Qui utilise le DGX maintenant** : sessions occupées par compte, âge de la
+    plus ancienne, modèle(s) en cours, utilisateurs actifs et sessions du moteur
+    (`/slots`), avec avatar, nom complet et rôle admin.
+  - **Tokens par utilisateur** : tokens générés/en cours (estimation live du
+    portail et débit de décodage), classement du jour (générés, total, requêtes)
+    et lectures de cache agrégées depuis `LiteLLM_SpendLogs` (jour local), plus
+    le débit global et le TTFT.
+  - **Passerelle** : compteurs temps réel `/health/backlog` de LiteLLM (en vol,
+    en attente, rejetées), en plus de l’état moteur ; les sources indisponibles
+    sont signalées comme telles, jamais comme « personne ».
+  - **API** : `GET /api/admin/live` (admin uniquement, non mis en cache par les
+    15 s de `/api/home`) ; `inflight_requests.model` est enregistré par le chat
+    et le Support ; `active_users` quitte `/api/home` (conservé sur
+    `/system/stats` pour compatibilité).
+
 - **Correctifs de sécurité de l’audit run-6 (24/12/2026)** : les findings
   confirmés et les principaux écarts de robustesse sont corrigés.
   - **Scellement au repos** : `PORTAL_DB_KEY` présente mais invalide est

@@ -37,6 +37,7 @@ import type { Conversation } from "@/lib/types";
 import { useWhoami } from "@/lib/whoami";
 import { UserAvatar } from "@/lib/user-avatar";
 import { UsageChart } from "./_components/UsageChart";
+import { AdminLiveCard } from "./_components/AdminLiveCard";
 import { useT, useLocale } from "@/lib/i18n";
 import { useSettingsDialog } from "@/lib/settings-dialog";
 import type { RunningModel } from "@/lib/shared-types";
@@ -102,18 +103,6 @@ type SidecarMetric = {
 function fmtCtx(n: number | null): string {
   if (n == null) return "—";
   return n >= 1024 ? `${Math.round(n / 1024)}k` : `${n}`;
-}
-
-// How long since this user last asked the model for anything? The admin panel
-// answers « qui utilise le modèle en temps réel »: a name without an age does
-// not say it (« live » lights up for everyone as soon as the engine works),
-// whereas « il y a 4 s » versus « il y a 41 min » reads at a glance.
-function ageSince(seconds: number | null | undefined, t: (s: string) => string): string {
-  if (seconds == null) return t("activité inconnue");
-  if (seconds < 5) return t("à l'instant");
-  if (seconds < 60) return t("il y a {n} s").replace("{n}", String(Math.round(seconds)));
-  if (seconds < 3600) return t("il y a {n} min").replace("{n}", String(Math.round(seconds / 60)));
-  return t("il y a {n} h").replace("{n}", String(Math.round(seconds / 3600)));
 }
 
 // ms → readable duration: "850 ms", "4.2 s", "3 min 12 s".
@@ -187,9 +176,6 @@ type HomeData = {
   sysmetrics: SysMetrics;
   sidecar_metrics: Partial<Record<"ocr" | "video" | "voice", SidecarMetric>>;
   modelhealth: ModelHealth;
-  // `inflight` comes from the LiteLLM callback: it is the only OBSERVED
-  // attribution during a request (the others rest on an inference from the engine).
-  active_users: { username: string; requests: number; tokens: number; live?: boolean; last_s?: number | null; inflight?: boolean; since_s?: number | null }[] | null;
   usage: { has_data: boolean; total: number; active_keys: number; points: { hour: number; tokens: number }[] } | null;
   usage_by_model: { model: string; tokens: number }[];
   my_requests: ModelRequest[];
@@ -234,10 +220,6 @@ export default function HomePage({ seed }: { seed?: Seed<{ [K in keyof HomeSeed]
   const showToast = useToast();
   const csrf = useCsrf();
   const [data, setData] = useState<HomeData | null>(initial.home ?? null);
-  // Session in progress seen by the engine (refreshed every second with the
-  // rest of modelhealth): used to tell « nothing is running » from « it is
-  // running but no identity is logged yet ».
-  const slots = data?.modelhealth?.slots ?? null;
   const [loadError, setLoadError] = useState(false);
   // How fast the API answers, measured on the server over its rolling window:
   // the number that says a regression has crept in BEFORE anyone complains.
@@ -595,76 +577,15 @@ export default function HomePage({ seed }: { seed?: Seed<{ [K in keyof HomeSeed]
                       </VStack>
                     )}
 
-                    {who?.is_admin && data.active_users && (
-                      <VStack gap={2}>
-                        {/* IN-FLIGHT activity. LiteLLM only writes its row at the end of
-                            a request: measured on 14/09, 44 minutes without a write while
-                            two sessions were working, so an empty panel that made it
-                            look like the machine was free. The engine, for its part,
-                            can describe these sessions — busy, since when, prompt progress. */}
-                        {/* Shown whenever the engine says HOW MANY sessions it
-                            accepts (vLLM included, since its counters carry
-                            `max_seqs`): « je ne vois pas le nombre de session
-                            dispo » — the total IS the answer, and a free
-                            engine showing nothing looked like a broken panel. */}
-                        {slots && (slots.busy > 0 || slots.total) && (
-                          <Text type="supporting" color="secondary" hasTabularNumbers>
-                            {t("{n} session(s) en cours sur le moteur").replace("{n}", String(slots.busy))}
-                            {slots.total ? ` / ${slots.total}` : ""}
-                            {slots.oldest_s != null
-                              ? " · " + t("la plus ancienne depuis {d}").replace("{d}", ageSince(slots.oldest_s, t))
-                              : ""}
-                            {slots.prompt_total > slots.prompt_processed
-                              ? " · " + t("ingestion du prompt {a} / {b} tokens")
-                                  .replace("{a}", slots.prompt_processed.toLocaleString(numLocale))
-                                  .replace("{b}", slots.prompt_total.toLocaleString(numLocale))
-                              : ""}
-                          </Text>
-                        )}
-                        {data.active_users.length === 0 ? (
-                          slots && slots.busy > 0 ? (
-                            <Text type="supporting" color="secondary">
-                              {t("Ces requêtes sont anonymes jusqu'à leur fin : LiteLLM n'écrit la ligne qu'une fois la requête terminée.")}
-                            </Text>
-                          ) : (
-                            <Text type="supporting" color="secondary">{t("Personne n'utilise le modèle en ce moment.")}</Text>
-                          )
-                        ) : (
-                          <HStack gap={2} wrap="wrap">
-                            {data.active_users.map((u) => (
-                              <Badge
-                                key={u.username}
-                                variant={u.live ? "success" : "neutral"}
-                                // The age is what distinguishes « he is generating right now »
-                                // from « he finished an hour ago »: a flag alone does not say it,
-                                // and over 30 minutes the difference is huge.
-                                label={[
-                                  u.username,
-                                  // OBSERVED attribution by LiteLLM (request in
-                                  // flight) rather than inferred: we display its duration.
-                                  u.inflight
-                                    ? t("en cours depuis {d}").replace("{d}", ageSince(u.since_s ?? 0, t))
-                                    : ageSince(u.last_s, t),
-                                  u.live ? t("en direct") : null,
-                                  u.inflight ? null : `${u.requests} ${t("req")}`,
-                                  u.inflight ? null : `${Math.round(u.tokens).toLocaleString(numLocale)} ${t("tok")}`,
-                                ].filter(Boolean).join(" · ")}
-                              />
-                            ))}
-                          </HStack>
-                        )}
-                        {slots && slots.busy > 0 && data.active_users.length > 0
-                          && !data.active_users.some((u) => u.live) && (
-                          <Text type="supporting" color="secondary">
-                            {t("Aucun de ces comptes n'a émis à l'instant : les sessions en cours ne sont pas encore attribuées.")}
-                          </Text>
-                        )}
-                      </VStack>
-                    )}
                   </VStack>
                 </Card>
               </VStack>
             )}
+
+            {/* Admin-only live supervision: who is using the DGX right now,
+                sessions occupied per account and tokens generated today. It
+                lives here, not in the admin console (see OverviewTab). */}
+            {who?.is_admin && <AdminLiveCard />}
 
             {data?.usage?.has_data && (
               <VStack gap={2}>

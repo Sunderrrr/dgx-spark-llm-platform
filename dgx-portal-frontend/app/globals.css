@@ -837,3 +837,31 @@ dialog::backdrop {
     .ranking-segmented button[role="radio"] { padding-inline: var(--spacing-2); }
   }
 }
+
+/* ── Admin live supervision card (home, admin only) ─────────────────────────
+   Engine occupancy pips and the compact rank gutter. Tokens only, so light
+   and dark themes follow the design system; the pulsing « En direct » dot is
+   the shared StatusDot component. */
+.uif-live-slot-pips {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.uif-live-slot-pip {
+  width: 9px;
+  height: 9px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-border-emphasized);
+  background: var(--color-background-muted);
+  box-sizing: border-box;
+}
+.uif-live-slot-pip-busy {
+  border-color: var(--color-text-green);
+  background: var(--color-text-green);
+}
+.uif-live-rank {
+  display: inline-flex;
+  justify-content: flex-end;
+  flex: none;
+  width: 22px;
+}

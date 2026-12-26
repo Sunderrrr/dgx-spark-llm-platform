@@ -231,4 +231,5 @@ export const dictHome: Record<string, string> = {
   "{n} en cache": "{n} cached",
   "{n} rejetée(s)": "{n} rejected",
   "En préparation": "Preparing",
+  "Passerelle LiteLLM injoignable : les compteurs en vol ne sont pas disponibles.": "LiteLLM gateway unreachable: in-flight counters are unavailable.",
 };

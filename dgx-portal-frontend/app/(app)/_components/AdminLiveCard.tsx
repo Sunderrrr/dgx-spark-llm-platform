@@ -103,7 +103,7 @@ function fmtInt(n: number, locale: string): string {
 }
 
 function fmtDecimal(n: number, locale: string): string {
-  return n.toLocaleString(locale, { maximumFractionDigits: 1 });
+  return n.toLocaleString(locale, { maximumFractionDigits: 2 });
 }
 
 function fmtCompact(n: number, locale: string): string {
@@ -313,7 +313,7 @@ export function AdminLiveCard() {
                     {mh?.tps != null ? `${fmtDecimal(mh.tps, numLocale)} ${t("tok/s")}` : "—"}
                   </Text>
                   <Text type="supporting" color="secondary" hasTabularNumbers>
-                    {`TTFT ${mh?.ttft != null ? `${fmtDecimal(mh.ttft, numLocale)} ms` : "—"}`}
+                    {`TTFT ${mh?.ttft != null ? `${fmtDecimal(mh.ttft, numLocale)} s` : "—"}`}
                     {gateway?.in_flight != null
                       ? ` · ${t("{n} en vol sur la passerelle").replace("{n}", String(gateway.in_flight))}`
                       : ""}
@@ -346,21 +346,20 @@ export function AdminLiveCard() {
               </HStack>
 
               {active.length === 0 ? (
-                <Card variant="muted" padding={3}>
-                  <HStack gap={2} vAlign="center">
-                    <StatusDot variant="neutral" label={t("Aucune session en cours")} />
-                    <Text color="secondary">
-                      {busy > 0
-                        ? t("Le moteur travaille, mais aucune identité n'est disponible pour l'instant.")
-                        : t("Personne n'utilise le modèle en ce moment.")}
-                    </Text>
-                  </HStack>
-                </Card>
+                <HStack gap={2} vAlign="center" padding={2}>
+                  <StatusDot variant="neutral" label={t("Aucune session en cours")} />
+                  <Text color="secondary">
+                    {busy > 0
+                      ? t("Le moteur travaille, mais aucune identité n'est disponible pour l'instant.")
+                      : t("Personne n'utilise le modèle en ce moment.")}
+                  </Text>
+                </HStack>
               ) : (
-                <VStack gap={2}>
-                  {active.map((u) => (
-                    <Card key={u.username} variant="muted" padding={3}>
-                      <HStack gap={3} vAlign="center" wrap="wrap">
+                <VStack gap={0}>
+                  {active.map((u, i) => (
+                    <VStack key={u.username} gap={0}>
+                      {i > 0 && <Divider />}
+                      <HStack gap={3} vAlign="center" wrap="wrap" padding={2}>
                         <UserAvatar avatarId={u.avatar_id} username={u.username} name={u.fullname} size="md" />
                         <StackItem size="fill">
                           <VStack gap={0}>
@@ -397,11 +396,13 @@ export function AdminLiveCard() {
                           </VStack>
                           <VStack gap={0} align="end">
                             <Text type="supporting" color="secondary">{t("Générés aujourd'hui")}</Text>
-                            <Text weight="semibold" hasTabularNumbers>{fmtInt(u.generated_today, numLocale)}</Text>
+                            <Text weight="semibold" hasTabularNumbers>
+                              {data.sources.spend ? fmtInt(u.generated_today, numLocale) : "—"}
+                            </Text>
                           </VStack>
                         </HStack>
                       </HStack>
-                    </Card>
+                    </VStack>
                   ))}
                 </VStack>
               )}
@@ -414,6 +415,11 @@ export function AdminLiveCard() {
               {!data.sources.callback && (
                 <Text type="supporting" color="secondary">
                   {t("Attribution partielle : le callback LiteLLM n'est pas lisible, seules les sessions du portail sont visibles.")}
+                </Text>
+              )}
+              {!data.sources.gateway && (
+                <Text type="supporting" color="secondary">
+                  {t("Passerelle LiteLLM injoignable : les compteurs en vol ne sont pas disponibles.")}
                 </Text>
               )}
             </VStack>

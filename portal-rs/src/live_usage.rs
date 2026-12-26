@@ -39,6 +39,8 @@ const CALLBACK_STALE_S: f64 = 7200.0;
 const BACKLOG_OK_TTL: Duration = Duration::from_secs(1);
 const BACKLOG_FAIL_TTL: Duration = Duration::from_secs(5);
 const SPEND_TTL: Duration = Duration::from_secs(5);
+const CALLBACK_OK_TTL: Duration = Duration::from_secs(1);
+const CALLBACK_FAIL_TTL: Duration = Duration::from_secs(5);
 
 type LocalRow = (String, Option<String>, Option<i64>, Option<i64>, Option<i64>);
 type CallbackRow = (Option<String>, Option<String>, Option<String>, Option<f64>);
@@ -270,12 +272,33 @@ async fn account_meta(db: &Database) -> (HashMap<String, AccountMeta>, HashSet<S
     (meta, known)
 }
 
+static CALLBACK: Mutex<Option<(Instant, Option<Vec<(String, String, f64)>>)>> = Mutex::new(None);
+static CALLBACK_FETCH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn cached_callback() -> Option<Option<Vec<(String, String, f64)>>> {
+    let guard = CALLBACK.lock().unwrap_or_else(|e| e.into_inner());
+    let (at, value) = guard.as_ref()?;
+    let ttl = if value.is_some() { CALLBACK_OK_TTL } else { CALLBACK_FAIL_TTL };
+    (at.elapsed() < ttl).then(|| value.clone())
+}
+
 /// Read the `dgx_inflight` callback SQLite read-only. `None` means the database
 /// could not be opened (missing permission, missing file); `Some(empty)` means
-/// it was read and nobody is in flight.
+/// it was read and nobody is in flight. Cached 1 s (failures 5 s) and coalesced:
+/// opening a fresh SQLite connection on every 2 s poll was both wasteful and
+/// exposed to the writer's lock.
 async fn callback_rows(known: &HashSet<String>) -> Option<Vec<(String, String, f64)>> {
+    if let Some(v) = cached_callback() {
+        return v;
+    }
+    let _guard = CALLBACK_FETCH.lock().await;
+    if let Some(v) = cached_callback() {
+        return v;
+    }
     let path = std::env::var("DGX_INFLIGHT_DB").unwrap_or_else(|_| "/run/dgx/litellm/inflight.db".to_string());
-    callback_rows_at(&path, known).await
+    let fetched = callback_rows_at(&path, known).await;
+    *CALLBACK.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), fetched.clone()));
+    fetched
 }
 
 /// Same read, explicit path, so tests can point at a throwaway SQLite file.

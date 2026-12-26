@@ -36,11 +36,14 @@ use crate::db::Database;
 const PORTAL_STALE_S: f64 = 900.0;
 /// The LiteLLM callback sweeps rows older than 2 h; ignore anything older here.
 const CALLBACK_STALE_S: f64 = 7200.0;
-const BACKLOG_TTL: Duration = Duration::from_secs(1);
+const BACKLOG_OK_TTL: Duration = Duration::from_secs(1);
+const BACKLOG_FAIL_TTL: Duration = Duration::from_secs(5);
+const SPEND_TTL: Duration = Duration::from_secs(5);
 
 type LocalRow = (String, Option<String>, Option<i64>, Option<i64>, Option<i64>);
 type CallbackRow = (Option<String>, Option<String>, Option<String>, Option<f64>);
 type SpendRow = (Option<String>, i64, i64, i64, i64, Option<String>, Option<String>, Option<f64>);
+type SpendAgg = (String, i64, i64, i64, i64, f64);
 
 fn now_s() -> f64 {
     crate::clock::now_s()
@@ -52,6 +55,7 @@ struct AccountMeta {
     fullname: String,
     avatar_id: Option<String>,
     is_admin: bool,
+    blocked: bool,
 }
 
 /// Everything observed for one account during this snapshot.
@@ -76,8 +80,11 @@ fn push_min(slot: &mut Option<f64>, v: f64) {
     *slot = Some(slot.map_or(v, |old| old.min(v)));
 }
 
-/// A key alias looks like `laptop-alice` or `alice-2`; an exact account name
-/// wins, otherwise the first fragment that IS a known account. Pure.
+/// A key alias is `{username}-{timestamp}` by default (key_routes.rs), or a
+/// custom `key_alias`; an exact account name wins, otherwise the longest known
+/// account name that is a contiguous run of separator-delimited tokens. The
+/// longest rule is what keeps `jean-luc-1700` attributed to `jean-luc` instead
+/// of splitting it into two unknown fragments. Pure.
 fn account_from_alias_in(known: &HashSet<String>, alias: &str) -> String {
     let alias = alias.trim();
     if alias.is_empty() {
@@ -86,12 +93,29 @@ fn account_from_alias_in(known: &HashSet<String>, alias: &str) -> String {
     if known.contains(alias) {
         return alias.to_string();
     }
-    for chunk in alias.split(['-', '_']) {
-        if !chunk.is_empty() && known.contains(chunk) {
-            return chunk.to_string();
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    let mut start = 0usize;
+    for (i, ch) in alias.char_indices() {
+        if ch == '-' || ch == '_' {
+            if start < i {
+                spans.push((start, i));
+            }
+            start = i + ch.len_utf8();
         }
     }
-    String::new()
+    if start < alias.len() {
+        spans.push((start, alias.len()));
+    }
+    let mut best: Option<&str> = None;
+    for i in 0..spans.len() {
+        for j in i..spans.len() {
+            let candidate = &alias[spans[i].0..spans[j].1];
+            if known.contains(candidate) && best.is_none_or(|b| candidate.len() > b.len()) {
+                best = Some(candidate);
+            }
+        }
+    }
+    best.unwrap_or("").to_string()
 }
 
 /// The callback and the portal both see the same portal-originated request; the
@@ -170,6 +194,7 @@ async fn account_meta(db: &Database) -> (HashMap<String, AccountMeta>, HashSet<S
                 avatar_id: None,
                 is_admin: enabled.unwrap_or(1) != 0
                     && (is_admin.unwrap_or(0) != 0 || group_admin.unwrap_or(0) != 0),
+                blocked: false,
             },
         );
     }
@@ -191,7 +216,7 @@ async fn account_meta(db: &Database) -> (HashMap<String, AccountMeta>, HashSet<S
                 }
             }
             None => {
-                meta.insert(u, AccountMeta { fullname, avatar_id: None, is_admin });
+                meta.insert(u, AccountMeta { fullname, avatar_id: None, is_admin, blocked: false });
             }
         }
     }
@@ -205,7 +230,7 @@ async fn account_meta(db: &Database) -> (HashMap<String, AccountMeta>, HashSet<S
         match meta.get_mut(&u) {
             Some(m) => m.avatar_id = avatar,
             None => {
-                meta.insert(u, AccountMeta { fullname: String::new(), avatar_id: avatar, is_admin: false });
+                meta.insert(u, AccountMeta { fullname: String::new(), avatar_id: avatar, is_admin: false, blocked: false });
             }
         }
     }
@@ -215,7 +240,28 @@ async fn account_meta(db: &Database) -> (HashMap<String, AccountMeta>, HashSet<S
         match meta.get_mut(&owner) {
             Some(m) => m.is_admin = true,
             None => {
-                meta.insert(owner.clone(), AccountMeta { fullname: String::new(), avatar_id: None, is_admin: true });
+                meta.insert(owner.clone(), AccountMeta { fullname: String::new(), avatar_id: None, is_admin: true, blocked: false });
+            }
+        }
+    }
+
+    // Blocked accounts are refused at login whatever their local/directory
+    // role, so they must never wear the Admin badge (auth::account_state checks
+    // blocked_users first). Carry the state to the UI as a « Bloqué » badge.
+    let blocked: HashSet<String> = sqlx::query_scalar("SELECT username FROM blocked_users")
+        .fetch_all(db.pool())
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    for u in &blocked {
+        match meta.get_mut(u) {
+            Some(m) => {
+                m.blocked = true;
+                m.is_admin = false;
+            }
+            None => {
+                meta.insert(u.clone(), AccountMeta { fullname: String::new(), avatar_id: None, is_admin: false, blocked: true });
             }
         }
     }
@@ -288,9 +334,33 @@ async fn portal_rows(db: &Database, now: f64) -> Vec<(String, String, f64, i64, 
     .unwrap_or_default()
 }
 
+static SPEND: Mutex<Option<(Instant, Option<Vec<SpendAgg>>)>> = Mutex::new(None);
+static SPEND_FETCH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn cached_spend() -> Option<Option<Vec<SpendAgg>>> {
+    let guard = SPEND.lock().unwrap_or_else(|e| e.into_inner());
+    let (at, value) = guard.as_ref()?;
+    (at.elapsed() < SPEND_TTL).then(|| value.clone())
+}
+
 /// Tokens/requests for the current local day, grouped by api_key then resolved
 /// to an account. `None` = no spend database or query failure (unknown, not zero).
-async fn spend_today(pool: Option<&PgPool>, known: &HashSet<String>) -> Option<Vec<(String, i64, i64, i64, i64, f64)>> {
+/// Cached 5 s (and failures too): completed totals only move at request end,
+/// while live token progress comes from the portal rows on every poll.
+async fn spend_today(pool: Option<&PgPool>, known: &HashSet<String>) -> Option<Vec<SpendAgg>> {
+    if let Some(v) = cached_spend() {
+        return v;
+    }
+    let _guard = SPEND_FETCH.lock().await;
+    if let Some(v) = cached_spend() {
+        return v;
+    }
+    let fetched = spend_today_uncached(pool, known).await;
+    *SPEND.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), fetched.clone()));
+    fetched
+}
+
+async fn spend_today_uncached(pool: Option<&PgPool>, known: &HashSet<String>) -> Option<Vec<SpendAgg>> {
     let pool = pool?;
     let umap = crate::spend::key_user_map(pool).await;
     let tz = crate::spend::local_tz();
@@ -332,41 +402,53 @@ async fn spend_today(pool: Option<&PgPool>, known: &HashSet<String>) -> Option<V
     Some(out)
 }
 
-static BACKLOG: Mutex<Option<(Instant, Value)>> = Mutex::new(None);
+static BACKLOG: Mutex<Option<(Instant, Option<Value>)>> = Mutex::new(None);
+static BACKLOG_FETCH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn cached_backlog() -> Option<Option<Value>> {
+    let guard = BACKLOG.lock().unwrap_or_else(|e| e.into_inner());
+    let (at, value) = guard.as_ref()?;
+    let ttl = if value.is_some() { BACKLOG_OK_TTL } else { BACKLOG_FAIL_TTL };
+    (at.elapsed() < ttl).then(|| value.clone())
+}
 
 /// LiteLLM `/health/backlog` (docs/proxy/health): in-flight requests on the
-/// worker, plus admitted/queued/rejected counters. Cached 1 s; `None` when the
-/// gateway is unreachable or the endpoint is unavailable.
+/// worker, plus admitted/queued/rejected counters. Successes are cached 1 s,
+/// failures 5 s, and concurrent callers coalesce on one attempt, so an
+/// unreachable gateway cannot make every 2 s poll wait on a fresh 2 s timeout.
 async fn gateway_backlog() -> Option<Value> {
-    if let Some((at, v)) = BACKLOG.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        if at.elapsed() < BACKLOG_TTL {
-            return Some(v.clone());
-        }
+    if let Some(v) = cached_backlog() {
+        return v;
+    }
+    let _guard = BACKLOG_FETCH.lock().await;
+    if let Some(v) = cached_backlog() {
+        return v;
     }
     let key = std::env::var("LITELLM_MASTER_KEY").unwrap_or_default();
-    if key.is_empty() {
-        return None;
-    }
-    let base = crate::probes::litellm_url();
-    let r = crate::sidecars::http()
-        .get(format!("{base}/health/backlog"))
-        .timeout(Duration::from_secs(2))
-        .bearer_auth(key)
-        .send()
-        .await
-        .ok()?;
-    if !r.status().is_success() {
-        return None;
-    }
-    let d: Value = r.json().await.ok()?;
-    let out = json!({
-        "in_flight": d.get("in_flight_requests").and_then(Value::as_i64),
-        "admitted": d.get("admitted_requests").and_then(Value::as_i64),
-        "queued": d.get("queued_requests").and_then(Value::as_i64),
-        "rejected": d.get("rejected_requests").and_then(Value::as_i64),
-    });
-    *BACKLOG.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), out.clone()));
-    Some(out)
+    let fetched = if key.is_empty() {
+        None
+    } else {
+        let base = crate::probes::litellm_url();
+        match crate::sidecars::http()
+            .get(format!("{base}/health/backlog"))
+            .timeout(Duration::from_secs(2))
+            .bearer_auth(key)
+            .send()
+            .await
+        {
+            Ok(r) if r.status().is_success() => r.json::<Value>().await.ok().map(|d| {
+                json!({
+                    "in_flight": d.get("in_flight_requests").and_then(Value::as_i64),
+                    "admitted": d.get("admitted_requests").and_then(Value::as_i64),
+                    "queued": d.get("queued_requests").and_then(Value::as_i64),
+                    "rejected": d.get("rejected_requests").and_then(Value::as_i64),
+                })
+            }),
+            _ => None,
+        }
+    };
+    *BACKLOG.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), fetched.clone()));
+    fetched
 }
 
 /// Build the admin live-supervision payload. Admin-only at the route layer.
@@ -439,6 +521,7 @@ pub async fn admin_live(db: &Database, pool: Option<&PgPool>) -> Value {
                 "fullname": fullname,
                 "avatar_id": m.avatar_id,
                 "is_admin": m.is_admin,
+                "blocked": m.blocked,
                 "live": active,
                 "sessions": sessions,
                 "portal_sessions": a.portal_sessions,
@@ -533,6 +616,17 @@ mod tests {
     }
 
     #[test]
+    fn aliases_with_separators_match_the_longest_known_account() {
+        let k: HashSet<String> = ["jean-luc", "j_doe", "alice", "alice-bob"].into_iter().map(str::to_string).collect();
+        assert_eq!(account_from_alias_in(&k, "jean-luc-1700000000"), "jean-luc");
+        assert_eq!(account_from_alias_in(&k, "laptop-j_doe-1700"), "j_doe");
+        assert_eq!(account_from_alias_in(&k, "alice-bob-12"), "alice-bob", "longest wins over alice");
+        assert_eq!(account_from_alias_in(&k, "laptop-alice"), "alice");
+        assert_eq!(account_from_alias_in(&k, "jean-luc"), "jean-luc");
+        assert_eq!(account_from_alias_in(&k, "laptop-unknown"), "");
+    }
+
+    #[test]
     fn sessions_are_not_double_counted() {
         assert_eq!(occupied_sessions(2, 1), 2);
         assert_eq!(occupied_sessions(0, 3), 3);
@@ -594,6 +688,16 @@ mod tests {
             .execute(db.pool()).await.unwrap();
         let (meta, _) = account_meta(&db).await;
         assert!(!meta["dave"].is_admin, "stale directory admin ignored for a local account");
+        // Disabled and blocked local admins lose the badge too.
+        sqlx::query("INSERT INTO local_users (username, password_hash, fullname, is_admin, enabled, created_at) VALUES ('erin','x','Erin E',1,1,'2026-01-01')")
+            .execute(db.pool()).await.unwrap();
+        sqlx::query("INSERT INTO blocked_users (username, blocked_at) VALUES ('erin','2026-01-02')")
+            .execute(db.pool()).await.unwrap();
+        sqlx::query("INSERT INTO local_users (username, password_hash, fullname, is_admin, enabled, created_at) VALUES ('frank','x','Frank F',1,0,'2026-01-01')")
+            .execute(db.pool()).await.unwrap();
+        let (meta, _) = account_meta(&db).await;
+        assert!(meta["erin"].blocked && !meta["erin"].is_admin, "blocked admin loses the badge");
+        assert!(!meta["frank"].is_admin, "disabled local admin is not an active admin");
     }
 
     #[tokio::test]

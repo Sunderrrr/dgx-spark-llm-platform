@@ -156,7 +156,7 @@ logout. The security headers (`nosniff`, CSP, HSTS…) match Flask's.
 Not routable yet, and why:
 
 - **Admin views, ported but never compared**: the bench account is not an
-  admin, so `active_users` on `/api/home`, another account's ranking detail
+  admin, so `active_users` on `/system/stats` (the home live panel moved to `/api/admin/live`), another account's ranking detail
   and `export.csv` have only been checked to answer 404 to a non-admin.
   `quota_pct` on `/api/ranking` needs LiteLLM's `/user/list` and is `null` on
   the Rust side.

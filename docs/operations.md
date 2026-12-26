@@ -581,12 +581,20 @@ are contracts, not decoration:
   relaunch** — `tokens_predicted_total` went from 158 864 to 47 with the same pid
   (7 h 56, `NRestarts=0`): a KV cache reset gives the same signature. For an
   accounting figure, the reference is LiteLLM (`SUM(completion_tokens)`).
-- **The admin panel « qui utilise le modèle » carries AGES, far more than a flag.**
-  `live` lights up for everyone as soon as the engine works (three accounts
-  marked « en direct » with 11 h, 32 min and 4 min of gap, 2026-09-14), so the
-  panel returns `derniere_s` (age of the last activity) and `live` requires
-  activity of **less than 15 s** within a 30-minute window. The throughput shown
-  next to it is the engine's **GLOBAL** throughput — never a per-person one.
+- **The admin live-supervision card (`GET /api/admin/live`) carries AGES and
+  identities, far more than a flag.** It replaced the 30-minute badge list on
+  the home page (26/12/2026): per account it merges the `dgx_inflight`
+  callback (observed in-flight requests), portal `inflight_requests` (live
+  token estimate and decode clock, `max(callback, portal)` sessions — never the
+  sum, they see the same portal request), and today's `LiteLLM_SpendLogs`
+  (generated/prompt/cache tokens and requests, local day). Engine slots come
+  from `vllm_health()`; `/health/backlog` (LiteLLM docs `proxy/health`) adds
+  the gateway in-flight/queued/rejected counters. The card polls every 2 s and
+  is admin-only. The legacy `active_users` (ages, 30-minute window, `live`
+  under 15 s) stays on `/system/stats` only; `/api/home` no longer computes it.
+  The throughput is the engine's **GLOBAL** throughput — never a per-person
+  one; the per-account decode rate is an explicit estimate from the portal's
+  live token gauge, shown only after a real decode window.
 - **A request IN FLIGHT has NO identity in LiteLLM or the engine**: SpendLogs
   rows land at request END (44 minutes without a single write while two sessions
   worked), LiteLLM exposes no in-flight endpoint, and `requester_ip_address` is

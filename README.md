@@ -51,7 +51,9 @@ account). A Support assistant can act on your behalf.
   password settings you manage yourself.
 - **See what is happening** — a home dashboard with the running backends, live
   server state (throughput, sessions, TTFT) and your own token usage, plus a
-  spend leaderboard.
+  spend leaderboard. Admins also get a **live supervision** card on the home
+  page: who is using the DGX right now, sessions occupied per account, live
+  tokens and today's generated tokens per user, with avatars.
 
 ## How it works
 

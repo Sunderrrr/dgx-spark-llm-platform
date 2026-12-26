@@ -367,7 +367,12 @@ export function AdminLiveCard() {
                             <HStack gap={2} vAlign="center" wrap="wrap">
                               <Text weight="semibold" maxLines={1}>{u.fullname}</Text>
                               {u.is_admin && <Badge label={t("Admin")} variant="warning" />}
-                              {u.blocked && <Badge label={t("Bloqué")} variant="error" />}
+                              {u.blocked && (
+                                <HStack gap={1} vAlign="center">
+                                  <StatusDot variant="error" label={t("Bloqué")} />
+                                  <Text type="supporting" color="secondary">{t("Bloqué")}</Text>
+                                </HStack>
+                              )}
                               <HStack gap={1} vAlign="center">
                                 <StatusDot variant="success" isPulsing label={t("En cours")} />
                                 <Text type="supporting" color="secondary" hasTabularNumbers>
@@ -443,7 +448,12 @@ export function AdminLiveCard() {
                             <HStack gap={2} vAlign="center" wrap="wrap">
                               <Text weight="semibold" maxLines={1}>{u.fullname}</Text>
                               {u.is_admin && <Badge label={t("Admin")} variant="warning" />}
-                              {u.blocked && <Badge label={t("Bloqué")} variant="error" />}
+                              {u.blocked && (
+                                <HStack gap={1} vAlign="center">
+                                  <StatusDot variant="error" label={t("Bloqué")} />
+                                  <Text type="supporting" color="secondary">{t("Bloqué")}</Text>
+                                </HStack>
+                              )}
                               {u.live && <StatusDot variant="success" isPulsing label={t("En cours")} />}
                             </HStack>
                             <Text type="supporting" color="secondary" maxLines={1}>

@@ -21,7 +21,7 @@ import { Button } from "@astryxdesign/core/Button";
 import { Icon } from "@astryxdesign/core/Icon";
 import { Divider } from "@astryxdesign/core/Divider";
 import { ProgressBar } from "@astryxdesign/core/ProgressBar";
-import { SignalIcon, UsersIcon, ChartBarIcon, BoltIcon, ArrowPathIcon } from "@heroicons/react/24/outline";
+import { SignalIcon, UsersIcon, ChartBarIcon, BoltIcon } from "@heroicons/react/24/outline";
 import { getJSON } from "@/lib/api";
 import { useT, useLocale } from "@/lib/i18n";
 import { UserAvatar } from "@/lib/user-avatar";
@@ -218,14 +218,6 @@ export function AdminLiveCard() {
                 {t("Mis à jour à {time}").replace("{time}", updatedAt)}
               </Text>
             )}
-            <Button
-              label={t("Actualiser")}
-              variant="ghost"
-              size="sm"
-              isIconOnly
-              icon={<Icon icon={ArrowPathIcon} size="sm" />}
-              onClick={load}
-            />
           </HStack>
         </HStack>
 
@@ -254,7 +246,12 @@ export function AdminLiveCard() {
                     {busy}{total != null ? ` / ${total}` : ""}
                   </Text>
                   {total != null && total > 0 && (
-                    <ProgressBar label={t("Sessions moteur")} isLabelHidden value={Math.min(busy, total)} max={total} />
+                    <ProgressBar
+                      label={t("{n} session(s) occupée(s) sur {total}").replace("{n}", String(busy)).replace("{total}", String(total))}
+                      isLabelHidden
+                      value={Math.min(busy, total)}
+                      max={total}
+                    />
                   )}
                   <Text type="supporting" color="secondary" hasTabularNumbers>
                     {mh && mh.up === false

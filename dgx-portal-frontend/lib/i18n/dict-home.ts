@@ -197,7 +197,6 @@ export const dictHome: Record<string, string> = {
   "En direct": "Live",
   "Qui utilise le modèle, sessions occupées et tokens générés aujourd'hui.": "Who is using the model, occupied sessions and tokens generated today.",
   "Mis à jour à {time}": "Updated at {time}",
-  "Actualiser": "Refresh",
   "Actualisation impossible — dernières données connues.": "Refresh failed — showing the last known data.",
   "La supervision en direct est momentanément indisponible.": "Live supervision is temporarily unavailable.",
   "Chargement de la supervision…": "Loading supervision…",

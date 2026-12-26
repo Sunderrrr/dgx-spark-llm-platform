@@ -621,6 +621,8 @@ mod tests {
         assert_eq!(account_from_alias_in(&k, "jean-luc-1700000000"), "jean-luc");
         assert_eq!(account_from_alias_in(&k, "laptop-j_doe-1700"), "j_doe");
         assert_eq!(account_from_alias_in(&k, "alice-bob-12"), "alice-bob", "longest wins over alice");
+        let device: HashSet<String> = ["laptop", "jean-luc"].into_iter().map(str::to_string).collect();
+        assert_eq!(account_from_alias_in(&device, "laptop-jean-luc-1700"), "jean-luc", "longest wins over the first fragment");
         assert_eq!(account_from_alias_in(&k, "laptop-alice"), "alice");
         assert_eq!(account_from_alias_in(&k, "jean-luc"), "jean-luc");
         assert_eq!(account_from_alias_in(&k, "laptop-unknown"), "");

@@ -26,6 +26,17 @@ pub(crate) async fn admin_guard(state: &AppState, headers: &HeaderMap, path: &st
     }
 }
 
+/// GET /api/admin/live — the admin-only live supervision snapshot: who is
+/// using the engine now, sessions per account, live token estimates and the
+/// current local day's generated tokens. Polled every 2 s by the home card;
+/// unlike `/api/home`, it is not cached for 15 s.
+pub async fn api_admin_live(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(resp) = admin_guard(&state, &headers, "/api/admin/live").await {
+        return resp;
+    }
+    Json(crate::live_usage::admin_live(&state.db, state.spend.as_ref()).await).into_response()
+}
+
 fn utc_iso_now() -> String {
     chrono::Utc::now().naive_utc().format("%Y-%m-%dT%H:%M:%S%.6f").to_string()
 }

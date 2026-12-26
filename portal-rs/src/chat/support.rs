@@ -174,7 +174,7 @@ pub async fn support_chat(state: AppState, headers: HeaderMap, body: axum::body:
     let (tx, rx) = tokio::sync::mpsc::channel(256);
     let out = Out(tx);
     tokio::spawn(async move {
-        let rid = gauges::inflight_start(state.db.pool(), &turn.username).await;
+        let rid = gauges::inflight_start(state.db.pool(), &turn.username, &turn.model).await;
         run(&state, turn, &out).await;
         gauges::inflight_end(state.db.pool(), &rid).await;
     });

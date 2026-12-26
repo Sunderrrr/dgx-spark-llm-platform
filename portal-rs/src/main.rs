@@ -225,6 +225,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/oauth2-redirect", get(handlers::oauth_callback))
         .route("/admin/storage/migrate", post(handlers::admin_storage_migrate))
         .route("/api/admin/users", get(handlers::api_admin_users))
+        .route("/api/admin/live", get(handlers::api_admin_live))
         .route("/admin/users/:username/detail", get(handlers::admin_user_detail))
         .route("/admin/platform", get(handlers::admin_platform))
         .route("/admin/update/:id", post(handlers::admin_update_request))

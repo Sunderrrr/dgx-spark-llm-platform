@@ -30,11 +30,14 @@ async fn set_setting(pool: &SqlitePool, key: &str, value: &str) {
 }
 
 /// `_inflight_start`: the request's row, read by the admin panel and the decode gauge.
-pub async fn inflight_start(pool: &SqlitePool, username: &str) -> String {
+/// The model is part of the row so the admin live card can name what an active
+/// session is running without depending on the LiteLLM callback database.
+pub async fn inflight_start(pool: &SqlitePool, username: &str, model: &str) -> String {
     let mut b = [0u8; 8];
     let _ = getrandom::getrandom(&mut b);
     let rid = hex::encode(b);
-    let _ = sqlx::query("INSERT INTO inflight_requests (id, username, started_at) VALUES (?,?,?)").bind(&rid).bind(username).bind(now_s()).execute(pool).await;
+    let _ = sqlx::query("INSERT INTO inflight_requests (id, username, started_at, model) VALUES (?,?,?,?)")
+        .bind(&rid).bind(username).bind(now_s()).bind(model).execute(pool).await;
     rid
 }
 

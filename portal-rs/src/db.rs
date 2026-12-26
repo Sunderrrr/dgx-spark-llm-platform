@@ -68,6 +68,12 @@ pub struct Database {
 }
 
 impl Database {
+    /// Test-only constructor around an already migrated pool (live_usage tests).
+    #[cfg(test)]
+    pub(crate) fn from_pool(pool: SqlitePool) -> Self {
+        Database { pool }
+    }
+
     pub async fn new(database_url: &str) -> Result<Self> {
         // Ensure parent directory exists
         if let Some(path) = database_url.strip_prefix("sqlite:") {

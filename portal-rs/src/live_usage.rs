@@ -38,7 +38,7 @@ const PORTAL_STALE_S: f64 = 900.0;
 const CALLBACK_STALE_S: f64 = 7200.0;
 const BACKLOG_TTL: Duration = Duration::from_secs(1);
 
-type LocalRow = (String, Option<String>, Option<i64>, Option<i64>);
+type LocalRow = (String, Option<String>, Option<i64>, Option<i64>, Option<i64>);
 type CallbackRow = (Option<String>, Option<String>, Option<String>, Option<f64>);
 type SpendRow = (Option<String>, i64, i64, i64, i64, Option<String>, Option<String>, Option<f64>);
 
@@ -153,19 +153,23 @@ async fn account_meta(db: &Database) -> (HashMap<String, AccountMeta>, HashSet<S
     let mut meta: HashMap<String, AccountMeta> = HashMap::new();
 
     let locals: Vec<LocalRow> = sqlx::query_as(
-        "SELECT u.username, u.fullname, u.is_admin, g.is_admin FROM local_users u \
+        "SELECT u.username, u.fullname, u.is_admin, g.is_admin, u.enabled FROM local_users u \
          LEFT JOIN user_groups g ON g.name = u.group_name",
     )
     .fetch_all(db.pool())
     .await
     .unwrap_or_default();
-    for (u, fullname, is_admin, group_admin) in locals {
+    for (u, fullname, is_admin, group_admin, enabled) in locals {
+        // A local row is authoritative for the role (audit run-6): a stale
+        // user_sources.last_is_admin must not light the Admin badge, and a
+        // disabled account is not an active admin.
         meta.insert(
             u,
             AccountMeta {
                 fullname: fullname.unwrap_or_default(),
                 avatar_id: None,
-                is_admin: is_admin.unwrap_or(0) != 0 || group_admin.unwrap_or(0) != 0,
+                is_admin: enabled.unwrap_or(1) != 0
+                    && (is_admin.unwrap_or(0) != 0 || group_admin.unwrap_or(0) != 0),
             },
         );
     }
@@ -180,11 +184,10 @@ async fn account_meta(db: &Database) -> (HashMap<String, AccountMeta>, HashSet<S
         let is_admin = last_admin.unwrap_or(0) != 0 || u == owner;
         match meta.get_mut(&u) {
             Some(m) => {
+                // Local rows were inserted just above and stay authoritative;
+                // only a directory-only account takes last_is_admin.
                 if m.fullname.trim().is_empty() {
                     m.fullname = fullname;
-                }
-                if is_admin {
-                    m.is_admin = true;
                 }
             }
             None => {
@@ -566,6 +569,9 @@ mod tests {
             .execute(db.pool()).await.unwrap();
         sqlx::query("INSERT INTO user_sources (username, sources, fullname, last_is_admin) VALUES ('bob','ldap','Bob B',0)")
             .execute(db.pool()).await.unwrap();
+        // Stale directory flag on a local account must NOT make it admin.
+        sqlx::query("INSERT INTO user_sources (username, sources, fullname, last_is_admin) VALUES ('alice','ldap','Stale Alice',1)")
+            .execute(db.pool()).await.unwrap();
         sqlx::query("INSERT INTO user_sources (username, sources, fullname, last_is_admin) VALUES ('carol','ldap','Carol C',0)")
             .execute(db.pool()).await.unwrap();
         sqlx::query("INSERT INTO user_prefs (username, avatar_id) VALUES ('alice','claude')")
@@ -576,10 +582,18 @@ mod tests {
         assert!(known.contains("alice") && known.contains("bob") && known.contains("carol"));
         assert_eq!(meta["alice"].fullname, "Alice A");
         assert_eq!(meta["alice"].avatar_id.as_deref(), Some("claude"));
-        assert!(meta["alice"].is_admin, "group admin");
+        assert!(meta["alice"].is_admin, "group admin wins, not the stale directory flag");
+        assert_eq!(meta["alice"].fullname, "Alice A", "local fullname is authoritative");
         assert_eq!(meta["bob"].fullname, "Bob B");
         assert!(!meta["bob"].is_admin);
         assert!(meta["carol"].is_admin, "owner is always admin");
+        // A local row that is not admin keeps the badge off even with a stale flag.
+        sqlx::query("INSERT INTO local_users (username, password_hash, fullname, is_admin, enabled, created_at) VALUES ('dave','x','Dave D',0,1,'2026-01-01')")
+            .execute(db.pool()).await.unwrap();
+        sqlx::query("INSERT INTO user_sources (username, sources, fullname, last_is_admin) VALUES ('dave','ldap','Dave D',1)")
+            .execute(db.pool()).await.unwrap();
+        let (meta, _) = account_meta(&db).await;
+        assert!(!meta["dave"].is_admin, "stale directory admin ignored for a local account");
     }
 
     #[tokio::test]

@@ -161,7 +161,13 @@ _STREAMS_LOCK = threading.Lock()
 
 
 def _progress(key, alias, user_id, tokens, decode_since):
-    """Update the opened row with the live decode estimate."""
+    """Update the opened row with the live decode estimate.
+
+    A real request key only updates its own row: if the closing hook already
+    removed it, the late forced flush must NOT fall back to another concurrent
+    request of the same actor. The actor fallback is reserved for keyless
+    streams (empty key or the synthetic ``actor:`` lookup).
+    """
     conn = _open()
     try:
         if key:
@@ -171,6 +177,8 @@ def _progress(key, alias, user_id, tokens, decode_since):
             if cur.rowcount:
                 conn.commit()
                 return cur.rowcount
+            if not str(key).startswith('actor:'):
+                return 0
         if alias or user_id:
             cur = conn.execute(
                 'UPDATE inflight SET tokens=?, decode_since=COALESCE(decode_since, ?) '
@@ -365,7 +373,7 @@ def _flush_stream(state, force=False):
         due = force or st['last_write'] == 0.0 or now - st['last_write'] >= PROGRESS_STEP_S
         if not due:
             return
-        snapshot = (st['key'], st['alias'], st['user_id'], tokens, st['decode_since'])
+        snapshot = (st['lookup_key'], st['alias'], st['user_id'], tokens, st['decode_since'])
         st['last_write'] = now
     try:
         _progress(*snapshot)
@@ -432,12 +440,15 @@ class InflightActivity(CustomLogger):
         try:
             key, alias, user_id, model = _stream_identity(request_data, user_api_key_dict)
             if key or alias or user_id:
-                lock_key = key or ('actor:%s:%s' % (alias, user_id))
-                state = {'key': lock_key, 'alias': alias, 'user_id': user_id, 'model': model,
-                         'chars': 0, 'exact': 0, 'tokens': 0,
+                state = {'key': key, 'lookup_key': key, 'alias': alias, 'user_id': user_id,
+                         'model': model, 'chars': 0, 'exact': 0, 'tokens': 0,
                          'decode_since': None, 'last_write': 0.0}
+                if not state['key']:
+                    # Keyless streams of the same actor must not share in-memory
+                    # state; only the DB lookup is actor-based.
+                    state['key'] = 'stream:%s' % id(state)
                 with _STREAMS_LOCK:
-                    _STREAMS[lock_key] = state
+                    _STREAMS[state['key']] = state
         except Exception:
             state = None
         try:

@@ -240,15 +240,65 @@ class InflightActivityTest(unittest.TestCase):
         conn.close()
         self.assertEqual(tokens, 2)  # 7 chars / 4 -> ceil 2
 
-    def test_progress_falls_back_to_the_newest_row_of_the_actor(self):
+    def test_progress_falls_back_to_the_newest_row_of_the_actor_only_when_keyless(self):
         self.mod._record(_kwargs('c1', 'alice-1', 'alice'))
-        self.mod._progress('unknown-key', 'alice-1', 'alice', 42, 123.0)
+        # A real key that matches no row (e.g. already closed) must not touch
+        # another concurrent request of the same actor.
+        self.mod._progress('unknown-key', 'alice-1', 'alice', 99, 111.0)
+        conn = sqlite3.connect(self.path)
+        tokens, decode_since = conn.execute(
+            "SELECT tokens, decode_since FROM inflight WHERE request_key='c1'").fetchone()
+        conn.close()
+        self.assertEqual(tokens, 0)
+        self.assertIsNone(decode_since)
+        # A keyless stream (empty key) uses the newest row of the actor.
+        self.mod._progress('', 'alice-1', 'alice', 42, 123.0)
         conn = sqlite3.connect(self.path)
         tokens, decode_since = conn.execute(
             "SELECT tokens, decode_since FROM inflight WHERE request_key='c1'").fetchone()
         conn.close()
         self.assertEqual(tokens, 42)
         self.assertEqual(decode_since, 123.0)
+
+    def test_keyless_concurrent_streams_keep_separate_state(self):
+        import asyncio
+        from types import SimpleNamespace
+
+        self.mod._record(_kwargs('c1', 'alice-1', 'alice'))
+        self.mod._record(_kwargs('c2', 'alice-1', 'alice'))
+        gate = asyncio.Event()
+
+        async def source(tag):
+            await gate.wait()
+            yield {'choices': [{'delta': {'content': tag * 4}}]}
+
+        async def consume(tag):
+            hook = self.mod.InflightActivity()
+            out = []
+            async for chunk in hook.async_post_call_streaming_iterator_hook(
+                user_api_key_dict=SimpleNamespace(key_alias='alice-1', user_id='alice'),
+                response=source(tag),
+                request_data={'model': 'auto-model'},    # no litellm_call_id
+            ):
+                out.append(chunk)
+            return out
+
+        async def run():
+            tasks = [asyncio.create_task(consume('a')), asyncio.create_task(consume('b'))]
+            for _ in range(50):
+                await asyncio.sleep(0.01)
+                with self.mod._STREAMS_LOCK:
+                    if len(self.mod._STREAMS) == 2:
+                        break
+            with self.mod._STREAMS_LOCK:
+                self.assertEqual(len(self.mod._STREAMS), 2, 'keyless streams need distinct state entries')
+            gate.set()
+            out = await asyncio.gather(*tasks)
+            self.assertEqual(len(out), 2)
+            with self.mod._STREAMS_LOCK:
+                self.assertEqual(self.mod._STREAMS, {})
+
+        asyncio.run(run())
 
     def test_stream_hook_ignores_unrecorded_request(self):
         chunks = [{'choices': [{'delta': {'content': 'x'}}]}]

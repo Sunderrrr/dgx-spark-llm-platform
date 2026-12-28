@@ -96,13 +96,21 @@ def _open():
     # failed ALTER never fails the request.
     try:
         columns = {row[1] for row in conn.execute('PRAGMA table_info(inflight)')}
-        if 'tokens' not in columns:
-            conn.execute('ALTER TABLE inflight ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0')
-        if 'decode_since' not in columns:
-            conn.execute('ALTER TABLE inflight ADD COLUMN decode_since REAL')
-        conn.commit()
     except sqlite3.Error:
-        pass
+        columns = set()
+    for name, ddl in (
+        ('tokens', 'ALTER TABLE inflight ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0'),
+        ('decode_since', 'ALTER TABLE inflight ADD COLUMN decode_since REAL'),
+    ):
+        if name in columns:
+            continue
+        # Independent guards: a concurrent open losing the duplicate-column
+        # race on one column must not skip the other.
+        try:
+            conn.execute(ddl)
+            conn.commit()
+        except sqlite3.Error:
+            pass
     return conn
 
 
@@ -210,8 +218,15 @@ def _json_delta_stats(obj):
         value = usage.get('completion_tokens')
         if isinstance(value, (int, float)) and value > 0:
             completion = int(value)
-    if isinstance(obj.get('delta'), str):
-        chars += len(obj['delta'])
+    top_delta = obj.get('delta')
+    if isinstance(top_delta, str):
+        chars += len(top_delta)
+    elif isinstance(top_delta, dict):
+        # Anthropic-style content_block_delta: {delta: {text: "..."}}.
+        for field in ('text', 'content', 'thinking'):
+            value = top_delta.get(field)
+            if isinstance(value, str):
+                chars += len(value)
     choices = obj.get('choices')
     if isinstance(choices, list):
         for choice in choices:
@@ -248,6 +263,8 @@ def _text_chunk_stats(text):
     chars = 0
     completion = 0
     saw_data = False
+    parsed_any = False
+    unparsable = False
     for line in text.splitlines():
         line = line.strip()
         if not line.startswith('data:'):
@@ -259,11 +276,16 @@ def _text_chunk_stats(text):
         try:
             obj = json.loads(payload)
         except Exception:
+            unparsable = True
             continue
+        parsed_any = True
         c, t = _json_delta_stats(obj)
         chars += c
         completion = max(completion, t)
-    if not saw_data:
+    # A raw text chunk (no SSE framing), or an SSE chunk whose payload was split
+    # across chunk boundaries (nothing parsed yet): count the raw characters
+    # instead of silently returning zero. A DONE-only chunk counts nothing.
+    if not saw_data or (unparsable and not parsed_any):
         chars = len(text)
     return chars, completion
 
@@ -344,6 +366,10 @@ def _stream_identity(request_data, user_api_key_dict):
             key = str(getattr(rd.get('litellm_logging_obj'), 'litellm_call_id', '') or '')
         except Exception:
             key = ''
+    if not key:
+        # Mirror _identity: a row keyed by meta['user_api_key'] must be
+        # matchable by the streaming progress update too.
+        key = str(meta.get('user_api_key') or '')
     alias = ''
     user_id = ''
     try:

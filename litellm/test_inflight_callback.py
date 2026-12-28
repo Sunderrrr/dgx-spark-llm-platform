@@ -143,6 +143,54 @@ class InflightActivityTest(unittest.TestCase):
 
         return asyncio.run(run())
 
+    def test_partial_progress_schema_gains_the_missing_column(self):
+        conn = sqlite3.connect(self.path)
+        conn.execute('CREATE TABLE inflight (request_key TEXT PRIMARY KEY, alias TEXT, '
+                     'user_id TEXT, model TEXT, started_at REAL NOT NULL, '
+                     'tokens INTEGER NOT NULL DEFAULT 0)')
+        conn.commit()
+        conn.close()
+        self.mod._open().close()
+        conn = sqlite3.connect(self.path)
+        columns = {row[1] for row in conn.execute('PRAGMA table_info(inflight)')}
+        conn.close()
+        self.assertIn('decode_since', columns)
+
+    def test_unparsable_sse_chunk_counts_its_raw_characters(self):
+        partial = b'data: {"choices": [{"delta": {"content": "bonjour"'
+        chars, completion = self.mod._chunk_stats(partial)
+        self.assertEqual(chars, len(partial))
+        self.assertEqual(completion, 0)
+        # A DONE-only SSE frame is not content.
+        self.assertEqual(self.mod._chunk_stats(b'data: [DONE]\n\n'), (0, 0))
+        # A valid frame still uses the parsed delta, not the raw SSE wrapper.
+        chars, _ = self.mod._chunk_stats(b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n')
+        self.assertEqual(chars, 2)
+
+    def test_stream_identity_mirrors_the_user_api_key_fallback(self):
+        key, _, _, _ = self.mod._stream_identity({'metadata': {'user_api_key': 'keyhash'}}, None)
+        self.assertEqual(key, 'keyhash')
+        self.mod._record({
+            'litellm_params': {'metadata': {
+                'user_api_key': 'keyhash', 'user_api_key_alias': 'laptop-alice',
+                'user_api_key_user_id': 'alice',
+            }},
+            'model': 'auto-model',
+        })
+        self._consume(self.mod.InflightActivity(),
+                      [{'choices': [{'delta': {'content': 'abcd'}}]}],
+                      {'metadata': {'user_api_key': 'keyhash'}, 'model': 'auto-model'})
+        conn = sqlite3.connect(self.path)
+        tokens = conn.execute("SELECT tokens FROM inflight WHERE request_key='keyhash'").fetchone()[0]
+        conn.close()
+        self.assertEqual(tokens, 1)
+
+    def test_json_delta_stats_reads_anthropic_style_top_level_delta(self):
+        self.assertEqual(self.mod._json_delta_stats({
+            'type': 'content_block_delta',
+            'delta': {'type': 'text_delta', 'text': 'bonjour'},
+        }), (7, 0))
+
     def test_old_table_gains_progress_columns(self):
         conn = sqlite3.connect(self.path)
         conn.execute('CREATE TABLE inflight (request_key TEXT PRIMARY KEY, alias TEXT, '

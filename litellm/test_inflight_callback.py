@@ -168,7 +168,7 @@ class InflightActivityTest(unittest.TestCase):
         self.assertEqual(chars, 2)
 
     def test_stream_identity_mirrors_the_user_api_key_fallback(self):
-        call_key, fallback_key, _, _, _ = self.mod._stream_identity({'metadata': {'user_api_key': 'keyhash'}}, None)
+        call_key, fallback_key, _ = self.mod._stream_identity({'metadata': {'user_api_key': 'keyhash'}})
         self.assertEqual(call_key, '')
         self.assertEqual(fallback_key, 'keyhash')
         self.mod._record({
@@ -186,10 +186,9 @@ class InflightActivityTest(unittest.TestCase):
         conn.close()
         self.assertEqual(tokens, 1)
 
-    def test_fallback_key_keeps_actor_fallback_for_call_id_keyed_rows(self):
+    def test_fallback_key_never_touches_a_call_id_keyed_row(self):
         # Row opened with a call id (pre-call kwargs), stream only sees the
-        # shared user_api_key: keyed lookup misses, actor fallback finds the
-        # single open row.
+        # shared user_api_key: no actor fallback, so another row is never hit.
         self.mod._record(_kwargs('c1', 'alice-1', 'alice'))
         self._consume(self.mod.InflightActivity(),
                       [{'choices': [{'delta': {'content': 'abcd'}}]}],
@@ -197,14 +196,12 @@ class InflightActivityTest(unittest.TestCase):
         conn = sqlite3.connect(self.path)
         tokens = conn.execute("SELECT tokens FROM inflight WHERE request_key='c1'").fetchone()[0]
         conn.close()
-        self.assertEqual(tokens, 1)
+        self.assertEqual(tokens, 0)
 
-    def test_call_id_keyed_rows_never_use_actor_fallback(self):
-        # Concurrent rows for the actor: a late flush for a closed call id must
-        # not touch the other row.
+    def test_progress_only_updates_the_requested_key(self):
         self.mod._record(_kwargs('c1', 'alice-1', 'alice'))
         self.mod._record(_kwargs('c2', 'alice-1', 'alice'))
-        self.mod._progress('c1', 'alice-1', 'alice', 77, 123.0, allow_fallback=False)
+        self.assertEqual(self.mod._progress('c1', 77, 123.0), 1)
         conn = sqlite3.connect(self.path)
         tokens = conn.execute("SELECT tokens FROM inflight WHERE request_key='c2'").fetchone()[0]
         conn.close()
@@ -332,19 +329,19 @@ class InflightActivityTest(unittest.TestCase):
         # 'think ' (6) + 'hello' (5) + ' world' (6) = 17 chars -> ceil(17/4) = 5.
         self.assertEqual(tokens, 5)
 
-    def test_progress_falls_back_to_the_newest_row_of_the_actor_only_when_keyless(self):
+    def test_progress_updates_only_the_exact_row_key(self):
         self.mod._record(_kwargs('c1', 'alice-1', 'alice'))
-        # A real key that matches no row (e.g. already closed) must not touch
+        # A key that matches no row (e.g. already closed) must not touch
         # another concurrent request of the same actor.
-        self.mod._progress('unknown-key', 'alice-1', 'alice', 99, 111.0)
+        self.assertEqual(self.mod._progress('unknown-key', 99, 111.0), 0)
+        self.assertEqual(self.mod._progress('', 98, 110.0), 0)
         conn = sqlite3.connect(self.path)
         tokens, decode_since = conn.execute(
             "SELECT tokens, decode_since FROM inflight WHERE request_key='c1'").fetchone()
         conn.close()
         self.assertEqual(tokens, 0)
         self.assertIsNone(decode_since)
-        # A keyless stream (empty key) uses the newest row of the actor.
-        self.mod._progress('', 'alice-1', 'alice', 42, 123.0)
+        self.assertEqual(self.mod._progress('c1', 42, 123.0), 1)
         conn = sqlite3.connect(self.path)
         tokens, decode_since = conn.execute(
             "SELECT tokens, decode_since FROM inflight WHERE request_key='c1'").fetchone()
@@ -356,10 +353,8 @@ class InflightActivityTest(unittest.TestCase):
         # Simulates: a fallback-keyed stream's own row was already removed by
         # the closing hook; one concurrent row remains for the same actor.
         self.mod._record(_kwargs('other', 'alice-1', 'alice'))
-        state = {'key': 'stream:test', 'lookup_key': 'fallback-hash', 'resolved_key': '',
-                 'allow_fallback': True,
-                 'alias': 'alice-1', 'user_id': 'alice', 'model': 'auto-model',
-                 'chars': 16, 'exact': 0, 'tokens': 4,
+        state = {'key': 'stream:test', 'lookup_key': 'unknown-key',
+                 'model': 'auto-model', 'chars': 16, 'exact': 0, 'tokens': 4,
                  'decode_since': 123.0, 'last_write': 0.0}
         with self.mod._STREAMS_LOCK:
             self.mod._STREAMS[state['key']] = state
@@ -375,17 +370,15 @@ class InflightActivityTest(unittest.TestCase):
         self.assertEqual(tokens, 0)
         self.assertIsNone(decode_since)
 
-    def test_fallback_resolved_row_gets_the_forced_final_flush(self):
+    def test_keyed_row_gets_the_forced_final_flush(self):
         self.mod._record(_kwargs('c1', 'alice-1', 'alice'))
-        state = {'key': 'stream:test', 'lookup_key': 'fallback-hash', 'resolved_key': '',
-                 'allow_fallback': True, 'alias': 'alice-1', 'user_id': 'alice',
-                 'model': 'auto-model', 'chars': 16, 'exact': 0, 'tokens': 4,
+        state = {'key': 'c1', 'lookup_key': 'c1', 'model': 'auto-model',
+                 'chars': 16, 'exact': 0, 'tokens': 4,
                  'decode_since': 123.0, 'last_write': 0.0}
         with self.mod._STREAMS_LOCK:
             self.mod._STREAMS[state['key']] = state
         try:
             self.mod._flush_stream(state, force=False)
-            self.assertEqual(state['resolved_key'], 'c1')
             state['tokens'] = 9
             self.mod._flush_stream(state, force=True)
         finally:
@@ -394,7 +387,7 @@ class InflightActivityTest(unittest.TestCase):
         conn = sqlite3.connect(self.path)
         tokens = conn.execute("SELECT tokens FROM inflight WHERE request_key='c1'").fetchone()[0]
         conn.close()
-        self.assertEqual(tokens, 9, 'forced flush targets the resolved row key')
+        self.assertEqual(tokens, 9, 'forced flush still writes the exact row')
 
     def test_keyless_concurrent_streams_keep_separate_state(self):
         import asyncio
@@ -414,7 +407,8 @@ class InflightActivityTest(unittest.TestCase):
             async for chunk in hook.async_post_call_streaming_iterator_hook(
                 user_api_key_dict=SimpleNamespace(key_alias='alice-1', user_id='alice'),
                 response=source(tag),
-                request_data={'model': 'auto-model'},    # no litellm_call_id
+                request_data={'model': 'auto-model',
+                              'metadata': {'user_api_key': 'shared-hash'}},  # no call id
             ):
                 out.append(chunk)
             return out
@@ -433,8 +427,8 @@ class InflightActivityTest(unittest.TestCase):
             self.assertEqual(len(out), 2)
             with self.mod._STREAMS_LOCK:
                 self.assertEqual(self.mod._STREAMS, {})
-            # With two concurrent rows for the actor, the keyless fallback must
-            # not pick one and corrupt it.
+            # The shared fallback hash matches neither call-id row: no fallback
+            # means neither row can be corrupted.
             conn = sqlite3.connect(self.path)
             progress = conn.execute("SELECT tokens FROM inflight ORDER BY request_key").fetchall()
             conn.close()

@@ -172,45 +172,25 @@ _STREAMS = {}
 _STREAMS_LOCK = threading.Lock()
 
 
-def _progress(key, alias, user_id, tokens, decode_since, allow_fallback=False):
-    """Update the opened row with the live decode estimate.
+def _progress(key, tokens, decode_since):
+    """Update the exact row opened for this request with the decode estimate.
 
-    Returns the concrete ``request_key`` actually updated (or ``''``). A real
-    call-id key only updates its own row: if the closing hook already removed
-    it, a late flush must NOT fall back to another concurrent request of the
-    same actor. The actor fallback is reserved for streams that only carry the
-    shared fallback identity (``allow_fallback``), still requires exactly one
-    open row for that actor, and returns the resolved row key so later flushes
-    can target that row strictly even when the fallback is no longer allowed.
+    Only the request's own key is ever written: no actor/newest-row fallback, so
+    a late or concurrent flush can never overwrite another request's counters.
+    A missing key or an already-removed row is a silent no-op. Returns the
+    number of updated rows.
     """
+    if not key:
+        return 0
     conn = _open()
     try:
-        if key:
-            cur = conn.execute(
-                'UPDATE inflight SET tokens=?, decode_since=COALESCE(decode_since, ?) WHERE request_key=?',
-                (int(tokens), decode_since, key))
-            if cur.rowcount:
-                conn.commit()
-                return str(key)
-            if not allow_fallback and not str(key).startswith('actor:'):
-                return ''
-        if (allow_fallback or not key or str(key).startswith('actor:')) and (alias or user_id):
-            # Keyless stream: only safe when the actor has exactly ONE open row.
-            # With concurrent requests of the same actor, picking the newest
-            # would corrupt its live counters; skip instead.
-            rows = conn.execute(
-                "SELECT request_key FROM inflight WHERE alias=? AND COALESCE(user_id, '')=? "
-                "ORDER BY started_at DESC LIMIT 2",
-                (alias or '', user_id or '')).fetchall()
-            if len(rows) != 1:
-                return ''
-            row_key = rows[0][0]
-            cur = conn.execute(
-                'UPDATE inflight SET tokens=?, decode_since=COALESCE(decode_since, ?) WHERE request_key=?',
-                (int(tokens), decode_since, row_key))
-            conn.commit()
-            return str(row_key) if cur.rowcount else ''
-        return ''
+        cur = conn.execute(
+            'UPDATE inflight SET tokens=?, decode_since=COALESCE(decode_since, ?) WHERE request_key=?',
+            (int(tokens), decode_since, key))
+        conn.commit()
+        return cur.rowcount
+    except sqlite3.Error:
+        return 0
     finally:
         conn.close()
 
@@ -363,14 +343,14 @@ def _chunk_stats(chunk):
     return 0, 0
 
 
-def _stream_identity(request_data, user_api_key_dict):
-    """(call_key, fallback_key, alias, user_id, model) for a streamed request.
+def _stream_identity(request_data):
+    """(call_key, fallback_key, model) for a streamed request.
 
-    ``call_key`` comes only from litellm_call_id sources and matches the row
-    exactly. ``fallback_key`` (meta['user_api_key']) is the shared key some rows
-    were opened with; it is a lookup hint that must keep the actor fallback
-    available, because a row may have been keyed by a call id seen only in the
-    pre-call hook.
+    ``call_key`` comes from litellm_call_id sources and matches the row opened
+    by the pre-call hook exactly. ``fallback_key`` (meta['user_api_key']) is
+    used only when the row itself was opened under that shared key; it is never
+    used as an actor fallback, because that could overwrite a concurrent
+    request of the same account.
     """
     rd = request_data if hasattr(request_data, 'get') else {}
     raw_meta = rd.get('metadata')
@@ -382,22 +362,8 @@ def _stream_identity(request_data, user_api_key_dict):
         except Exception:
             call_key = ''
     fallback_key = str(meta.get('user_api_key') or '')
-    alias = ''
-    user_id = ''
-    try:
-        alias = str(getattr(user_api_key_dict, 'key_alias', '') or '')
-    except Exception:
-        pass
-    if not alias:
-        alias = str(meta.get('user_api_key_alias') or '')
-    try:
-        user_id = str(getattr(user_api_key_dict, 'user_id', '') or '')
-    except Exception:
-        pass
-    if not user_id:
-        user_id = str(meta.get('user_api_key_user_id') or meta.get('user_id') or '')
     model = str(rd.get('model') or meta.get('model') or '')
-    return call_key, fallback_key, alias, user_id, model
+    return call_key, fallback_key, model
 
 
 def _observe_stream_chunk(state, chunk):
@@ -432,25 +398,12 @@ def _flush_stream(state, force=False):
         due = force or st['last_write'] == 0.0 or now - st['last_write'] >= PROGRESS_STEP_S
         if not due:
             return
-        # Once a fallback flush resolved the concrete row key, target it
-        # strictly from then on. The end-of-stream forced flush may run after
-        # log_success_event removed the row: it must never fall back to another
-        # concurrent row of the same actor.
-        resolved = st['resolved_key']
-        snapshot = (resolved or st['lookup_key'], st['alias'], st['user_id'], tokens,
-                    st['decode_since'],
-                    st['allow_fallback'] and not force and not resolved)
+        snapshot = (st['lookup_key'], tokens, st['decode_since'])
         st['last_write'] = now
     try:
-        row_key = _progress(*snapshot)
+        _progress(*snapshot)
     except Exception as e:                            # noqa: BLE001 — never fatal
         print('dgx_inflight: progress: %s: %s' % (type(e).__name__, e), file=sys.stderr)
-        return
-    if row_key and not resolved:
-        with _STREAMS_LOCK:
-            current = _STREAMS.get(state['key'])
-            if current is not None:
-                current['resolved_key'] = row_key
 
 
 def _normalise_system(messages):
@@ -510,16 +463,15 @@ class InflightActivity(CustomLogger):
         """
         state = None
         try:
-            call_key, fallback_key, alias, user_id, model = _stream_identity(request_data, user_api_key_dict)
-            if call_key or fallback_key or alias or user_id:
-                state = {'key': call_key, 'lookup_key': call_key or fallback_key,
-                         'resolved_key': '', 'allow_fallback': not call_key,
-                         'alias': alias, 'user_id': user_id, 'model': model,
+            call_key, fallback_key, model = _stream_identity(request_data)
+            lookup_key = call_key or fallback_key
+            if lookup_key:
+                # A call id is unique per request; fallback keys are shared, so
+                # keyless streams always get a unique in-memory state entry.
+                state = {'key': call_key, 'lookup_key': lookup_key, 'model': model,
                          'chars': 0, 'exact': 0, 'tokens': 0,
                          'decode_since': None, 'last_write': 0.0}
                 if not state['key']:
-                    # Every keyless stream gets its own in-memory state; only the
-                    # DB lookup uses the shared fallback/actor identity.
                     state['key'] = 'stream:%s' % id(state)
                 with _STREAMS_LOCK:
                     _STREAMS[state['key']] = state

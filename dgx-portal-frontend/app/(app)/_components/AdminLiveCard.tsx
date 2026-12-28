@@ -64,6 +64,7 @@ type LiveUser = {
   prompt_today: number;
   cache_read_today: number;
   total_today: number;
+  avg_tps_today: number | null;
   requests_today: number;
   last_s: number | null;
 };
@@ -137,6 +138,19 @@ function modelSummary(models: string[]): string {
   if (models.length === 0) return "";
   if (models.length <= 2) return models.join(" · ");
   return `${models.slice(0, 2).join(" · ")} +${models.length - 2}`;
+}
+
+// A request can name a stale model group (`qwen4-…`) while the engine serves a
+// different model (LiteLLM routes every registered alias to the same engine);
+// the engine is the truth. Show what is served, and what the client asked for
+// when the two differ (`auto-model` is deliberately ignored).
+function activeModelLine(u: LiveUser, servedModel: string, t: (s: string) => string): string {
+  const served = servedModel.trim();
+  const requested = u.models.filter((m) => m && m !== served && m !== "auto-model");
+  const servedLabel = served ? t("servi : {m}").replace("{m}", served) : "";
+  const requestedLabel = requested.length > 0 ? t("demandé : {m}").replace("{m}", modelSummary(requested)) : "";
+  if (servedLabel && requestedLabel) return `${servedLabel} · ${requestedLabel}`;
+  return servedLabel || requestedLabel || t("modèle en cours d'identification");
 }
 
 export function AdminLiveCard() {
@@ -382,13 +396,13 @@ export function AdminLiveCard() {
                             </HStack>
                             <Text type="supporting" color="secondary" maxLines={1}>
                               {u.username !== u.fullname ? `@${u.username} · ` : ""}
-                              {modelSummary(u.models) || t("modèle en cours d'identification")}
+                              {activeModelLine(u, mh?.model ?? "", t)}
                             </Text>
                           </VStack>
                         </StackItem>
                         <HStack gap={4} vAlign="center" wrap="wrap">
                           <VStack gap={0} align="end">
-                            <Text type="supporting" color="secondary">{t("Tokens en cours")}</Text>
+                            <Text type="supporting" color="secondary">{t("Décodés en cours")}</Text>
                             <Text weight="semibold" hasTabularNumbers>
                               {u.live_tokens > 0 ? `≈ ${fmtInt(u.live_tokens, numLocale)}` : "—"}
                               {u.live_tps != null ? ` · ${fmtDecimal(u.live_tps, numLocale)} ${t("tok/s")}` : ""}
@@ -475,8 +489,14 @@ export function AdminLiveCard() {
                             <Text weight="semibold" hasTabularNumbers>{fmtInt(u.generated_today, numLocale)}</Text>
                           </VStack>
                           <VStack gap={0} align="end">
-                            <Text type="supporting" color="secondary">{t("Total")}</Text>
-                            <Text weight="semibold" hasTabularNumbers>{fmtInt(u.total_today, numLocale)}</Text>
+                            <Text type="supporting" color="secondary">{t("Entrée")}</Text>
+                            <Text weight="semibold" hasTabularNumbers>{fmtInt(u.prompt_today, numLocale)}</Text>
+                          </VStack>
+                          <VStack gap={0} align="end">
+                            <Text type="supporting" color="secondary">{t("Débit moy.")}</Text>
+                            <Text weight="semibold" hasTabularNumbers>
+                              {u.avg_tps_today != null ? `≈ ${fmtDecimal(u.avg_tps_today, numLocale)} ${t("tok/s")}` : "—"}
+                            </Text>
                           </VStack>
                           <VStack gap={0} align="end">
                             <Text type="supporting" color="secondary">{t("Requêtes")}</Text>

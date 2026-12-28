@@ -2,6 +2,29 @@
 
 ## [Unreleased]
 
+- **Supervision par utilisateur : tokens décodés en direct et modèle réellement
+  servi (28/12/2026)** : la carte admin de la page d’accueil individualise
+  désormais les tokens par compte, y compris pour les clients API hors portail.
+  - **Tokens décodés en cours** : le callback `dgx_inflight` observe les chunks
+    streamés (`async_post_call_streaming_iterator_hook`) et met à jour une
+    estimation par requête (contenu, raisonnement, tool-calls ; `≈` caractères/4,
+    comptage exact si le chunk final porte `usage.completion_tokens`), écrite au
+    plus d’une fois par seconde dans `inflight` (`tokens`, `decode_since`). La
+    carte affiche les tokens décodés et le débit par utilisateur ; le portail
+    reste le repli quand le callback n’a rien observé.
+  - **Tokens par utilisateur** : le classement du jour expose désormais
+    `Générés`, `Entrée`, `Débit moy.` (tokens générés / temps mural des requêtes,
+    incluant préfill et attente) et `Requêtes` ; la ligne active montre
+    `Décodés en cours` et `Générés aujourd’hui`.
+  - **Modèle affiché corrigé** : la carte montre le modèle **réellement servi**
+    par le moteur (`modelhealth.model`) et, seulement s’il diffère, le modèle
+    **demandé** par le client (`servi : … · demandé : …`) — un alias
+    `qwen4-…` routé vers le moteur qui sert un modèle Mistral n’est plus
+    présenté comme le modèle servi. `auto-model` n’est pas répété.
+  - Le callback reste best-effort : toute erreur d’observation est avalée, les
+    chunks sont rendus inchangés, et une base `inflight` à l’ancien schéma est
+    migrée à la volée (le portail tolère aussi l’ancien schéma).
+
 - **Supervision des utilisateurs en direct (26/12/2026)** : les admins disposent
   sur la page d’accueil d’une carte « Supervision DGX en direct » (visible et
   interrogée uniquement pour eux), rafraîchie toutes les 2 s.
@@ -1451,7 +1474,6 @@ dans l'interface : onglet OCR → dialogue → « nougat » → results filtrés
 | Image / Vidéo | **aucun catalogue** : ce sont des checkpoints ComfyUI | ❌ il faudrait un téléchargeur vers `ComfyUI/models/…` par sous-dossier |
 | Décisions | modèle fixe (`clef-q4km`) | ❌ aucun catalogue |
 
-
 ## 2026-11-17 — chercher, préremplir et télécharger un modèle depuis l'admin
 
 Dans Admin → Modèles → « Ajouter un modèle », le formulaire s'ouvre désormais sur
@@ -1817,7 +1839,6 @@ niveau du serveur, pas du client :
 l'analyseur d'arguments du runner le couperait en deux. « say ok » rend « ok » en
 2 jetons, et la vision continue de répondre (« Un cercle rouge. »). Un client qui
 veut la réflexion la redemande par requête.
-
 
 ## 2026-10-30 — documentation et captures à jour
 

@@ -358,12 +358,15 @@ not exposed via the API."
 Admins see an additional **live supervision** card on the Home page, refreshed
 every 2 s: engine sessions (busy/total slots and oldest session), gateway
 in-flight/queued/rejected counters from LiteLLM `/health/backlog`, the accounts
-using the model right now (avatar, full name, admin badge, occupied sessions,
-model, live tokens and decode rate), and today's generated-token ranking
-(generated, total, requests, cache reads) from LiteLLM spend logs. Missing
-sources are reported as unavailable, never as "nobody is working". The data
-comes from the admin-only `GET /api/admin/live` endpoint, outside the 15 s
-home cache.
+using the model right now (avatar, full name, admin or blocked status, occupied
+sessions, **served model** — with the requested model shown separately when it
+differs —, **decoded tokens in progress** and decode rate), and today's ranking
+by **generated tokens, input tokens, average rate and requests**, plus cache
+reads in the summary. The served model comes from the engine (the truth), so a
+client requesting a stale alias such as `qwen4-…` while the engine serves a
+Mistral model is shown as `served: … · requested: qwen4-…`. Missing sources are
+reported as unavailable, never as "nobody is working". The data comes from the
+admin-only `GET /api/admin/live` endpoint, outside the 15 s home cache.
 
 The **live throughput** is what the engine produces RIGHT NOW: engine counters
 for llama.cpp/vLLM, and for TabbyAPI (no `/metrics`) the rate of the ongoing

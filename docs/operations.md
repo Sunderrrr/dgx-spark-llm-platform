@@ -581,20 +581,37 @@ are contracts, not decoration:
   relaunch** — `tokens_predicted_total` went from 158 864 to 47 with the same pid
   (7 h 56, `NRestarts=0`): a KV cache reset gives the same signature. For an
   accounting figure, the reference is LiteLLM (`SUM(completion_tokens)`).
-- **The admin live-supervision card (`GET /api/admin/live`) carries AGES and
-  identities, far more than a flag.** It replaced the 30-minute badge list on
-  the home page (26/12/2026): per account it merges the `dgx_inflight`
-  callback (observed in-flight requests), portal `inflight_requests` (live
-  token estimate and decode clock, `max(callback, portal)` sessions — never the
-  sum, they see the same portal request), and today's `LiteLLM_SpendLogs`
-  (generated/prompt/cache tokens and requests, local day). Engine slots come
-  from `vllm_health()`; `/health/backlog` (LiteLLM docs `proxy/health`) adds
-  the gateway in-flight/queued/rejected counters. The card polls every 2 s and
-  is admin-only. The legacy `active_users` (ages, 30-minute window, `live`
-  under 15 s) stays on `/system/stats` only; `/api/home` no longer computes it.
-  The throughput is the engine's **GLOBAL** throughput — never a per-person
-  one; the per-account decode rate is an explicit estimate from the portal's
-  live token gauge, shown only after a real decode window.
+- **The admin live-supervision card (`GET /api/admin/live`) carries AGES,
+  identities and per-user token counts.** It replaced the 30-minute badge list
+  on the home page (26/12/2026): per account it merges the `dgx_inflight`
+  callback (observed in-flight requests, now with live decoded-token progress),
+  portal `inflight_requests` (live token estimate and decode clock, fallback),
+  and today's `LiteLLM_SpendLogs` (generated/input/cache tokens, requests, wall
+  time, local day; cached 5 s). `max(callback, portal)` sessions — never the
+  sum, they see the same portal request; the callback estimate wins for live
+  decoded tokens, the portal gauge is the fallback. Engine slots come from
+  `vllm_health()`; `/health/backlog` (LiteLLM docs `proxy/health`) adds the
+  gateway in-flight/queued/rejected counters. The card polls every 2 s and is
+  admin-only. The legacy `active_users` (ages, 30-minute window, `live` under
+  15 s) stays on `/system/stats` only; `/api/home` no longer computes it.
+- **Per-user decoded tokens come from the callback's streaming iterator hook**
+  (28/12/2026): `async_post_call_streaming_iterator_hook` observes each streamed
+  chunk (content, reasoning, tool-call arguments) and estimates decoded tokens
+  as `ceil(chars / 4)` — the proxy exposes no token ids — with an exact count
+  when a final `usage` chunk carries `completion_tokens`. It writes
+  `inflight.tokens`/`decode_since` at most once per second, yields chunks
+  unchanged and swallows every observation error. Overriding that hook takes
+  the proxy off its no-override streaming fast path; verify streaming/TTFT
+  after a LiteLLM restart. Non-streaming requests show no live estimate until
+  they finish (SpendLogs is then exact). The completed reference remains
+  `SUM(completion_tokens)` in SpendLogs; the per-user `Débit moy.` divides
+  generated tokens by the wall time of finished requests (prefill and queueing
+  included — an approximate supervision figure, not the engine decode speed).
+- **The served model is the engine's, not the requested alias.** All registered
+  model groups point at the same engine; a client can request a stale group
+  (e.g. `qwen4-…`) while a different model is loaded. The card displays
+  `modelhealth.model` (engine truth) and adds `requested: …` only when the
+  callback/portal's requested models differ (`auto-model` ignored).
 - **A request IN FLIGHT has NO identity in LiteLLM or the engine**: SpendLogs
   rows land at request END (44 minutes without a single write while two sessions
   worked), LiteLLM exposes no in-flight endpoint, and `requester_ip_address` is

@@ -356,7 +356,8 @@ class InflightActivityTest(unittest.TestCase):
         # Simulates: a fallback-keyed stream's own row was already removed by
         # the closing hook; one concurrent row remains for the same actor.
         self.mod._record(_kwargs('other', 'alice-1', 'alice'))
-        state = {'key': 'stream:test', 'lookup_key': 'fallback-hash', 'allow_fallback': True,
+        state = {'key': 'stream:test', 'lookup_key': 'fallback-hash', 'resolved_key': '',
+                 'allow_fallback': True,
                  'alias': 'alice-1', 'user_id': 'alice', 'model': 'auto-model',
                  'chars': 16, 'exact': 0, 'tokens': 4,
                  'decode_since': 123.0, 'last_write': 0.0}
@@ -373,6 +374,27 @@ class InflightActivityTest(unittest.TestCase):
         conn.close()
         self.assertEqual(tokens, 0)
         self.assertIsNone(decode_since)
+
+    def test_fallback_resolved_row_gets_the_forced_final_flush(self):
+        self.mod._record(_kwargs('c1', 'alice-1', 'alice'))
+        state = {'key': 'stream:test', 'lookup_key': 'fallback-hash', 'resolved_key': '',
+                 'allow_fallback': True, 'alias': 'alice-1', 'user_id': 'alice',
+                 'model': 'auto-model', 'chars': 16, 'exact': 0, 'tokens': 4,
+                 'decode_since': 123.0, 'last_write': 0.0}
+        with self.mod._STREAMS_LOCK:
+            self.mod._STREAMS[state['key']] = state
+        try:
+            self.mod._flush_stream(state, force=False)
+            self.assertEqual(state['resolved_key'], 'c1')
+            state['tokens'] = 9
+            self.mod._flush_stream(state, force=True)
+        finally:
+            with self.mod._STREAMS_LOCK:
+                self.mod._STREAMS.pop(state['key'], None)
+        conn = sqlite3.connect(self.path)
+        tokens = conn.execute("SELECT tokens FROM inflight WHERE request_key='c1'").fetchone()[0]
+        conn.close()
+        self.assertEqual(tokens, 9, 'forced flush targets the resolved row key')
 
     def test_keyless_concurrent_streams_keep_separate_state(self):
         import asyncio

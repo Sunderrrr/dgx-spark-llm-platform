@@ -352,6 +352,28 @@ class InflightActivityTest(unittest.TestCase):
         self.assertEqual(tokens, 42)
         self.assertEqual(decode_since, 123.0)
 
+    def test_forced_flush_never_uses_actor_fallback_on_another_row(self):
+        # Simulates: a fallback-keyed stream's own row was already removed by
+        # the closing hook; one concurrent row remains for the same actor.
+        self.mod._record(_kwargs('other', 'alice-1', 'alice'))
+        state = {'key': 'stream:test', 'lookup_key': 'fallback-hash', 'allow_fallback': True,
+                 'alias': 'alice-1', 'user_id': 'alice', 'model': 'auto-model',
+                 'chars': 16, 'exact': 0, 'tokens': 4,
+                 'decode_since': 123.0, 'last_write': 0.0}
+        with self.mod._STREAMS_LOCK:
+            self.mod._STREAMS[state['key']] = state
+        try:
+            self.mod._flush_stream(state, force=True)
+        finally:
+            with self.mod._STREAMS_LOCK:
+                self.mod._STREAMS.pop(state['key'], None)
+        conn = sqlite3.connect(self.path)
+        tokens, decode_since = conn.execute(
+            "SELECT tokens, decode_since FROM inflight WHERE request_key='other'").fetchone()
+        conn.close()
+        self.assertEqual(tokens, 0)
+        self.assertIsNone(decode_since)
+
     def test_keyless_concurrent_streams_keep_separate_state(self):
         import asyncio
         from types import SimpleNamespace

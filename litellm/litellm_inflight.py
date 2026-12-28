@@ -429,7 +429,11 @@ def _flush_stream(state, force=False):
         due = force or st['last_write'] == 0.0 or now - st['last_write'] >= PROGRESS_STEP_S
         if not due:
             return
-        snapshot = (st['lookup_key'], st['alias'], st['user_id'], tokens, st['decode_since'], st['allow_fallback'])
+        # The end-of-stream forced flush may run after log_success_event already
+        # removed this request's row: never let its actor fallback hit another
+        # concurrent row of the same actor.
+        snapshot = (st['lookup_key'], st['alias'], st['user_id'], tokens, st['decode_since'],
+                    st['allow_fallback'] and not force)
         st['last_write'] = now
     try:
         _progress(*snapshot)

@@ -43,9 +43,23 @@ const CALLBACK_OK_TTL: Duration = Duration::from_secs(1);
 const CALLBACK_FAIL_TTL: Duration = Duration::from_secs(5);
 
 type LocalRow = (String, Option<String>, Option<i64>, Option<i64>, Option<i64>);
-type CallbackRow = (Option<String>, Option<String>, Option<String>, Option<f64>);
-type SpendRow = (Option<String>, i64, i64, i64, i64, Option<String>, Option<String>, Option<f64>);
-type SpendAgg = (String, i64, i64, i64, i64, f64);
+/// Callback row: (account, model, started_at, estimated decoded tokens, decode clock).
+type CallbackAgg = (String, String, f64, i64, Option<f64>);
+type CallbackLiveRow = (Option<String>, Option<String>, Option<String>, Option<f64>, i64, Option<f64>);
+type CallbackBasicRow = (Option<String>, Option<String>, Option<String>, Option<f64>);
+/// SpendLogs row: (api_key, requests, prompt, completion, cache, wall seconds, user, alias, age).
+type SpendRow = (Option<String>, i64, i64, i64, i64, f64, Option<String>, Option<String>, Option<f64>);
+
+#[derive(Default, Clone)]
+struct SpendTotals {
+    requests: i64,
+    prompt: i64,
+    generated: i64,
+    cache: i64,
+    wall_s: f64,
+    last_s: Option<f64>,
+}
+type SpendMap = HashMap<String, SpendTotals>;
 
 fn now_s() -> f64 {
     crate::clock::now_s()
@@ -69,11 +83,14 @@ struct UserAgg {
     portal_decode_min: Option<f64>,
     portal_models: BTreeSet<String>,
     callback_sessions: i64,
+    callback_tokens: i64,
     callback_started_min: Option<f64>,
+    callback_decode_min: Option<f64>,
     callback_models: BTreeSet<String>,
     generated_today: i64,
     prompt_today: i64,
     cache_today: i64,
+    wall_seconds_today: f64,
     requests_today: i64,
     last_completed_s: Option<f64>,
 }
@@ -136,6 +153,30 @@ fn live_tps(tokens: i64, decode_min: Option<f64>, now: f64) -> Option<f64> {
         return None;
     }
     Some(((tokens as f64 / elapsed) * 10.0).round() / 10.0)
+}
+
+/// Pick the live decoded-token source: the streaming callback sees external
+/// API clients, the portal gauge is the fallback when the callback has not
+/// observed a token yet. Never sum them (a portal request appears in both). Pure.
+fn decoded_progress(
+    callback_tokens: i64,
+    callback_decode: Option<f64>,
+    portal_tokens: i64,
+    portal_decode: Option<f64>,
+    now: f64,
+) -> (i64, Option<f64>) {
+    if callback_tokens > 0 {
+        (callback_tokens, live_tps(callback_tokens, callback_decode, now))
+    } else {
+        (portal_tokens, live_tps(portal_tokens, portal_decode, now))
+    }
+}
+
+/// Average completed generation rate today: generated tokens over the wall
+/// time of the finished requests. It includes prefill and queueing, so it is an
+/// approximate supervision figure (`≈`), not the engine's decode speed. Pure.
+fn avg_tps(generated: i64, wall_s: f64) -> Option<f64> {
+    (generated > 0 && wall_s > 0.5).then(|| ((generated as f64 / wall_s) * 10.0).round() / 10.0)
 }
 
 /// Age of the oldest observed active session. Pure.
@@ -272,10 +313,10 @@ async fn account_meta(db: &Database) -> (HashMap<String, AccountMeta>, HashSet<S
     (meta, known)
 }
 
-static CALLBACK: Mutex<Option<(Instant, Option<Vec<(String, String, f64)>>)>> = Mutex::new(None);
+static CALLBACK: Mutex<Option<(Instant, Option<Vec<CallbackAgg>>)>> = Mutex::new(None);
 static CALLBACK_FETCH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-fn cached_callback() -> Option<Option<Vec<(String, String, f64)>>> {
+fn cached_callback() -> Option<Option<Vec<CallbackAgg>>> {
     let guard = CALLBACK.lock().unwrap_or_else(|e| e.into_inner());
     let (at, value) = guard.as_ref()?;
     let ttl = if value.is_some() { CALLBACK_OK_TTL } else { CALLBACK_FAIL_TTL };
@@ -287,7 +328,7 @@ fn cached_callback() -> Option<Option<Vec<(String, String, f64)>>> {
 /// it was read and nobody is in flight. Cached 1 s (failures 5 s) and coalesced:
 /// opening a fresh SQLite connection on every 2 s poll was both wasteful and
 /// exposed to the writer's lock.
-async fn callback_rows(known: &HashSet<String>) -> Option<Vec<(String, String, f64)>> {
+async fn callback_rows(known: &HashSet<String>) -> Option<Vec<CallbackAgg>> {
     if let Some(v) = cached_callback() {
         return v;
     }
@@ -302,7 +343,9 @@ async fn callback_rows(known: &HashSet<String>) -> Option<Vec<(String, String, f
 }
 
 /// Same read, explicit path, so tests can point at a throwaway SQLite file.
-async fn callback_rows_at(path: &str, known: &HashSet<String>) -> Option<Vec<(String, String, f64)>> {
+/// The live-progress columns are optional: a database written by a callback
+/// that has not been restarted yet still yields sessions (tokens 0).
+async fn callback_rows_at(path: &str, known: &HashSet<String>) -> Option<Vec<CallbackAgg>> {
     let mut conn = SqliteConnectOptions::new()
         .filename(&path)
         .read_only(true)
@@ -310,15 +353,34 @@ async fn callback_rows_at(path: &str, known: &HashSet<String>) -> Option<Vec<(St
         .connect()
         .await
         .ok()?;
-    let rows: Result<Vec<CallbackRow>, _> =
-        sqlx::query_as("SELECT alias, CAST(user_id AS TEXT), model, CAST(started_at AS REAL) FROM inflight")
+    let live: Result<Vec<CallbackLiveRow>, _> = sqlx::query_as(
+        "SELECT alias, CAST(user_id AS TEXT), model, CAST(started_at AS REAL), \
+         COALESCE(tokens, 0), CAST(decode_since AS REAL) FROM inflight",
+    )
+    .fetch_all(&mut conn)
+    .await;
+    let rows: Vec<CallbackLiveRow> = match live {
+        Ok(rows) => rows,
+        Err(_) => {
+            let basic: Option<Vec<CallbackBasicRow>> = sqlx::query_as(
+                "SELECT alias, CAST(user_id AS TEXT), model, CAST(started_at AS REAL) FROM inflight",
+            )
             .fetch_all(&mut conn)
-            .await;
+            .await
+            .ok();
+            match basic {
+                Some(rows) => rows.into_iter().map(|(a, u, m, s)| (a, u, m, s, 0, None)).collect(),
+                None => {
+                    let _ = conn.close().await;
+                    return None;
+                }
+            }
+        }
+    };
     let _ = conn.close().await;
-    let rows = rows.ok()?;
     let now = now_s();
     let mut out = Vec::new();
-    for (alias, user_id, model, started_at) in rows {
+    for (alias, user_id, model, started_at, tokens, decode_since) in rows {
         let Some(started) = started_at else { continue };
         if now - started > CALLBACK_STALE_S {
             continue;
@@ -340,7 +402,7 @@ async fn callback_rows_at(path: &str, known: &HashSet<String>) -> Option<Vec<(St
         if account.is_empty() {
             continue;
         }
-        out.push((account, model.unwrap_or_default(), started));
+        out.push((account, model.unwrap_or_default(), started, tokens.max(0), decode_since));
     }
     Some(out)
 }
@@ -357,10 +419,10 @@ async fn portal_rows(db: &Database, now: f64) -> Vec<(String, String, f64, i64, 
     .unwrap_or_default()
 }
 
-static SPEND: Mutex<Option<(Instant, Option<Vec<SpendAgg>>)>> = Mutex::new(None);
+static SPEND: Mutex<Option<(Instant, Option<SpendMap>)>> = Mutex::new(None);
 static SPEND_FETCH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-fn cached_spend() -> Option<Option<Vec<SpendAgg>>> {
+fn cached_spend() -> Option<Option<SpendMap>> {
     let guard = SPEND.lock().unwrap_or_else(|e| e.into_inner());
     let (at, value) = guard.as_ref()?;
     (at.elapsed() < SPEND_TTL).then(|| value.clone())
@@ -370,7 +432,7 @@ fn cached_spend() -> Option<Option<Vec<SpendAgg>>> {
 /// to an account. `None` = no spend database or query failure (unknown, not zero).
 /// Cached 5 s (and failures too): completed totals only move at request end,
 /// while live token progress comes from the portal rows on every poll.
-async fn spend_today(pool: Option<&PgPool>, known: &HashSet<String>) -> Option<Vec<SpendAgg>> {
+async fn spend_today(pool: Option<&PgPool>, known: &HashSet<String>) -> Option<SpendMap> {
     if let Some(v) = cached_spend() {
         return v;
     }
@@ -383,7 +445,7 @@ async fn spend_today(pool: Option<&PgPool>, known: &HashSet<String>) -> Option<V
     fetched
 }
 
-async fn spend_today_uncached(pool: Option<&PgPool>, known: &HashSet<String>) -> Option<Vec<SpendAgg>> {
+async fn spend_today_uncached(pool: Option<&PgPool>, known: &HashSet<String>) -> Option<SpendMap> {
     let pool = pool?;
     let umap = crate::spend::key_user_map(pool).await;
     let tz = crate::spend::local_tz();
@@ -399,6 +461,7 @@ async fn spend_today_uncached(pool: Option<&PgPool>, known: &HashSet<String>) ->
                 COALESCE(SUM(COALESCE(prompt_tokens,0)),0)::bigint, \
                 COALESCE(SUM(COALESCE(completion_tokens,0)),0)::bigint, \
                 COALESCE(SUM({cache_expr}),0)::bigint, \
+                COALESCE(SUM(GREATEST(EXTRACT(EPOCH FROM (COALESCE(\"endTime\", \"startTime\") - \"startTime\")), 0)),0)::float8, \
                 COALESCE(MAX(\"user\"), ''), COALESCE(MAX(metadata->>'user_api_key_alias'), ''), \
                 EXTRACT(EPOCH FROM ((now() AT TIME ZONE 'UTC') - MAX(COALESCE(\"endTime\", \"startTime\"))))::float8 \
          FROM \"LiteLLM_SpendLogs\" \
@@ -408,8 +471,8 @@ async fn spend_today_uncached(pool: Option<&PgPool>, known: &HashSet<String>) ->
     );
     let rows: Vec<SpendRow> =
         sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(tz).fetch_all(pool).await.ok()?;
-    let mut out = Vec::new();
-    for (api_key, requests, prompt, completion, cache, user_col, alias, age) in rows {
+    let mut out: SpendMap = HashMap::new();
+    for (api_key, requests, prompt, completion, cache, wall_s, user_col, alias, age) in rows {
         let key = api_key.unwrap_or_default();
         let Some(account) = resolve_spend_actor(
             known,
@@ -420,7 +483,15 @@ async fn spend_today_uncached(pool: Option<&PgPool>, known: &HashSet<String>) ->
         ) else {
             continue;
         };
-        out.push((account, requests, prompt, completion, cache, age.unwrap_or(0.0).max(0.0)));
+        let totals = out.entry(account).or_default();
+        totals.requests += requests;
+        totals.prompt += prompt;
+        totals.generated += completion;
+        totals.cache += cache;
+        totals.wall_s += wall_s.max(0.0);
+        if let Some(age) = age {
+            push_min(&mut totals.last_s, age.max(0.0));
+        }
     }
     Some(out)
 }
@@ -501,22 +572,29 @@ pub async fn admin_live(db: &Database, pool: Option<&PgPool>) -> Value {
         }
     }
     let callback_available = callback.is_some();
-    for (u, model, started) in callback.unwrap_or_default() {
+    for (u, model, started, tokens, decode_since) in callback.unwrap_or_default() {
         let a = agg.entry(u).or_default();
         a.callback_sessions += 1;
+        a.callback_tokens += tokens;
         push_min(&mut a.callback_started_min, started);
+        if let Some(d) = decode_since {
+            push_min(&mut a.callback_decode_min, d);
+        }
         if !model.trim().is_empty() {
             a.callback_models.insert(model);
         }
     }
     let spend_available = spend.is_some();
-    for (u, requests, prompt, completion, cache, age) in spend.unwrap_or_default() {
+    for (u, s) in spend.unwrap_or_default() {
         let a = agg.entry(u).or_default();
-        a.requests_today += requests;
-        a.prompt_today += prompt;
-        a.generated_today += completion;
-        a.cache_today += cache;
-        push_min(&mut a.last_completed_s, age);
+        a.requests_today += s.requests;
+        a.prompt_today += s.prompt;
+        a.generated_today += s.generated;
+        a.cache_today += s.cache;
+        a.wall_seconds_today += s.wall_s;
+        if let Some(last) = s.last_s {
+            push_min(&mut a.last_completed_s, last);
+        }
     }
 
     let mut users: Vec<Value> = agg
@@ -539,6 +617,16 @@ pub async fn admin_live(db: &Database, pool: Option<&PgPool>) -> Value {
             let mut models: Vec<String> = a.callback_models.union(&a.portal_models).cloned().collect();
             models.sort();
             let last_s = if active { Some(0.0) } else { a.last_completed_s.map(|s| s.max(0.0)) };
+            // Live decode estimate: the streaming callback sees external API
+            // clients too; the portal gauge is the fallback when the callback
+            // has not observed a token yet.
+            let (live_tokens, live_tps_value) = decoded_progress(
+                a.callback_tokens,
+                a.callback_decode_min,
+                a.portal_tokens,
+                a.portal_decode_min,
+                now,
+            );
             Some(json!({
                 "username": username,
                 "fullname": fullname,
@@ -551,12 +639,13 @@ pub async fn admin_live(db: &Database, pool: Option<&PgPool>) -> Value {
                 "gateway_sessions": a.callback_sessions,
                 "since_s": since,
                 "models": models,
-                "live_tokens": a.portal_tokens,
-                "live_tps": live_tps(a.portal_tokens, a.portal_decode_min, now),
+                "live_tokens": live_tokens,
+                "live_tps": live_tps_value,
                 "generated_today": a.generated_today,
                 "prompt_today": a.prompt_today,
                 "cache_read_today": a.cache_today,
                 "total_today": a.prompt_today + a.generated_today,
+                "avg_tps_today": avg_tps(a.generated_today, a.wall_seconds_today),
                 "requests_today": a.requests_today,
                 "last_s": last_s,
             }))
@@ -669,6 +758,24 @@ mod tests {
         assert_eq!(since_s(None, now), None);
     }
 
+    #[tokio::test]
+    async fn callback_rows_tolerate_an_old_schema_without_progress_columns() {
+        let path = std::env::temp_dir().join(format!("dgx-inflight-oldschema-{}-{}.db", std::process::id(), now_s() as i64));
+        let options = SqliteConnectOptions::new().filename(&path).create_if_missing(true);
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect_with(options).await.unwrap();
+        sqlx::query("CREATE TABLE inflight (request_key TEXT PRIMARY KEY, alias TEXT, user_id TEXT, model TEXT, started_at REAL NOT NULL)")
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO inflight VALUES ('k1','laptop-bob','', 'qwen', ?)")
+            .bind(now_s() - 4.0).execute(&pool).await.unwrap();
+        pool.close().await;
+        let rows = callback_rows_at(path.to_str().unwrap(), &known()).await.expect("old callback schema readable");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0, "bob");
+        assert_eq!(rows[0].3, 0, "missing progress columns read as unknown, not an error");
+        assert!(rows[0].4.is_none());
+        let _ = std::fs::remove_file(&path);
+    }
+
     async fn test_db() -> Database {
         let pool = sqlx::sqlite::SqlitePoolOptions::new()
             .max_connections(1)
@@ -744,25 +851,40 @@ mod tests {
         let path = std::env::temp_dir().join(format!("dgx-inflight-test-{}-{}.db", std::process::id(), now_s() as i64));
         let options = SqliteConnectOptions::new().filename(&path).create_if_missing(true);
         let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect_with(options).await.unwrap();
-        sqlx::query("CREATE TABLE inflight (request_key TEXT PRIMARY KEY, alias TEXT, user_id TEXT, model TEXT, started_at REAL NOT NULL)")
+        sqlx::query("CREATE TABLE inflight (request_key TEXT PRIMARY KEY, alias TEXT, user_id TEXT, model TEXT, started_at REAL NOT NULL, tokens INTEGER NOT NULL DEFAULT 0, decode_since REAL)")
             .execute(&pool).await.unwrap();
         let now = now_s();
-        sqlx::query("INSERT INTO inflight VALUES ('k1','laptop-bob','', 'qwen', ?)")
-            .bind(now - 12.0).execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO inflight VALUES ('k2','', 'alice', 'auto-model', ?)")
+        sqlx::query("INSERT INTO inflight VALUES ('k1','laptop-bob','', 'qwen', ?, 420, ?)")
+            .bind(now - 12.0).bind(now - 10.0).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO inflight VALUES ('k2','', 'alice', 'auto-model', ?, 0, NULL)")
             .bind(now - 3.0).execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO inflight VALUES ('k3','external-key','', 'qwen', ?)")
+        sqlx::query("INSERT INTO inflight VALUES ('k3','external-key','', 'qwen', ?, 0, NULL)")
             .bind(now - 2.0).execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO inflight VALUES ('k4','laptop-bob','', 'qwen', ?)")
+        sqlx::query("INSERT INTO inflight VALUES ('k4','laptop-bob','', 'qwen', ?, 0, NULL)")
             .bind(now - 10_000.0).execute(&pool).await.unwrap();
         pool.close().await;
         let rows = callback_rows_at(path.to_str().unwrap(), &known()).await.expect("callback readable");
         assert_eq!(rows.len(), 3, "expired row skipped");
-        assert!(rows.iter().any(|(u, m, _)| u == "bob" && m == "qwen"));
-        assert!(rows.iter().any(|(u, m, _)| u == "alice" && m == "auto-model"));
-        assert!(rows.iter().any(|(u, _, _)| u == "external-key"), "unknown alias still visible");
+        assert!(rows.iter().any(|(u, m, _, t, d)| u == "bob" && m == "qwen" && *t == 420 && d.is_some()));
+        assert!(rows.iter().any(|(u, m, _, t, _)| u == "alice" && m == "auto-model" && *t == 0));
+        assert!(rows.iter().any(|(u, _, _, _, _)| u == "external-key"), "unknown alias still visible");
         assert!(callback_rows_at("/nonexistent/path/none.db", &known()).await.is_none());
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn decoded_progress_prefers_the_callback_and_falls_back_to_the_portal() {
+        let now = 1_000.0;
+        assert_eq!(decoded_progress(50, Some(995.0), 999, Some(900.0), now), (50, Some(10.0)));
+        assert_eq!(decoded_progress(0, None, 40, Some(996.0), now), (40, Some(10.0)));
+        assert_eq!(decoded_progress(0, None, 0, None, now), (0, None));
+    }
+
+    #[test]
+    fn average_rate_uses_only_real_wall_time() {
+        assert_eq!(avg_tps(100, 10.0), Some(10.0));
+        assert_eq!(avg_tps(100, 0.2), None);
+        assert_eq!(avg_tps(0, 10.0), None);
     }
 
     #[test]

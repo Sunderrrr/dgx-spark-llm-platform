@@ -685,6 +685,9 @@ pub async fn admin_live(db: &Database, pool: Option<&PgPool>) -> Value {
     json!({
         "modelhealth": health,
         "gateway": backlog,
+        // Virtual chat aliases (`auto-model`, `custom/auto-model`, ...) are the
+        // same served model; the UI must not present them as requested models.
+        "chat_aliases": crate::litellm_models::chat_aliases(),
         "summary": {
             "active_users": live_users,
             "active_sessions": active_sessions,

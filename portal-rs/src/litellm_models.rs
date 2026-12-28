@@ -189,7 +189,27 @@ fn auto_points_to(entry: Option<&Value>, name: &str, engine: &str, caps: &Engine
 }
 
 fn auto_model_name() -> String {
-    std::env::var("AUTO_MODEL_NAME").unwrap_or_else(|_| "auto-model".into())
+    std::env::var("AUTO_MODEL_NAME").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "auto-model".into())
+}
+
+/// The chat aliases the gateway advertises. `auto-model` is the virtual alias
+/// clients wire once; `custom/auto-model` is the same alias under the provider
+/// prefix that OpenAI-compatible clients such as Decepticon add to
+/// `CUSTOM_OPENAI_MODEL=auto-model`. Both must follow the running chat model.
+fn chat_aliases_for(auto: &str) -> Vec<String> {
+    let auto = auto.trim();
+    if auto.is_empty() {
+        return Vec::new();
+    }
+    let mut aliases = vec![auto.to_string()];
+    if !auto.starts_with("custom/") {
+        aliases.push(format!("custom/{auto}"));
+    }
+    aliases
+}
+
+pub(crate) fn chat_aliases() -> Vec<String> {
+    chat_aliases_for(&auto_model_name())
 }
 
 /// Register the model if LiteLLM does not know it yet (or advertises a stale
@@ -370,9 +390,16 @@ async fn point_auto_model_with_caps(name: &str, args: &str, engine: &str, caps: 
         return false;
     }
     let (max_input, max_output) = crate::health::ctx_split(args, engine);
-    let auto = auto_model_name();
     let kwargs = template_kwargs(args);
-    upsert(&auto, &upstream(name, engine), max_input, max_output, &engine_api_key(engine), kwargs, caps).await
+    let upstream = upstream(name, engine);
+    let api_key = engine_api_key(engine);
+    let mut ok = true;
+    for alias in chat_aliases() {
+        if !upsert(&alias, &upstream, max_input, max_output, &api_key, kwargs.clone(), caps).await {
+            ok = false;
+        }
+    }
+    ok
 }
 
 /// Refresh the LiteLLM routes of the model that is already serving when the
@@ -398,10 +425,17 @@ pub async fn refresh_served_routes(state: &crate::AppState) {
         eprintln!("LiteLLM: could not refresh the route of « {name} »");
         return;
     }
-    let auto = auto_model_name();
-    let (_, current_auto) = entry(&auto).await;
-    if !auto_points_to(current_auto.as_ref(), name, &engine, &caps) && !point_auto_model_with_caps(name, &args, &engine, &caps).await {
-        eprintln!("LiteLLM: could not refresh the route of « {auto} »");
+    let aliases = chat_aliases();
+    let mut stale = false;
+    for alias in &aliases {
+        let (_, current) = entry(alias).await;
+        if !auto_points_to(current.as_ref(), name, &engine, &caps) {
+            stale = true;
+            break;
+        }
+    }
+    if stale && !point_auto_model_with_caps(name, &args, &engine, &caps).await {
+        eprintln!("LiteLLM: could not refresh the routes of « {} »", aliases.join(" » / « "));
     }
 }
 
@@ -416,6 +450,16 @@ mod tests {
         assert!(is_decision_model(&crate::decisions::model_name()));
         assert!(!is_decision_model("qwen38-27b"));
         assert!(!is_decision_model(""));
+    }
+
+    #[test]
+    fn the_chat_aliases_include_the_custom_provider_spelling() {
+        assert_eq!(chat_aliases_for("auto-model"), vec!["auto-model", "custom/auto-model"]);
+        assert_eq!(chat_aliases_for("my-chat"), vec!["my-chat", "custom/my-chat"]);
+        // An operator who already names the custom alias must not get a double
+        // prefix (`custom/custom/auto-model`).
+        assert_eq!(chat_aliases_for("custom/auto-model"), vec!["custom/auto-model"]);
+        assert!(chat_aliases_for("  ").is_empty());
     }
 
     #[test]

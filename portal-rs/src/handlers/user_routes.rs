@@ -177,7 +177,9 @@ async fn keys_body(state: &AppState, session: &crate::auth::SessionData) -> serd
         .first()
         .and_then(|m| model_limits.get(m).cloned())
         .unwrap_or_else(|| json!({"context": 262144, "output": 131072}));
-    model_limits.insert(auto_name.clone(), auto);
+    for alias in crate::litellm_models::chat_aliases() {
+        model_limits.insert(alias, auto.clone());
+    }
 
     let (used, remaining) = home::budget_remaining(
         state.spend.as_ref(),

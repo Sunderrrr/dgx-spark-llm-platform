@@ -175,6 +175,7 @@ for id in "$served" "$MODEL"; do
   case " $names " in *" $id "*) ok "the gateway serves « $id »" ;; *) ko "« $id » is NOT in /v1/models (the playground would answer 400)" ;; esac
 done
 case " $names " in *" auto-model "*) ok "auto-model is registered" ;; *) ko "auto-model is not registered" ;; esac
+case " $names " in *" custom/auto-model "*) ok "custom/auto-model is registered" ;; *) ko "custom/auto-model is not registered" ;; esac
 
 target_model=${MODEL:-$served}
 

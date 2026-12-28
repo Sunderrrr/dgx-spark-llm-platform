@@ -168,8 +168,9 @@ class InflightActivityTest(unittest.TestCase):
         self.assertEqual(chars, 2)
 
     def test_stream_identity_mirrors_the_user_api_key_fallback(self):
-        key, _, _, _ = self.mod._stream_identity({'metadata': {'user_api_key': 'keyhash'}}, None)
-        self.assertEqual(key, 'keyhash')
+        call_key, fallback_key, _, _, _ = self.mod._stream_identity({'metadata': {'user_api_key': 'keyhash'}}, None)
+        self.assertEqual(call_key, '')
+        self.assertEqual(fallback_key, 'keyhash')
         self.mod._record({
             'litellm_params': {'metadata': {
                 'user_api_key': 'keyhash', 'user_api_key_alias': 'laptop-alice',
@@ -184,6 +185,30 @@ class InflightActivityTest(unittest.TestCase):
         tokens = conn.execute("SELECT tokens FROM inflight WHERE request_key='keyhash'").fetchone()[0]
         conn.close()
         self.assertEqual(tokens, 1)
+
+    def test_fallback_key_keeps_actor_fallback_for_call_id_keyed_rows(self):
+        # Row opened with a call id (pre-call kwargs), stream only sees the
+        # shared user_api_key: keyed lookup misses, actor fallback finds the
+        # single open row.
+        self.mod._record(_kwargs('c1', 'alice-1', 'alice'))
+        self._consume(self.mod.InflightActivity(),
+                      [{'choices': [{'delta': {'content': 'abcd'}}]}],
+                      {'metadata': {'user_api_key': 'other-hash'}, 'model': 'auto-model'})
+        conn = sqlite3.connect(self.path)
+        tokens = conn.execute("SELECT tokens FROM inflight WHERE request_key='c1'").fetchone()[0]
+        conn.close()
+        self.assertEqual(tokens, 1)
+
+    def test_call_id_keyed_rows_never_use_actor_fallback(self):
+        # Concurrent rows for the actor: a late flush for a closed call id must
+        # not touch the other row.
+        self.mod._record(_kwargs('c1', 'alice-1', 'alice'))
+        self.mod._record(_kwargs('c2', 'alice-1', 'alice'))
+        self.mod._progress('c1', 'alice-1', 'alice', 77, 123.0, allow_fallback=False)
+        conn = sqlite3.connect(self.path)
+        tokens = conn.execute("SELECT tokens FROM inflight WHERE request_key='c2'").fetchone()[0]
+        conn.close()
+        self.assertEqual(tokens, 0)
 
     def test_json_delta_stats_reads_anthropic_style_top_level_delta(self):
         self.assertEqual(self.mod._json_delta_stats({

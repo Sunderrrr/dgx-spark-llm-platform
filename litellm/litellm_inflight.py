@@ -94,23 +94,27 @@ def _open():
     # Columns added for live decode progress. Existing databases (and a portal
     # deployed before the first request) see them added here, best-effort: a
     # failed ALTER never fails the request.
+    columns = None
     try:
         columns = {row[1] for row in conn.execute('PRAGMA table_info(inflight)')}
     except sqlite3.Error:
-        columns = set()
-    for name, ddl in (
-        ('tokens', 'ALTER TABLE inflight ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0'),
-        ('decode_since', 'ALTER TABLE inflight ADD COLUMN decode_since REAL'),
-    ):
-        if name in columns:
-            continue
-        # Independent guards: a concurrent open losing the duplicate-column
-        # race on one column must not skip the other.
-        try:
-            conn.execute(ddl)
-            conn.commit()
-        except sqlite3.Error:
-            pass
+        # Locked database: do NOT fall through to blocking ALTERs (each would
+        # wait the 2 s busy timeout on the event loop). Try again next open.
+        columns = None
+    if columns is not None:
+        for name, ddl in (
+            ('tokens', 'ALTER TABLE inflight ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0'),
+            ('decode_since', 'ALTER TABLE inflight ADD COLUMN decode_since REAL'),
+        ):
+            if name in columns:
+                continue
+            # Independent guards: a concurrent open losing the duplicate-column
+            # race on one column must not skip the other.
+            try:
+                conn.execute(ddl)
+                conn.commit()
+            except sqlite3.Error:
+                pass
     return conn
 
 
@@ -168,13 +172,14 @@ _STREAMS = {}
 _STREAMS_LOCK = threading.Lock()
 
 
-def _progress(key, alias, user_id, tokens, decode_since):
+def _progress(key, alias, user_id, tokens, decode_since, allow_fallback=False):
     """Update the opened row with the live decode estimate.
 
-    A real request key only updates its own row: if the closing hook already
+    A real call-id key only updates its own row: if the closing hook already
     removed it, the late forced flush must NOT fall back to another concurrent
-    request of the same actor. The actor fallback is reserved for keyless
-    streams (empty key or the synthetic ``actor:`` lookup).
+    request of the same actor. The actor fallback is reserved for streams that
+    only carry the shared fallback identity (``allow_fallback``), and still
+    requires exactly one open row for that actor.
     """
     conn = _open()
     try:
@@ -185,9 +190,9 @@ def _progress(key, alias, user_id, tokens, decode_since):
             if cur.rowcount:
                 conn.commit()
                 return cur.rowcount
-            if not str(key).startswith('actor:'):
+            if not allow_fallback and not str(key).startswith('actor:'):
                 return 0
-        if alias or user_id:
+        if (allow_fallback or not key or str(key).startswith('actor:')) and (alias or user_id):
             # Keyless stream: only safe when the actor has exactly ONE open row.
             # With concurrent requests of the same actor, picking the newest
             # would corrupt its live counters; skip instead.
@@ -356,20 +361,24 @@ def _chunk_stats(chunk):
 
 
 def _stream_identity(request_data, user_api_key_dict):
-    """(key, alias, user_id, model) usable by the streaming iterator hook."""
+    """(call_key, fallback_key, alias, user_id, model) for a streamed request.
+
+    ``call_key`` comes only from litellm_call_id sources and matches the row
+    exactly. ``fallback_key`` (meta['user_api_key']) is the shared key some rows
+    were opened with; it is a lookup hint that must keep the actor fallback
+    available, because a row may have been keyed by a call id seen only in the
+    pre-call hook.
+    """
     rd = request_data if hasattr(request_data, 'get') else {}
     raw_meta = rd.get('metadata')
     meta = raw_meta if hasattr(raw_meta, 'get') else {}
-    key = str(rd.get('litellm_call_id') or meta.get('litellm_call_id') or '')
-    if not key:
+    call_key = str(rd.get('litellm_call_id') or meta.get('litellm_call_id') or '')
+    if not call_key:
         try:
-            key = str(getattr(rd.get('litellm_logging_obj'), 'litellm_call_id', '') or '')
+            call_key = str(getattr(rd.get('litellm_logging_obj'), 'litellm_call_id', '') or '')
         except Exception:
-            key = ''
-    if not key:
-        # Mirror _identity: a row keyed by meta['user_api_key'] must be
-        # matchable by the streaming progress update too.
-        key = str(meta.get('user_api_key') or '')
+            call_key = ''
+    fallback_key = str(meta.get('user_api_key') or '')
     alias = ''
     user_id = ''
     try:
@@ -385,7 +394,7 @@ def _stream_identity(request_data, user_api_key_dict):
     if not user_id:
         user_id = str(meta.get('user_api_key_user_id') or meta.get('user_id') or '')
     model = str(rd.get('model') or meta.get('model') or '')
-    return key, alias, user_id, model
+    return call_key, fallback_key, alias, user_id, model
 
 
 def _observe_stream_chunk(state, chunk):
@@ -420,7 +429,7 @@ def _flush_stream(state, force=False):
         due = force or st['last_write'] == 0.0 or now - st['last_write'] >= PROGRESS_STEP_S
         if not due:
             return
-        snapshot = (st['lookup_key'], st['alias'], st['user_id'], tokens, st['decode_since'])
+        snapshot = (st['lookup_key'], st['alias'], st['user_id'], tokens, st['decode_since'], st['allow_fallback'])
         st['last_write'] = now
     try:
         _progress(*snapshot)
@@ -485,14 +494,15 @@ class InflightActivity(CustomLogger):
         """
         state = None
         try:
-            key, alias, user_id, model = _stream_identity(request_data, user_api_key_dict)
-            if key or alias or user_id:
-                state = {'key': key, 'lookup_key': key, 'alias': alias, 'user_id': user_id,
+            call_key, fallback_key, alias, user_id, model = _stream_identity(request_data, user_api_key_dict)
+            if call_key or fallback_key or alias or user_id:
+                state = {'key': call_key, 'lookup_key': call_key or fallback_key,
+                         'allow_fallback': not call_key, 'alias': alias, 'user_id': user_id,
                          'model': model, 'chars': 0, 'exact': 0, 'tokens': 0,
                          'decode_since': None, 'last_write': 0.0}
                 if not state['key']:
-                    # Keyless streams of the same actor must not share in-memory
-                    # state; only the DB lookup is actor-based.
+                    # Every keyless stream gets its own in-memory state; only the
+                    # DB lookup uses the shared fallback/actor identity.
                     state['key'] = 'stream:%s' % id(state)
                 with _STREAMS_LOCK:
                     _STREAMS[state['key']] = state

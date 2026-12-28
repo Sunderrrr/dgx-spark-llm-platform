@@ -180,11 +180,18 @@ def _progress(key, alias, user_id, tokens, decode_since):
             if not str(key).startswith('actor:'):
                 return 0
         if alias or user_id:
+            # Keyless stream: only safe when the actor has exactly ONE open row.
+            # With concurrent requests of the same actor, picking the newest
+            # would corrupt its live counters; skip instead.
+            rows = conn.execute(
+                "SELECT request_key FROM inflight WHERE alias=? AND COALESCE(user_id, '')=? "
+                "ORDER BY started_at DESC LIMIT 2",
+                (alias or '', user_id or '')).fetchall()
+            if len(rows) != 1:
+                return 0
             cur = conn.execute(
-                'UPDATE inflight SET tokens=?, decode_since=COALESCE(decode_since, ?) '
-                'WHERE request_key=(SELECT request_key FROM inflight WHERE alias=? '
-                "AND COALESCE(user_id, '')=? ORDER BY started_at DESC LIMIT 1)",
-                (int(tokens), decode_since, alias or '', user_id or ''))
+                'UPDATE inflight SET tokens=?, decode_since=COALESCE(decode_since, ?) WHERE request_key=?',
+                (int(tokens), decode_since, rows[0][0]))
             conn.commit()
             return cur.rowcount
         return 0

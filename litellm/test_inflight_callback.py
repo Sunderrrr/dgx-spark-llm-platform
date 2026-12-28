@@ -297,6 +297,12 @@ class InflightActivityTest(unittest.TestCase):
             self.assertEqual(len(out), 2)
             with self.mod._STREAMS_LOCK:
                 self.assertEqual(self.mod._STREAMS, {})
+            # With two concurrent rows for the actor, the keyless fallback must
+            # not pick one and corrupt it.
+            conn = sqlite3.connect(self.path)
+            progress = conn.execute("SELECT tokens FROM inflight ORDER BY request_key").fetchall()
+            conn.close()
+            self.assertEqual(progress, [(0,), (0,)])
 
         asyncio.run(run())
 

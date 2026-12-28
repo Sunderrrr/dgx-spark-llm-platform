@@ -212,6 +212,10 @@ class InflightActivityTest(unittest.TestCase):
             'type': 'content_block_delta',
             'delta': {'type': 'text_delta', 'text': 'bonjour'},
         }), (7, 0))
+        self.assertEqual(self.mod._json_delta_stats({
+            'type': 'content_block_delta',
+            'delta': {'type': 'input_json_delta', 'partial_json': '{"a": 1}'},
+        }), (8, 0))
 
     def test_old_table_gains_progress_columns(self):
         conn = sqlite3.connect(self.path)

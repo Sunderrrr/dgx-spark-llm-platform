@@ -210,8 +210,9 @@ def _json_delta_stats(obj):
     if isinstance(top_delta, str):
         chars += len(top_delta)
     elif isinstance(top_delta, dict):
-        # Anthropic-style content_block_delta: {delta: {text: "..."}}.
-        for field in ('text', 'content', 'thinking'):
+        # Anthropic-style content_block_delta: {delta: {text: "..."}} or
+        # tool-call arguments in partial_json (input_json_delta).
+        for field in ('text', 'content', 'thinking', 'partial_json'):
             value = top_delta.get(field)
             if isinstance(value, str):
                 chars += len(value)

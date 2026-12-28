@@ -299,6 +299,20 @@ def _chunk_stats(chunk):
                     value = getattr(delta, field, None)
                     if isinstance(value, str):
                         chars += len(value)
+                    elif isinstance(value, (list, tuple)):
+                        # Multimodal/list-shaped blocks (e.g. [{text: ...}]):
+                        # count their text instead of dropping it and falling
+                        # back to a potentially heavier model_dump.
+                        for item in value:
+                            if isinstance(item, dict):
+                                for key in ('text', 'content', 'thinking'):
+                                    if isinstance(item.get(key), str):
+                                        chars += len(item[key])
+                            else:
+                                for key in ('text', 'content', 'thinking'):
+                                    nested = getattr(item, key, None)
+                                    if isinstance(nested, str):
+                                        chars += len(nested)
                 for call in getattr(delta, 'tool_calls', None) or []:
                     fn = getattr(call, 'function', None)
                     value = getattr(fn, 'arguments', None) if fn is not None else getattr(call, 'arguments', None)

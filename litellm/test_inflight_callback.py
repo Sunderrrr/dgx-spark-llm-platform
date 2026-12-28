@@ -240,6 +240,25 @@ class InflightActivityTest(unittest.TestCase):
         conn.close()
         self.assertEqual(tokens, 2)  # 7 chars / 4 -> ceil 2
 
+    def test_stream_hook_counts_list_content_with_other_fields(self):
+        from types import SimpleNamespace
+
+        chunk = SimpleNamespace(choices=[SimpleNamespace(
+            delta=SimpleNamespace(
+                content=[{'type': 'text', 'text': 'hello'}, SimpleNamespace(text=' world')],
+                reasoning_content='think ',
+                tool_calls=None,
+            )
+        )])
+        self.mod._record(_kwargs('c6', 'alice-1', 'alice', 'auto-model'))
+        self._consume(self.mod.InflightActivity(), [chunk],
+                      {'litellm_call_id': 'c6', 'model': 'auto-model'})
+        conn = sqlite3.connect(self.path)
+        tokens = conn.execute("SELECT tokens FROM inflight WHERE request_key='c6'").fetchone()[0]
+        conn.close()
+        # 'think ' (6) + 'hello' (5) + ' world' (6) = 17 chars -> ceil(17/4) = 5.
+        self.assertEqual(tokens, 5)
+
     def test_progress_falls_back_to_the_newest_row_of_the_actor_only_when_keyless(self):
         self.mod._record(_kwargs('c1', 'alice-1', 'alice'))
         # A real key that matches no row (e.g. already closed) must not touch

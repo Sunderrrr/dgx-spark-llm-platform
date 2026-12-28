@@ -94,15 +94,27 @@ def _open():
     # Columns added for live decode progress. Existing databases (and a portal
     # deployed before the first request) see them added here, best-effort: a
     # failed ALTER never fails the request.
+    columns = None
     try:
         columns = {row[1] for row in conn.execute('PRAGMA table_info(inflight)')}
-        if 'tokens' not in columns:
-            conn.execute('ALTER TABLE inflight ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0')
-        if 'decode_since' not in columns:
-            conn.execute('ALTER TABLE inflight ADD COLUMN decode_since REAL')
-        conn.commit()
     except sqlite3.Error:
-        pass
+        # Locked database: do NOT fall through to blocking ALTERs (each would
+        # wait the 2 s busy timeout on the event loop). Try again next open.
+        columns = None
+    if columns is not None:
+        for name, ddl in (
+            ('tokens', 'ALTER TABLE inflight ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0'),
+            ('decode_since', 'ALTER TABLE inflight ADD COLUMN decode_since REAL'),
+        ):
+            if name in columns:
+                continue
+            # Independent guards: a concurrent open losing the duplicate-column
+            # race on one column must not skip the other.
+            try:
+                conn.execute(ddl)
+                conn.commit()
+            except sqlite3.Error:
+                pass
     return conn
 
 
@@ -160,40 +172,24 @@ _STREAMS = {}
 _STREAMS_LOCK = threading.Lock()
 
 
-def _progress(key, alias, user_id, tokens, decode_since):
-    """Update the opened row with the live decode estimate.
+def _progress(key, tokens, decode_since):
+    """Update the exact row opened for this request with the decode estimate.
 
-    A real request key only updates its own row: if the closing hook already
-    removed it, the late forced flush must NOT fall back to another concurrent
-    request of the same actor. The actor fallback is reserved for keyless
-    streams (empty key or the synthetic ``actor:`` lookup).
+    Only the request's own key is ever written: no actor/newest-row fallback, so
+    a late or concurrent flush can never overwrite another request's counters.
+    A missing key or an already-removed row is a silent no-op. Returns the
+    number of updated rows.
     """
+    if not key:
+        return 0
     conn = _open()
     try:
-        if key:
-            cur = conn.execute(
-                'UPDATE inflight SET tokens=?, decode_since=COALESCE(decode_since, ?) WHERE request_key=?',
-                (int(tokens), decode_since, key))
-            if cur.rowcount:
-                conn.commit()
-                return cur.rowcount
-            if not str(key).startswith('actor:'):
-                return 0
-        if alias or user_id:
-            # Keyless stream: only safe when the actor has exactly ONE open row.
-            # With concurrent requests of the same actor, picking the newest
-            # would corrupt its live counters; skip instead.
-            rows = conn.execute(
-                "SELECT request_key FROM inflight WHERE alias=? AND COALESCE(user_id, '')=? "
-                "ORDER BY started_at DESC LIMIT 2",
-                (alias or '', user_id or '')).fetchall()
-            if len(rows) != 1:
-                return 0
-            cur = conn.execute(
-                'UPDATE inflight SET tokens=?, decode_since=COALESCE(decode_since, ?) WHERE request_key=?',
-                (int(tokens), decode_since, rows[0][0]))
-            conn.commit()
-            return cur.rowcount
+        cur = conn.execute(
+            'UPDATE inflight SET tokens=?, decode_since=COALESCE(decode_since, ?) WHERE request_key=?',
+            (int(tokens), decode_since, key))
+        conn.commit()
+        return cur.rowcount
+    except sqlite3.Error:
         return 0
     finally:
         conn.close()
@@ -210,8 +206,16 @@ def _json_delta_stats(obj):
         value = usage.get('completion_tokens')
         if isinstance(value, (int, float)) and value > 0:
             completion = int(value)
-    if isinstance(obj.get('delta'), str):
-        chars += len(obj['delta'])
+    top_delta = obj.get('delta')
+    if isinstance(top_delta, str):
+        chars += len(top_delta)
+    elif isinstance(top_delta, dict):
+        # Anthropic-style content_block_delta: {delta: {text: "..."}} or
+        # tool-call arguments in partial_json (input_json_delta).
+        for field in ('text', 'content', 'thinking', 'partial_json'):
+            value = top_delta.get(field)
+            if isinstance(value, str):
+                chars += len(value)
     choices = obj.get('choices')
     if isinstance(choices, list):
         for choice in choices:
@@ -248,6 +252,8 @@ def _text_chunk_stats(text):
     chars = 0
     completion = 0
     saw_data = False
+    parsed_any = False
+    unparsable = False
     for line in text.splitlines():
         line = line.strip()
         if not line.startswith('data:'):
@@ -259,11 +265,16 @@ def _text_chunk_stats(text):
         try:
             obj = json.loads(payload)
         except Exception:
+            unparsable = True
             continue
+        parsed_any = True
         c, t = _json_delta_stats(obj)
         chars += c
         completion = max(completion, t)
-    if not saw_data:
+    # A raw text chunk (no SSE framing), or an SSE chunk whose payload was split
+    # across chunk boundaries (nothing parsed yet): count the raw characters
+    # instead of silently returning zero. A DONE-only chunk counts nothing.
+    if not saw_data or (unparsable and not parsed_any):
         chars = len(text)
     return chars, completion
 
@@ -333,33 +344,27 @@ def _chunk_stats(chunk):
     return 0, 0
 
 
-def _stream_identity(request_data, user_api_key_dict):
-    """(key, alias, user_id, model) usable by the streaming iterator hook."""
+def _stream_identity(request_data):
+    """(call_key, fallback_key, model) for a streamed request.
+
+    ``call_key`` comes from litellm_call_id sources and matches the row opened
+    by the pre-call hook exactly. ``fallback_key`` (meta['user_api_key']) is
+    used only when the row itself was opened under that shared key; it is never
+    used as an actor fallback, because that could overwrite a concurrent
+    request of the same account.
+    """
     rd = request_data if hasattr(request_data, 'get') else {}
     raw_meta = rd.get('metadata')
     meta = raw_meta if hasattr(raw_meta, 'get') else {}
-    key = str(rd.get('litellm_call_id') or meta.get('litellm_call_id') or '')
-    if not key:
+    call_key = str(rd.get('litellm_call_id') or meta.get('litellm_call_id') or '')
+    if not call_key:
         try:
-            key = str(getattr(rd.get('litellm_logging_obj'), 'litellm_call_id', '') or '')
+            call_key = str(getattr(rd.get('litellm_logging_obj'), 'litellm_call_id', '') or '')
         except Exception:
-            key = ''
-    alias = ''
-    user_id = ''
-    try:
-        alias = str(getattr(user_api_key_dict, 'key_alias', '') or '')
-    except Exception:
-        pass
-    if not alias:
-        alias = str(meta.get('user_api_key_alias') or '')
-    try:
-        user_id = str(getattr(user_api_key_dict, 'user_id', '') or '')
-    except Exception:
-        pass
-    if not user_id:
-        user_id = str(meta.get('user_api_key_user_id') or meta.get('user_id') or '')
+            call_key = ''
+    fallback_key = str(meta.get('user_api_key') or '')
     model = str(rd.get('model') or meta.get('model') or '')
-    return key, alias, user_id, model
+    return call_key, fallback_key, model
 
 
 def _observe_stream_chunk(state, chunk):
@@ -394,7 +399,7 @@ def _flush_stream(state, force=False):
         due = force or st['last_write'] == 0.0 or now - st['last_write'] >= PROGRESS_STEP_S
         if not due:
             return
-        snapshot = (st['lookup_key'], st['alias'], st['user_id'], tokens, st['decode_since'])
+        snapshot = (st['lookup_key'], tokens, st['decode_since'])
         st['last_write'] = now
     try:
         _progress(*snapshot)
@@ -459,14 +464,15 @@ class InflightActivity(CustomLogger):
         """
         state = None
         try:
-            key, alias, user_id, model = _stream_identity(request_data, user_api_key_dict)
-            if key or alias or user_id:
-                state = {'key': key, 'lookup_key': key, 'alias': alias, 'user_id': user_id,
-                         'model': model, 'chars': 0, 'exact': 0, 'tokens': 0,
+            call_key, fallback_key, model = _stream_identity(request_data)
+            lookup_key = call_key or fallback_key
+            if lookup_key:
+                # A call id is unique per request; fallback keys are shared, so
+                # keyless streams always get a unique in-memory state entry.
+                state = {'key': call_key, 'lookup_key': lookup_key, 'model': model,
+                         'chars': 0, 'exact': 0, 'tokens': 0,
                          'decode_since': None, 'last_write': 0.0}
                 if not state['key']:
-                    # Keyless streams of the same actor must not share in-memory
-                    # state; only the DB lookup is actor-based.
                     state['key'] = 'stream:%s' % id(state)
                 with _STREAMS_LOCK:
                     _STREAMS[state['key']] = state

@@ -226,6 +226,30 @@ class InflightActivityTest(unittest.TestCase):
         self.assertEqual(tokens, 4)
         self.assertIsNotNone(decode_since)
 
+    def test_stream_hook_counts_real_attribute_objects(self):
+        from types import SimpleNamespace
+
+        chunk = SimpleNamespace(choices=[SimpleNamespace(
+            delta=SimpleNamespace(content='Bonjour', reasoning_content=None, tool_calls=None)
+        )])
+        self.mod._record(_kwargs('c5', 'alice-1', 'alice', 'auto-model'))
+        self._consume(self.mod.InflightActivity(), [chunk],
+                      {'litellm_call_id': 'c5', 'model': 'auto-model'})
+        conn = sqlite3.connect(self.path)
+        tokens = conn.execute("SELECT tokens FROM inflight WHERE request_key='c5'").fetchone()[0]
+        conn.close()
+        self.assertEqual(tokens, 2)  # 7 chars / 4 -> ceil 2
+
+    def test_progress_falls_back_to_the_newest_row_of_the_actor(self):
+        self.mod._record(_kwargs('c1', 'alice-1', 'alice'))
+        self.mod._progress('unknown-key', 'alice-1', 'alice', 42, 123.0)
+        conn = sqlite3.connect(self.path)
+        tokens, decode_since = conn.execute(
+            "SELECT tokens, decode_since FROM inflight WHERE request_key='c1'").fetchone()
+        conn.close()
+        self.assertEqual(tokens, 42)
+        self.assertEqual(decode_since, 123.0)
+
     def test_stream_hook_ignores_unrecorded_request(self):
         chunks = [{'choices': [{'delta': {'content': 'x'}}]}]
         out = self._consume(self.mod.InflightActivity(), chunks,

@@ -266,25 +266,42 @@ def _chunk_stats(chunk):
         return _text_chunk_stats(chunk)
     if isinstance(chunk, dict):
         return _json_delta_stats(chunk)
+    # Fast path: read attributes directly. Pydantic's model_dump() walks the
+    # whole object recursively and is called for every streamed token; the
+    # common ModelResponseStream case needs only delta.content/reasoning and
+    # the optional usage block. Fall back to model_dump() for any other shape.
+    try:
+        choices = getattr(chunk, 'choices', None)
+        if choices is not None:
+            chars = 0
+            for choice in choices:
+                delta = getattr(choice, 'delta', None)
+                if delta is None:
+                    delta = getattr(choice, 'message', None)
+                if delta is None:
+                    continue
+                for field in ('content', 'reasoning_content', 'reasoning', 'text'):
+                    value = getattr(delta, field, None)
+                    if isinstance(value, str):
+                        chars += len(value)
+                for call in getattr(delta, 'tool_calls', None) or []:
+                    fn = getattr(call, 'function', None)
+                    value = getattr(fn, 'arguments', None) if fn is not None else getattr(call, 'arguments', None)
+                    if isinstance(value, str):
+                        chars += len(value)
+            usage = getattr(chunk, 'usage', None)
+            completion = int(getattr(usage, 'completion_tokens', 0) or 0) if usage is not None else 0
+            if chars or completion:
+                return chars, completion
+    except Exception:
+        pass
     try:
         dumped = chunk.model_dump(mode='json', exclude_none=True)
         if isinstance(dumped, dict):
             return _json_delta_stats(dumped)
     except Exception:
         pass
-    try:
-        chars = 0
-        for choice in getattr(chunk, 'choices', None) or []:
-            delta = getattr(choice, 'delta', None)
-            for field in ('content', 'reasoning_content', 'reasoning', 'text'):
-                value = getattr(delta, field, None) if delta is not None else None
-                if isinstance(value, str):
-                    chars += len(value)
-        usage = getattr(chunk, 'usage', None)
-        completion = getattr(usage, 'completion_tokens', 0) if usage is not None else 0
-        return chars, int(completion or 0)
-    except Exception:
-        return 0, 0
+    return 0, 0
 
 
 def _stream_identity(request_data, user_api_key_dict):

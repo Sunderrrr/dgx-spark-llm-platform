@@ -140,7 +140,6 @@ pub(crate) async fn model_windows(state: &AppState, running: &[String]) -> Resul
         sqlx::query_as("SELECT name, hf_model_id, vllm_args, engine FROM model_configs")
             .fetch_all(state.db.pool())
             .await?;
-    let auto = std::env::var("AUTO_MODEL_NAME").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "auto-model".to_string());
     let mut limits = serde_json::Map::new();
     let mut outputs = serde_json::Map::new();
     let mut vision = serde_json::Map::new();
@@ -171,16 +170,18 @@ pub(crate) async fn model_windows(state: &AppState, running: &[String]) -> Resul
         }
     }
     if let Some(first) = running.first() {
-        if let Some(ctx) = limits.get(first).filter(|v| keys::truthy(v)).cloned() {
-            limits.insert(auto.clone(), ctx);
-        }
-        let sees = vision.get(first).cloned().unwrap_or(json!(false));
-        vision.insert(auto.clone(), sees);
-        // The alias answers for the same model: without its own entry both
+        // The aliases answer for the same model: without their own entries both
         // consumers fell back to a hard-coded 131072 and the output ceiling was
-        // wrong for every request sent through `auto-model`.
-        if let Some(out) = outputs.get(first).cloned() {
-            outputs.insert(auto, out);
+        // wrong for every request sent through `auto-model` or `custom/auto-model`.
+        for alias in crate::litellm_models::chat_aliases() {
+            if let Some(ctx) = limits.get(first).filter(|v| keys::truthy(v)).cloned() {
+                limits.insert(alias.clone(), ctx);
+            }
+            let sees = vision.get(first).cloned().unwrap_or(json!(false));
+            vision.insert(alias.clone(), sees);
+            if let Some(out) = outputs.get(first).cloned() {
+                outputs.insert(alias, out);
+            }
         }
     }
     Ok((limits, outputs, vision))

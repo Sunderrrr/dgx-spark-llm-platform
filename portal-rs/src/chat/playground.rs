@@ -54,7 +54,7 @@ fn num_i(v: Option<&Value>, lo: i64, hi: i64, default: i64) -> i64 {
 
 /// `_playground_input_limit`: what a PROMPT can weigh for this model (None = unknown).
 async fn input_limit(state: &AppState, model: &str, running: &[String]) -> Option<i64> {
-    let auto = std::env::var("AUTO_MODEL_NAME").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "auto-model".to_string());
+    let auto = crate::litellm_models::auto_model_name();
     let q = "SELECT vllm_args, engine FROM model_configs WHERE name=? OR hf_model_id=?";
     let mut row: Option<(Option<String>, Option<String>)> = sqlx::query_as(q).bind(model).bind(model).fetch_optional(state.db.pool()).await.ok().flatten();
     if row.is_none() {

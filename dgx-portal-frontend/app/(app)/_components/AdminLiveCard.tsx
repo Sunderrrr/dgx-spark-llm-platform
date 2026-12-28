@@ -93,6 +93,7 @@ type LiveSummary = {
 export type LiveData = {
   modelhealth: LiveModelHealth;
   gateway: LiveGateway | null;
+  chat_aliases?: string[];
   summary: LiveSummary;
   users: LiveUser[];
   sources: { callback: boolean; spend: boolean; gateway: boolean };
@@ -143,10 +144,12 @@ function modelSummary(models: string[]): string {
 // A request can name a stale model group (`qwen4-…`) while the engine serves a
 // different model (LiteLLM routes every registered alias to the same engine);
 // the engine is the truth. Show what is served, and what the client asked for
-// when the two differ (`auto-model` is deliberately ignored).
-function activeModelLine(u: LiveUser, servedModel: string, t: (s: string) => string): string {
+// when the two differ (virtual chat aliases such as `auto-model` and
+// `custom/auto-model` are deliberately ignored).
+function activeModelLine(u: LiveUser, servedModel: string, chatAliases: string[], t: (s: string) => string): string {
   const served = servedModel.trim();
-  const requested = u.models.filter((m) => m && m !== served && m !== "auto-model");
+  const ignored = new Set(chatAliases.length > 0 ? chatAliases : ["auto-model", "custom/auto-model"]);
+  const requested = u.models.filter((m) => m && m !== served && !ignored.has(m));
   const servedLabel = served ? t("servi : {m}").replace("{m}", served) : "";
   const requestedLabel = requested.length > 0 ? t("demandé : {m}").replace("{m}", modelSummary(requested)) : "";
   if (servedLabel && requestedLabel) return `${servedLabel} · ${requestedLabel}`;
@@ -396,7 +399,7 @@ export function AdminLiveCard() {
                             </HStack>
                             <Text type="supporting" color="secondary" maxLines={1}>
                               {u.username !== u.fullname ? `@${u.username} · ` : ""}
-                              {activeModelLine(u, mh?.model ?? "", t)}
+                              {activeModelLine(u, mh?.model ?? "", data?.chat_aliases ?? [], t)}
                             </Text>
                           </VStack>
                         </StackItem>

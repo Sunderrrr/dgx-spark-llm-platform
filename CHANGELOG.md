@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- **Alias `custom/auto-model` (28/12/2026)** : `auto-model` est désormais aussi
+  enregistré sous le nom `custom/auto-model`, pour les clients compatibles
+  OpenAI qui préfixent l'identifiant par leur fournisseur `custom/` (par exemple
+  Decepticon avec `CUSTOM_OPENAI_MODEL=auto-model`). Les deux alias suivent le
+  modèle de chat en cours, sont repris au démarrage du portail et exposés par
+  `/v1/models` ; les fenêtres et limites du playground/API les reconnaissent et
+  la carte de supervision admin ne les affiche pas comme des modèles demandés.
+
 - **Supervision par utilisateur : tokens décodés en direct et modèle réellement
   servi (28/12/2026)** : la carte admin de la page d’accueil individualise
   désormais les tokens par compte, y compris pour les clients API hors portail.

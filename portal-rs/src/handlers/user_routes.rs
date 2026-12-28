@@ -172,12 +172,14 @@ async fn keys_body(state: &AppState, session: &crate::auth::SessionData) -> serd
         model_limits.insert(name, json!({"context": max_in, "output": max_out}));
     }
     let running = models::running_models().await;
-    let auto_name = std::env::var("AUTO_MODEL_NAME").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "auto-model".to_string());
+    let auto_name = crate::litellm_models::auto_model_name();
     let auto = running
         .first()
         .and_then(|m| model_limits.get(m).cloned())
         .unwrap_or_else(|| json!({"context": 262144, "output": 131072}));
-    model_limits.insert(auto_name.clone(), auto);
+    for alias in crate::litellm_models::chat_aliases() {
+        model_limits.insert(alias, auto.clone());
+    }
 
     let (used, remaining) = home::budget_remaining(
         state.spend.as_ref(),

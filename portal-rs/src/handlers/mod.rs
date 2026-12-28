@@ -662,10 +662,7 @@ pub async fn docs(
         Ok(_session) => {
             let platform = state.db.get_setting_set("platform_name").await.unwrap_or_else(|| "DGX".to_string());
             let public_api = crate::probes::public_api_url();
-            let auto = std::env::var("AUTO_MODEL_NAME")
-                .ok()
-                .filter(|v| !v.is_empty())
-                .unwrap_or_else(|| "auto-model".to_string());
+            let auto = crate::litellm_models::auto_model_name();
             let served = models::running_models().await;
             let page = docs::html(&platform, &public_api, &auto, &served);
             ([(axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8")], page).into_response()

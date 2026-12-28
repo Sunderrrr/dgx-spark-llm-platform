@@ -43,6 +43,12 @@ in the playground — they are not a playground-only feature. The routes of a
 model that is already serving are refreshed at portal startup, so a capability
 fix reaches `auto-model` without relaunching the model.
 
+The same alias is also registered as **`custom/auto-model`**. Some
+OpenAI-compatible clients prepend a `custom/` provider prefix to the model id
+they send (for example `CUSTOM_OPENAI_MODEL=auto-model` in Decepticon); both
+spellings route to the running chat model, carry the same capabilities and are
+re-pointed on every launch.
+
 ## Integration snippets
 
 The **Settings → API keys** panel generates ready-to-paste snippets for Claude

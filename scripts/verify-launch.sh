@@ -174,7 +174,14 @@ for id in "$served" "$MODEL"; do
   checked="$checked$id "
   case " $names " in *" $id "*) ok "the gateway serves « $id »" ;; *) ko "« $id » is NOT in /v1/models (the playground would answer 400)" ;; esac
 done
-case " $names " in *" auto-model "*) ok "auto-model is registered" ;; *) ko "auto-model is not registered" ;; esac
+AUTO_ALIAS=${AUTO_MODEL_NAME:-$(grep -E '^AUTO_MODEL_NAME=' .env 2>/dev/null | head -1 | cut -d= -f2- | tr -d '\r')}
+AUTO_ALIAS=$(printf '%s' "$AUTO_ALIAS" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+[ -n "$AUTO_ALIAS" ] || AUTO_ALIAS=auto-model
+case "$AUTO_ALIAS" in custom/*) CUSTOM_ALIAS=$AUTO_ALIAS ;; *) CUSTOM_ALIAS="custom/$AUTO_ALIAS" ;; esac
+case " $names " in *" $AUTO_ALIAS "*) ok "$AUTO_ALIAS is registered" ;; *) ko "$AUTO_ALIAS is not registered" ;; esac
+if [ "$CUSTOM_ALIAS" != "$AUTO_ALIAS" ]; then
+  case " $names " in *" $CUSTOM_ALIAS "*) ok "$CUSTOM_ALIAS is registered" ;; *) ko "$CUSTOM_ALIAS is not registered" ;; esac
+fi
 
 target_model=${MODEL:-$served}
 

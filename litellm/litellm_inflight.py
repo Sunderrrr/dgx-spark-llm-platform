@@ -10,7 +10,8 @@ only answer « who finished recently », never « who is generating right now »
 working, one agentic request lasting **3 min 17 s** for 22 281 input
 tokens.
 
-This callback records the request at START and removes it at the end. Three rules:
+This callback records the request at START, updates a live decoded-token estimate
+while it streams, and removes it at the end. Three rules:
 
 - an error here must **never** fail a request: everything is wrapped, the
   incident goes to stderr and the request continues;
@@ -25,7 +26,15 @@ This callback records the request at START and removes it at the end. Three rule
   empty, and no error was raised. The synchronous write costs ~1 ms (two
   statements): the price to pay to be called;
 - the file is shared with the portal, which mounts it **read-only**: a single
-  writer (here), and nothing on this side can alter the portal.
+  writer (here), and nothing on this side can alter the portal;
+- **live decode progress** comes from `async_post_call_streaming_iterator_hook`,
+  which the proxy invokes around every streaming response when a callback
+  overrides it. It observes each chunk (content, reasoning, tool-call
+  arguments) and estimates decoded tokens as `ceil(chars / 4)` — the proxy
+  exposes no token ids — with an exact count when a final `usage` chunk carries
+  `completion_tokens`. The hook yields chunks unchanged, writes the row at most
+  once per second, and never fails a request. Completed totals remain the exact
+  reference: they come from LiteLLM_SpendLogs.
 
 **Why a SQLite and not the LiteLLM database**: the proxy image contains no
 PostgreSQL driver — neither `psycopg2`, nor `psycopg`, nor `asyncpg` (checked)
@@ -37,15 +46,23 @@ portal that resolves an alias into an account name, with the same rule as for
 SpendLogs. A single resolution logic, hence a single place to get it wrong.
 """
 import asyncio
+import json
+import math
 import os
 import sqlite3
 import sys
+import threading
 import time
 
 PATH = os.environ.get('DGX_INFLIGHT_DB', '/run/dgx/inflight.db')
 # Past this point the row is considered orphaned: a client killed mid-flight
 # triggers neither success nor failure, so nobody would come and remove it.
 EXPIRY_S = float(os.environ.get('DGX_INFLIGHT_TTL', '7200'))
+# Live decode progress: estimated from streamed content (the proxy exposes no
+# token ids), written at most once per second, exact when a final usage chunk
+# arrives. The completed totals still come from LiteLLM_SpendLogs.
+PROGRESS_STEP_S = 1.0
+CHARS_PER_TOKEN = 4.0
 
 try:
     from litellm.integrations.custom_logger import CustomLogger
@@ -74,6 +91,18 @@ def _open():
     conn.execute('CREATE TABLE IF NOT EXISTS inflight ('
                  'request_key TEXT PRIMARY KEY, alias TEXT, user_id TEXT, '
                  'model TEXT, started_at REAL NOT NULL)')
+    # Columns added for live decode progress. Existing databases (and a portal
+    # deployed before the first request) see them added here, best-effort: a
+    # failed ALTER never fails the request.
+    try:
+        columns = {row[1] for row in conn.execute('PRAGMA table_info(inflight)')}
+        if 'tokens' not in columns:
+            conn.execute('ALTER TABLE inflight ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0')
+        if 'decode_since' not in columns:
+            conn.execute('ALTER TABLE inflight ADD COLUMN decode_since REAL')
+        conn.commit()
+    except sqlite3.Error:
+        pass
     return conn
 
 
@@ -123,6 +152,256 @@ def _remove(kwargs):
         conn.close()
 
 
+# ── Live decode progress ────────────────────────────────────────────────────
+# One stream state per in-flight request, guarded by a lock: the streaming
+# iterator hook runs in the proxy event loop, while the DB is a shared SQLite.
+
+_STREAMS = {}
+_STREAMS_LOCK = threading.Lock()
+
+
+def _progress(key, alias, user_id, tokens, decode_since):
+    """Update the opened row with the live decode estimate.
+
+    A real request key only updates its own row: if the closing hook already
+    removed it, the late forced flush must NOT fall back to another concurrent
+    request of the same actor. The actor fallback is reserved for keyless
+    streams (empty key or the synthetic ``actor:`` lookup).
+    """
+    conn = _open()
+    try:
+        if key:
+            cur = conn.execute(
+                'UPDATE inflight SET tokens=?, decode_since=COALESCE(decode_since, ?) WHERE request_key=?',
+                (int(tokens), decode_since, key))
+            if cur.rowcount:
+                conn.commit()
+                return cur.rowcount
+            if not str(key).startswith('actor:'):
+                return 0
+        if alias or user_id:
+            # Keyless stream: only safe when the actor has exactly ONE open row.
+            # With concurrent requests of the same actor, picking the newest
+            # would corrupt its live counters; skip instead.
+            rows = conn.execute(
+                "SELECT request_key FROM inflight WHERE alias=? AND COALESCE(user_id, '')=? "
+                "ORDER BY started_at DESC LIMIT 2",
+                (alias or '', user_id or '')).fetchall()
+            if len(rows) != 1:
+                return 0
+            cur = conn.execute(
+                'UPDATE inflight SET tokens=?, decode_since=COALESCE(decode_since, ?) WHERE request_key=?',
+                (int(tokens), decode_since, rows[0][0]))
+            conn.commit()
+            return cur.rowcount
+        return 0
+    finally:
+        conn.close()
+
+
+def _json_delta_stats(obj):
+    """(characters, exact completion tokens) carried by one decoded payload."""
+    if not isinstance(obj, dict):
+        return 0, 0
+    chars = 0
+    completion = 0
+    usage = obj.get('usage')
+    if isinstance(usage, dict):
+        value = usage.get('completion_tokens')
+        if isinstance(value, (int, float)) and value > 0:
+            completion = int(value)
+    if isinstance(obj.get('delta'), str):
+        chars += len(obj['delta'])
+    choices = obj.get('choices')
+    if isinstance(choices, list):
+        for choice in choices:
+            if not isinstance(choice, dict):
+                continue
+            part = choice.get('delta')
+            if not isinstance(part, dict):
+                part = choice.get('message') if isinstance(choice.get('message'), dict) else {}
+            for field in ('content', 'reasoning_content', 'reasoning', 'text'):
+                value = part.get(field)
+                if isinstance(value, str):
+                    chars += len(value)
+                elif isinstance(value, list):
+                    for item in value:
+                        if isinstance(item, dict):
+                            for key in ('text', 'content', 'thinking'):
+                                if isinstance(item.get(key), str):
+                                    chars += len(item[key])
+            tool_calls = part.get('tool_calls')
+            if isinstance(tool_calls, list):
+                for call in tool_calls:
+                    if not isinstance(call, dict):
+                        continue
+                    fn = call.get('function')
+                    if isinstance(fn, dict) and isinstance(fn.get('arguments'), str):
+                        chars += len(fn['arguments'])
+                    if isinstance(call.get('arguments'), str):
+                        chars += len(call['arguments'])
+    return chars, completion
+
+
+def _text_chunk_stats(text):
+    """(characters, exact completion tokens) from a raw/SSE text chunk."""
+    chars = 0
+    completion = 0
+    saw_data = False
+    for line in text.splitlines():
+        line = line.strip()
+        if not line.startswith('data:'):
+            continue
+        saw_data = True
+        payload = line[5:].strip()
+        if not payload or payload == '[DONE]':
+            continue
+        try:
+            obj = json.loads(payload)
+        except Exception:
+            continue
+        c, t = _json_delta_stats(obj)
+        chars += c
+        completion = max(completion, t)
+    if not saw_data:
+        chars = len(text)
+    return chars, completion
+
+
+def _chunk_stats(chunk):
+    """Best-effort (characters, exact completion tokens) for any streamed chunk."""
+    if chunk is None:
+        return 0, 0
+    if isinstance(chunk, (bytes, bytearray)):
+        try:
+            return _text_chunk_stats(bytes(chunk).decode('utf-8', 'replace'))
+        except Exception:
+            return 0, 0
+    if isinstance(chunk, str):
+        return _text_chunk_stats(chunk)
+    if isinstance(chunk, dict):
+        return _json_delta_stats(chunk)
+    # Fast path: read attributes directly. Pydantic's model_dump() walks the
+    # whole object recursively and is called for every streamed token; the
+    # common ModelResponseStream case needs only delta.content/reasoning and
+    # the optional usage block. Fall back to model_dump() for any other shape.
+    try:
+        choices = getattr(chunk, 'choices', None)
+        if choices is not None:
+            chars = 0
+            for choice in choices:
+                delta = getattr(choice, 'delta', None)
+                if delta is None:
+                    delta = getattr(choice, 'message', None)
+                if delta is None:
+                    continue
+                for field in ('content', 'reasoning_content', 'reasoning', 'text'):
+                    value = getattr(delta, field, None)
+                    if isinstance(value, str):
+                        chars += len(value)
+                    elif isinstance(value, (list, tuple)):
+                        # Multimodal/list-shaped blocks (e.g. [{text: ...}]):
+                        # count their text instead of dropping it and falling
+                        # back to a potentially heavier model_dump.
+                        for item in value:
+                            if isinstance(item, dict):
+                                for key in ('text', 'content', 'thinking'):
+                                    if isinstance(item.get(key), str):
+                                        chars += len(item[key])
+                            else:
+                                for key in ('text', 'content', 'thinking'):
+                                    nested = getattr(item, key, None)
+                                    if isinstance(nested, str):
+                                        chars += len(nested)
+                for call in getattr(delta, 'tool_calls', None) or []:
+                    fn = getattr(call, 'function', None)
+                    value = getattr(fn, 'arguments', None) if fn is not None else getattr(call, 'arguments', None)
+                    if isinstance(value, str):
+                        chars += len(value)
+            usage = getattr(chunk, 'usage', None)
+            completion = int(getattr(usage, 'completion_tokens', 0) or 0) if usage is not None else 0
+            if chars or completion:
+                return chars, completion
+    except Exception:
+        pass
+    try:
+        dumped = chunk.model_dump(mode='json', exclude_none=True)
+        if isinstance(dumped, dict):
+            return _json_delta_stats(dumped)
+    except Exception:
+        pass
+    return 0, 0
+
+
+def _stream_identity(request_data, user_api_key_dict):
+    """(key, alias, user_id, model) usable by the streaming iterator hook."""
+    rd = request_data if hasattr(request_data, 'get') else {}
+    raw_meta = rd.get('metadata')
+    meta = raw_meta if hasattr(raw_meta, 'get') else {}
+    key = str(rd.get('litellm_call_id') or meta.get('litellm_call_id') or '')
+    if not key:
+        try:
+            key = str(getattr(rd.get('litellm_logging_obj'), 'litellm_call_id', '') or '')
+        except Exception:
+            key = ''
+    alias = ''
+    user_id = ''
+    try:
+        alias = str(getattr(user_api_key_dict, 'key_alias', '') or '')
+    except Exception:
+        pass
+    if not alias:
+        alias = str(meta.get('user_api_key_alias') or '')
+    try:
+        user_id = str(getattr(user_api_key_dict, 'user_id', '') or '')
+    except Exception:
+        pass
+    if not user_id:
+        user_id = str(meta.get('user_api_key_user_id') or meta.get('user_id') or '')
+    model = str(rd.get('model') or meta.get('model') or '')
+    return key, alias, user_id, model
+
+
+def _observe_stream_chunk(state, chunk):
+    if not state or not state.get('key'):
+        return
+    chars, completion = _chunk_stats(chunk)
+    if chars <= 0 and completion <= 0:
+        return
+    now = time.time()
+    with _STREAMS_LOCK:
+        st = _STREAMS.get(state['key'])
+        if st is None:
+            return
+        if st['decode_since'] is None:
+            st['decode_since'] = now
+        st['chars'] += chars
+        st['exact'] = max(st['exact'], completion)
+        st['tokens'] = max(st['exact'], int(math.ceil(st['chars'] / CHARS_PER_TOKEN)))
+
+
+def _flush_stream(state, force=False):
+    if not state or not state.get('key'):
+        return
+    now = time.time()
+    with _STREAMS_LOCK:
+        st = _STREAMS.get(state['key'])
+        if not st:
+            return
+        tokens = int(st['tokens'] or 0)
+        if tokens <= 0:
+            return
+        due = force or st['last_write'] == 0.0 or now - st['last_write'] >= PROGRESS_STEP_S
+        if not due:
+            return
+        snapshot = (st['lookup_key'], st['alias'], st['user_id'], tokens, st['decode_since'])
+        st['last_write'] = now
+    try:
+        _progress(*snapshot)
+    except Exception as e:                            # noqa: BLE001 — never fatal
+        print('dgx_inflight: progress: %s: %s' % (type(e).__name__, e), file=sys.stderr)
+
+
 def _normalise_system(messages):
     """Return `messages` with every `system` entry merged into ONE, placed first.
 
@@ -169,6 +448,49 @@ class InflightActivity(CustomLogger):
         except Exception as exc:                     # never fail the request
             print(f"[inflight] system normalisation ignored: {exc}", flush=True)
         return data
+
+    async def async_post_call_streaming_iterator_hook(  # pyright: ignore[reportIncompatibleMethodOverride]
+        self, user_api_key_dict=None, response=None, request_data=None,
+    ):
+        """Observe streamed chunks to expose a live per-user decode estimate.
+
+        The hook yields every chunk UNCHANGED. Any observation failure is
+        swallowed: the request must never depend on activity tracking.
+        """
+        state = None
+        try:
+            key, alias, user_id, model = _stream_identity(request_data, user_api_key_dict)
+            if key or alias or user_id:
+                state = {'key': key, 'lookup_key': key, 'alias': alias, 'user_id': user_id,
+                         'model': model, 'chars': 0, 'exact': 0, 'tokens': 0,
+                         'decode_since': None, 'last_write': 0.0}
+                if not state['key']:
+                    # Keyless streams of the same actor must not share in-memory
+                    # state; only the DB lookup is actor-based.
+                    state['key'] = 'stream:%s' % id(state)
+                with _STREAMS_LOCK:
+                    _STREAMS[state['key']] = state
+        except Exception:
+            state = None
+        try:
+            async for chunk in response:
+                try:
+                    _observe_stream_chunk(state, chunk)
+                except Exception:
+                    pass
+                yield chunk
+                try:
+                    _flush_stream(state)
+                except Exception:
+                    pass
+        finally:
+            try:
+                _flush_stream(state, force=True)
+            except Exception:
+                pass
+            if state and state.get('key'):
+                with _STREAMS_LOCK:
+                    _STREAMS.pop(state['key'], None)
 
     def log_pre_api_call(self, model=None, messages=None, kwargs=None):
         # System-message normalisation lives in `async_pre_call_hook`: mutating

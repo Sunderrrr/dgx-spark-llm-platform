@@ -122,6 +122,216 @@ class InflightActivityTest(unittest.TestCase):
                                 start_time=None, end_time=None)
         self.assertEqual(self._rows(), [])
 
+    # ── Live decode progress (streaming iterator hook) ─────────────────────
+    def _consume(self, hook, chunks, request_data=None):
+        import asyncio
+        from types import SimpleNamespace
+
+        async def source():
+            for chunk in chunks:
+                yield chunk
+
+        async def run():
+            out = []
+            async for chunk in hook.async_post_call_streaming_iterator_hook(
+                user_api_key_dict=SimpleNamespace(key_alias='alice-1', user_id='alice'),
+                response=source(),
+                request_data=request_data or {'litellm_call_id': 'c1', 'model': 'qwen4-35b-a3b-q8'},
+            ):
+                out.append(chunk)
+            return out
+
+        return asyncio.run(run())
+
+    def test_old_table_gains_progress_columns(self):
+        conn = sqlite3.connect(self.path)
+        conn.execute('CREATE TABLE inflight (request_key TEXT PRIMARY KEY, alias TEXT, '
+                     'user_id TEXT, model TEXT, started_at REAL NOT NULL)')
+        conn.commit()
+        conn.close()
+        self.assertEqual(self.mod._record(_kwargs('c1')), 1)
+        conn = sqlite3.connect(self.path)
+        columns = {row[1] for row in conn.execute('PRAGMA table_info(inflight)')}
+        conn.close()
+        self.assertTrue({'tokens', 'decode_since'} <= columns)
+        self.assertEqual(self._rows()[0][0], 'c1')
+
+    def test_stream_hook_estimates_and_records_decoded_tokens(self):
+        self.mod._record(_kwargs('c1', 'alice-1', 'alice', 'qwen4-35b-a3b-q8'))
+        chunks = [
+            {'choices': [{'delta': {'content': 'Bonjour '}}]},
+            {'choices': [{'delta': {'content': 'le monde'}}]},
+            {'choices': [{'delta': {}, 'finish_reason': 'stop'}], 'usage': {'completion_tokens': 5}},
+        ]
+        out = self._consume(self.mod.InflightActivity(), chunks)
+        self.assertEqual(out, chunks, 'chunks are yielded unchanged')
+        conn = sqlite3.connect(self.path)
+        tokens, decode_since = conn.execute(
+            "SELECT tokens, decode_since FROM inflight WHERE request_key='c1'").fetchone()
+        conn.close()
+        self.assertGreaterEqual(tokens, 5)
+        self.assertIsNotNone(decode_since)
+        self.assertEqual(self.mod._remove(_kwargs('c1', 'alice-1', 'alice')), 1)
+
+    def test_stream_hook_reads_sse_bytes_and_usage(self):
+        self.mod._record(_kwargs('c2', 'bob-1', 'bob', 'auto-model'))
+        chunks = [
+            b'data: {"choices":[{"delta":{"content":"hello"}}]}\n\n',
+            b'data: {"choices":[{"delta":{"content":" world"}}]}\n\n',
+            b'data: {"choices":[{"delta":{}}],"usage":{"completion_tokens":2}}\n\ndata: [DONE]\n\n',
+        ]
+        out = self._consume(self.mod.InflightActivity(), chunks,
+                            {'litellm_call_id': 'c2', 'model': 'auto-model'})
+        self.assertEqual(out, chunks)
+        conn = sqlite3.connect(self.path)
+        tokens, decode_since = conn.execute(
+            "SELECT tokens, decode_since FROM inflight WHERE request_key='c2'").fetchone()
+        conn.close()
+        self.assertEqual(tokens, 3)  # 11 chars / 4 -> 3, beats usage 2
+        self.assertIsNotNone(decode_since)
+
+    def test_stream_hook_never_breaks_on_bad_chunk(self):
+        class BadChunk:
+            def model_dump(self, **kwargs):
+                raise RuntimeError('boom')
+
+        self.mod._record(_kwargs('c3', 'alice-1', 'alice'))
+        chunks = [BadChunk(), {'choices': [{'delta': {'content': 'ok'}}]}]
+        out = self._consume(self.mod.InflightActivity(), chunks,
+                            {'litellm_call_id': 'c3', 'model': 'auto-model'})
+        self.assertEqual(len(out), 2)
+        self.assertIs(out[0], chunks[0])
+        conn = sqlite3.connect(self.path)
+        tokens = conn.execute("SELECT tokens FROM inflight WHERE request_key='c3'").fetchone()[0]
+        conn.close()
+        self.assertEqual(tokens, 1)
+
+    def test_stream_hook_counts_object_reasoning_and_tool_calls(self):
+        class ObjChunk:
+            def model_dump(self, **kwargs):
+                return {'choices': [{'delta': {
+                    'reasoning_content': 'think ',
+                    'tool_calls': [{'function': {'arguments': '{\"a\": 1}'}}],
+                }}]}
+
+        self.mod._record(_kwargs('c4', 'alice-1', 'alice', 'auto-model'))
+        out = self._consume(self.mod.InflightActivity(), [ObjChunk()],
+                            {'litellm_call_id': 'c4', 'model': 'auto-model'})
+        self.assertEqual(len(out), 1)
+        conn = sqlite3.connect(self.path)
+        tokens, decode_since = conn.execute(
+            "SELECT tokens, decode_since FROM inflight WHERE request_key='c4'").fetchone()
+        conn.close()
+        # 'think ' (6) + '{"a": 1}' (8) = 14 chars -> ceil(14/4) = 4 tokens.
+        self.assertEqual(tokens, 4)
+        self.assertIsNotNone(decode_since)
+
+    def test_stream_hook_counts_real_attribute_objects(self):
+        from types import SimpleNamespace
+
+        chunk = SimpleNamespace(choices=[SimpleNamespace(
+            delta=SimpleNamespace(content='Bonjour', reasoning_content=None, tool_calls=None)
+        )])
+        self.mod._record(_kwargs('c5', 'alice-1', 'alice', 'auto-model'))
+        self._consume(self.mod.InflightActivity(), [chunk],
+                      {'litellm_call_id': 'c5', 'model': 'auto-model'})
+        conn = sqlite3.connect(self.path)
+        tokens = conn.execute("SELECT tokens FROM inflight WHERE request_key='c5'").fetchone()[0]
+        conn.close()
+        self.assertEqual(tokens, 2)  # 7 chars / 4 -> ceil 2
+
+    def test_stream_hook_counts_list_content_with_other_fields(self):
+        from types import SimpleNamespace
+
+        chunk = SimpleNamespace(choices=[SimpleNamespace(
+            delta=SimpleNamespace(
+                content=[{'type': 'text', 'text': 'hello'}, SimpleNamespace(text=' world')],
+                reasoning_content='think ',
+                tool_calls=None,
+            )
+        )])
+        self.mod._record(_kwargs('c6', 'alice-1', 'alice', 'auto-model'))
+        self._consume(self.mod.InflightActivity(), [chunk],
+                      {'litellm_call_id': 'c6', 'model': 'auto-model'})
+        conn = sqlite3.connect(self.path)
+        tokens = conn.execute("SELECT tokens FROM inflight WHERE request_key='c6'").fetchone()[0]
+        conn.close()
+        # 'think ' (6) + 'hello' (5) + ' world' (6) = 17 chars -> ceil(17/4) = 5.
+        self.assertEqual(tokens, 5)
+
+    def test_progress_falls_back_to_the_newest_row_of_the_actor_only_when_keyless(self):
+        self.mod._record(_kwargs('c1', 'alice-1', 'alice'))
+        # A real key that matches no row (e.g. already closed) must not touch
+        # another concurrent request of the same actor.
+        self.mod._progress('unknown-key', 'alice-1', 'alice', 99, 111.0)
+        conn = sqlite3.connect(self.path)
+        tokens, decode_since = conn.execute(
+            "SELECT tokens, decode_since FROM inflight WHERE request_key='c1'").fetchone()
+        conn.close()
+        self.assertEqual(tokens, 0)
+        self.assertIsNone(decode_since)
+        # A keyless stream (empty key) uses the newest row of the actor.
+        self.mod._progress('', 'alice-1', 'alice', 42, 123.0)
+        conn = sqlite3.connect(self.path)
+        tokens, decode_since = conn.execute(
+            "SELECT tokens, decode_since FROM inflight WHERE request_key='c1'").fetchone()
+        conn.close()
+        self.assertEqual(tokens, 42)
+        self.assertEqual(decode_since, 123.0)
+
+    def test_keyless_concurrent_streams_keep_separate_state(self):
+        import asyncio
+        from types import SimpleNamespace
+
+        self.mod._record(_kwargs('c1', 'alice-1', 'alice'))
+        self.mod._record(_kwargs('c2', 'alice-1', 'alice'))
+        gate = asyncio.Event()
+
+        async def source(tag):
+            await gate.wait()
+            yield {'choices': [{'delta': {'content': tag * 4}}]}
+
+        async def consume(tag):
+            hook = self.mod.InflightActivity()
+            out = []
+            async for chunk in hook.async_post_call_streaming_iterator_hook(
+                user_api_key_dict=SimpleNamespace(key_alias='alice-1', user_id='alice'),
+                response=source(tag),
+                request_data={'model': 'auto-model'},    # no litellm_call_id
+            ):
+                out.append(chunk)
+            return out
+
+        async def run():
+            tasks = [asyncio.create_task(consume('a')), asyncio.create_task(consume('b'))]
+            for _ in range(50):
+                await asyncio.sleep(0.01)
+                with self.mod._STREAMS_LOCK:
+                    if len(self.mod._STREAMS) == 2:
+                        break
+            with self.mod._STREAMS_LOCK:
+                self.assertEqual(len(self.mod._STREAMS), 2, 'keyless streams need distinct state entries')
+            gate.set()
+            out = await asyncio.gather(*tasks)
+            self.assertEqual(len(out), 2)
+            with self.mod._STREAMS_LOCK:
+                self.assertEqual(self.mod._STREAMS, {})
+            # With two concurrent rows for the actor, the keyless fallback must
+            # not pick one and corrupt it.
+            conn = sqlite3.connect(self.path)
+            progress = conn.execute("SELECT tokens FROM inflight ORDER BY request_key").fetchall()
+            conn.close()
+            self.assertEqual(progress, [(0,), (0,)])
+
+        asyncio.run(run())
+
+    def test_stream_hook_ignores_unrecorded_request(self):
+        chunks = [{'choices': [{'delta': {'content': 'x'}}]}]
+        out = self._consume(self.mod.InflightActivity(), chunks,
+                            {'litellm_call_id': 'never-opened', 'model': 'auto-model'})
+        self.assertEqual(out, chunks)
+        self.assertEqual(self._rows(), [])
+
     def test_sync_hooks_not_fatal(self):
         """Same guarantee as for the async one: never a raised exception."""
         hooks = self.mod.InflightActivity()

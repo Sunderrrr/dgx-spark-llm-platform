@@ -14,11 +14,10 @@ Claude-native clients can use the Anthropic-compatible
 **`POST https://api.example.org/v1/messages`** instead, with the same keys and
 budgets.
 
-> **API clients: send a real `User-Agent`.** Cloudflare's browser-integrity
-> check rejects the default `Python-urllib/*` agent (error 1010) before the
-> request reaches the platform. `requests` and `curl` pass; a custom agent
-> always passes. This is edge configuration, not something the portal can
-> relax.
+The API hostname is served directly (TLS at the reverse proxy), not through
+Cloudflare, so API clients do not need a browser-like `User-Agent`; `curl`,
+`requests` and library agents all reach the gateway. The portal hostname is
+Cloudflare-proxied and keeps its own browser-integrity check.
 
 Keys, spend and budgets are managed from **Settings ▸ API keys** — see
 [features → API keys](features.md#api-keys) and the

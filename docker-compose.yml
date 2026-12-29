@@ -212,6 +212,11 @@ services:
         size=$${size:-0}
         case "$$size" in *[!0-9]*) size=0 ;; esac
         if [ "$$size" -gt 20000000 ]; then mv /run/dgx/litellm.log /run/dgx/litellm.log.1; fi
+        # PROXY_BASE_URL should never carry a trailing slash: discovery metadata
+        # is built by appending paths to it. Strip it here so a trailing slash
+        # in DGX_API cannot produce `https://api.example.org//authorize`.
+        while [ "$${PROXY_BASE_URL%/}" != "$$PROXY_BASE_URL" ]; do PROXY_BASE_URL=$${PROXY_BASE_URL%/}; done
+        export PROXY_BASE_URL
         # The 1.110+ image renamed this file (`prod_entrypoint.sh` is gone, exit
         # 127) and runs as 65532 instead of root. The entrypoint takes an optional
         # COMPONENT first; without one it runs the proxy.

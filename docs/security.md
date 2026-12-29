@@ -31,12 +31,15 @@ Authentication itself is described in [authentication](authentication.md).
 
 ## Exposing the API publicly
 
-Path: `api.example.org` (**Cloudflare, proxied**) → **Traefik** →
-`http://litellm:4001`. LiteLLM listens on **4001 inside the Docker network** and
-publishes only on loopback; Traefik is attached to the same compose network
-and reaches it by service name (the portal does the same, via `LITELLM_URL`). The
-host name `dgx.lan:4001` that this page used to give answers nothing — do
-not route to the host.
+Path: `api.example.org` (DNS to the origin, TLS at **Traefik**) → **Traefik** →
+`http://litellm:4001`. The API hostname is deliberately reachable directly
+because API clients hit the origin; it has its own authentication (the keys).
+LiteLLM listens on **4001 inside the Docker network** and publishes only on
+loopback; Traefik is attached to the same compose network and reaches it by
+service name (the portal does the same, via `LITELLM_URL`). `/metrics` stays
+behind an IP allowlist (Cloudflare + operator networks). The host name
+`dgx.lan:4001` that this page used to give answers nothing — do not route to
+the host.
 Keep the route on `4001`, never to the runner (`8001`) or the engine (`8000`).
 Consider a per-key rate limit (rpm/tpm) in
 LiteLLM and a Cloudflare rate rule before opening to the internet — budgets cap
@@ -45,6 +48,17 @@ tokens/day, not request rate on a single GPU.
 API clients must send a real `User-Agent` (Cloudflare's browser-integrity check
 rejects the default `Python-urllib/*` agent before the request reaches the
 platform) — see [api](api.md).
+
+Only the API itself (`/v1/*`, `/models`, health checks) is exposed to the
+internet. The unused LiteLLM surfaces — admin UI/login/SSO, OAuth/OIDC and MCP
+discovery, Swagger/Scalar/OpenAPI, `/routes`, `/public/*` metadata and cost map
+— are restricted to operator LAN/VPN networks at Traefik and must not be
+reopened publicly. `PROXY_BASE_URL` is set to the public HTTPS origin
+(`DGX_API`) so any discovery metadata that remains reachable internally still
+advertises `https://` endpoints, never the reverse proxy's internal `http://`
+URL. The API responses carry HSTS, `Referrer-Policy`, `Permissions-Policy`,
+`X-Content-Type-Options: nosniff` and `X-Frame-Options: DENY` (CSP
+`frame-ancestors 'none'`).
 
 ## Accepted risks
 

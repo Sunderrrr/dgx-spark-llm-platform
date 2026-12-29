@@ -173,6 +173,12 @@ services:
       # login form. Admin goes through the portal (portal-rs), not this UI.
       DISABLE_ADMIN_UI: "True"
       # No LiteLLM SSO settings: they only served the admin UI disabled above.
+      # Public HTTPS origin of this gateway. LiteLLM builds OAuth/OIDC and MCP
+      # discovery metadata from it; without it, the reverse proxy's internal
+      # HTTP request leaks into the metadata (`http://api...` issuer/token
+      # endpoints, a downgrade for clients and a broken issuer). Must match
+      # the public URL clients use.
+      PROXY_BASE_URL: ${DGX_API:?set DGX_API in .env (see .env.example)}
     # The proxy also writes to /run/dgx/litellm.log (shared with portal-rs,
     # mounted read-only there) so the Support can read its logs with the same
     # `read_logs` tool as the GPU services — without going through the runner

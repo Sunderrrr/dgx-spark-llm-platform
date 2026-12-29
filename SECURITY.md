@@ -398,18 +398,23 @@ accounts is a security parameter — keep it small.
   it is *not* silenced (doing so would mean forgoing digest-pinning). The
   residual risk is only keys that already hit the log — rotate them. The
   portal never puts a key in a URL again.
-- **HSTS: in place on the portal, still missing on the API (measured
-  2026-09-13; portal header re-checked 2026-12-23).** `dgx.example.org` answers
+- **HSTS: in place on the portal and the API (portal re-checked 2026-12-23;
+  API verified 2026-12-29).** `dgx.example.org` answers
   `strict-transport-security: max-age=31536000; includeSubDomains` (the portal
   sets 63072000 in `proxy.ts`, but Cloudflare's HSTS setting currently rewrites
-  it to 31536000), while
-  `api.example.org` sends **no HSTS header at all** — the previous claim that
-  HSTS was "resolved" only ever covered the portal. The fix belongs in the
-  **Cloudflare zone setting** (SSL/TLS → Edge Certificates → HSTS), which covers
-  both hostnames in one toggle. It must *not* be done by adding a Traefik
-  middleware to Traefik's dynamic routing file, since that file is rewritten by
-  an external Traefik configuration agent and a hand edit would silently
-  disappear.
+  it to 31536000). `api.example.org` is served directly, so the Cloudflare zone
+  toggle cannot cover it; it now answers the same header from LiteLLM's
+  security-headers middleware (`LITELLM_ENABLE_HSTS=true` in compose), which
+  survives edge syncs. The optional Referrer-Policy/Permissions-Policy and the
+  path restrictions are added by the host-local `api-headers`/`api-ops` Traefik
+  middleware (see the next item).
+- **API edge rules vs the Traefik configuration agent.** `/opt/traefik/dynamic/routes.yml`
+  is rewritten by `traefik-manager-agent`, so hand edits there are not durable.
+  The `api-ops`, `ipallowlist-private` and `api-headers` definitions applied on
+  2026-12-29 (backup `routes.yml.avant-hardening-*`) must be ported to Traefik
+  Manager's source, otherwise its next push drops the path restrictions and the
+  two extra headers. LiteLLM's HSTS, CSP `frame-ancestors`, `X-Frame-Options`
+  and `nosniff` are in-process and survive that sync.
 - **Two third-party administration containers run from a floating `:latest`
   tag.** Neither is started from `docker-compose.yml` (both are `docker run`,
   `unless-stopped`), so no declarative file pins them. One is a generic

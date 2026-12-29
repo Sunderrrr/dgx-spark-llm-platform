@@ -52,13 +52,19 @@ hostname, `dgx.example.org`, is Cloudflare-proxied and keeps its own checks).
 Only the API itself (`/v1/*`, `/models`, health checks) is exposed to the
 internet. The unused LiteLLM surfaces — admin UI/login/SSO, OAuth/OIDC and MCP
 discovery, Swagger/Scalar/OpenAPI, `/routes`, `/public/*` metadata and cost map
-— are restricted to operator LAN/VPN networks at Traefik and must not be
-reopened publicly. `PROXY_BASE_URL` is set to the public HTTPS origin
+— are restricted to operator LAN/VPN networks by the host-local Traefik
+`api-ops`/`ipallowlist-private` edge rules and must not be reopened publicly.
+`PROXY_BASE_URL` is set to the public HTTPS origin
 (`DGX_API`) so any discovery metadata that remains reachable internally still
 advertises `https://` endpoints, never the reverse proxy's internal `http://`
-URL. The API responses carry HSTS, `Referrer-Policy`, `Permissions-Policy`,
-`X-Content-Type-Options: nosniff` and `X-Frame-Options: DENY` (CSP
-`frame-ancestors 'none'`).
+URL. LiteLLM itself sets `Strict-Transport-Security` (`LITELLM_ENABLE_HSTS=true`
+in compose), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and CSP
+`frame-ancestors 'none'`; the edge `api-headers` middleware adds
+`Referrer-Policy` and `Permissions-Policy`. The edge rules live in
+`/opt/traefik/dynamic/routes.yml`, which `traefik-manager-agent` rewrites: they
+must be kept in Traefik Manager's source, as noted in
+[`SECURITY.md`](../SECURITY.md) §3.3 — a hand-edited routes file is not durable,
+while the LiteLLM headers above survive a routing sync.
 
 ## Accepted risks
 

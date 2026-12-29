@@ -179,6 +179,10 @@ services:
       # endpoints, a downgrade for clients and a broken issuer). Must match
       # the public URL clients use.
       PROXY_BASE_URL: ${DGX_API:?set DGX_API in .env (see .env.example)}
+      # LiteLLM's security-headers middleware sets HSTS only with this flag;
+      # the API is HTTPS-only. Keeping it in-process means HSTS survives a
+      # Traefik routing sync (the edge adds Referrer-Policy/Permissions-Policy).
+      LITELLM_ENABLE_HSTS: "True"
     # The proxy also writes to /run/dgx/litellm.log (shared with portal-rs,
     # mounted read-only there) so the Support can read its logs with the same
     # `read_logs` tool as the GPU services — without going through the runner

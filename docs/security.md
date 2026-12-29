@@ -31,20 +31,40 @@ Authentication itself is described in [authentication](authentication.md).
 
 ## Exposing the API publicly
 
-Path: `api.example.org` (**Cloudflare, proxied**) → **Traefik** →
-`http://litellm:4001`. LiteLLM listens on **4001 inside the Docker network** and
-publishes only on loopback; Traefik is attached to the same compose network
-and reaches it by service name (the portal does the same, via `LITELLM_URL`). The
-host name `dgx.lan:4001` that this page used to give answers nothing — do
-not route to the host.
+Path: `api.example.org` (DNS to the origin, TLS at **Traefik**) → **Traefik** →
+`http://litellm:4001`. The API hostname is deliberately reachable directly
+because API clients hit the origin; it has its own authentication (the keys).
+LiteLLM listens on **4001 inside the Docker network** and publishes only on
+loopback; Traefik is attached to the same compose network and reaches it by
+service name (the portal does the same, via `LITELLM_URL`). `/metrics` stays
+behind an IP allowlist (Cloudflare + operator networks). The host name
+`dgx.lan:4001` that this page used to give answers nothing — do not route to
+the host.
 Keep the route on `4001`, never to the runner (`8001`) or the engine (`8000`).
 Consider a per-key rate limit (rpm/tpm) in
-LiteLLM and a Cloudflare rate rule before opening to the internet — budgets cap
-tokens/day, not request rate on a single GPU.
+LiteLLM and an edge request-rate limit before opening to the internet — budgets
+cap tokens/day, not request rate on a single GPU.
 
-API clients must send a real `User-Agent` (Cloudflare's browser-integrity check
-rejects the default `Python-urllib/*` agent before the request reaches the
-platform) — see [api](api.md).
+The API hostname is **not** behind Cloudflare: there is no browser-integrity
+check on it, and API clients do not need a browser `User-Agent` (the portal
+hostname, `dgx.example.org`, is Cloudflare-proxied and keeps its own checks).
+
+Only the API itself (`/v1/*`, `/models`, health checks) is exposed to the
+internet. The unused LiteLLM surfaces — admin UI/login/SSO, OAuth/OIDC and MCP
+discovery, Swagger/Scalar/OpenAPI, `/routes`, `/public/*` metadata and cost map
+— are restricted to operator LAN/VPN networks by the host-local Traefik
+`api-ops`/`ipallowlist-private` edge rules and must not be reopened publicly.
+`PROXY_BASE_URL` is set to the public HTTPS origin
+(`DGX_API`) so any discovery metadata that remains reachable internally still
+advertises `https://` endpoints, never the reverse proxy's internal `http://`
+URL. LiteLLM itself sets `Strict-Transport-Security` (`LITELLM_ENABLE_HSTS=true`
+in compose), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and CSP
+`frame-ancestors 'none'`; the edge `api-headers` middleware adds
+`Referrer-Policy` and `Permissions-Policy`. The edge rules live in
+`/opt/traefik/dynamic/routes.yml`, which `traefik-manager-agent` rewrites: they
+must be kept in Traefik Manager's source, as noted in
+[`SECURITY.md`](../SECURITY.md) §3.3 — a hand-edited routes file is not durable,
+while the LiteLLM headers above survive a routing sync.
 
 ## Accepted risks
 
@@ -71,10 +91,14 @@ in this repository's code — they live in systemd and Traefik on the host, and
 must not be undone:
 
 - **`/opt/traefik/dynamic/routes.yml`** carries an `ipallowlist-public`
-  middleware on the `dgx` and `api` routers: only Cloudflare's published ranges
-  plus the operator's own networks (LAN, Netbird, loopback) may reach the vhosts.
-  Before it, a client hitting the ORIGIN IP with the right `Host` skipped every
-  Cloudflare control and read `/metrics` (pen test M3).
+  middleware on the `dgx` router and on the API's `/metrics` router: only
+  Cloudflare's published ranges plus the operator's own networks (LAN, Netbird,
+  loopback) may reach them. The API hostname itself is direct-to-origin by
+  design (API clients hit it directly; its authentication is the API keys);
+  the unused LiteLLM admin/UI/login/docs/OAuth/MCP/public-metadata paths are
+  private-only (`ipallowlist-private`). Before the `/metrics` guard, a client
+  hitting the origin IP with the right `Host` skipped every Cloudflare control
+  and read `/metrics` (pen test M3).
 - **`ip6tables` DOCKER-USER** mirrors the IPv4 allowlist of every filtered
   published port (DROP, loopback only): `docker-proxy` publishes the same ports
   on `[::]` and userland-proxy forwarding never passes the IPv4 chain (pen test

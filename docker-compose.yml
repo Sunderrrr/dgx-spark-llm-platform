@@ -173,6 +173,16 @@ services:
       # login form. Admin goes through the portal (portal-rs), not this UI.
       DISABLE_ADMIN_UI: "True"
       # No LiteLLM SSO settings: they only served the admin UI disabled above.
+      # Public HTTPS origin of this gateway. LiteLLM builds OAuth/OIDC and MCP
+      # discovery metadata from it; without it, the reverse proxy's internal
+      # HTTP request leaks into the metadata (`http://api...` issuer/token
+      # endpoints, a downgrade for clients and a broken issuer). Must match
+      # the public URL clients use.
+      PROXY_BASE_URL: ${DGX_API:?set DGX_API in .env (see .env.example)}
+      # LiteLLM's security-headers middleware sets HSTS only with this flag;
+      # the API is HTTPS-only. Keeping it in-process means HSTS survives a
+      # Traefik routing sync (the edge adds Referrer-Policy/Permissions-Policy).
+      LITELLM_ENABLE_HSTS: "True"
     # The proxy also writes to /run/dgx/litellm.log (shared with portal-rs,
     # mounted read-only there) so the Support can read its logs with the same
     # `read_logs` tool as the GPU services — without going through the runner
@@ -206,6 +216,11 @@ services:
         size=$${size:-0}
         case "$$size" in *[!0-9]*) size=0 ;; esac
         if [ "$$size" -gt 20000000 ]; then mv /run/dgx/litellm.log /run/dgx/litellm.log.1; fi
+        # PROXY_BASE_URL should never carry a trailing slash: discovery metadata
+        # is built by appending paths to it. Strip it here so a trailing slash
+        # in DGX_API cannot produce `https://api.example.org//authorize`.
+        while [ "$${PROXY_BASE_URL%/}" != "$$PROXY_BASE_URL" ]; do PROXY_BASE_URL=$${PROXY_BASE_URL%/}; done
+        export PROXY_BASE_URL
         # The 1.110+ image renamed this file (`prod_entrypoint.sh` is gone, exit
         # 127) and runs as 65532 instead of root. The entrypoint takes an optional
         # COMPONENT first; without one it runs the proxy.

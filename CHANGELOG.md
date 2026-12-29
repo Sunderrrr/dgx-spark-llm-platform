@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+- **Surface publique de l'API durcie (29/12/2026, suite au pentest externe)** :
+  seul `/v1/*` (plus `/models` et les sondes de santé) reste exposé sur
+  `api.cronos.website` ; l'UI admin, les routes login/SSO, les découvertes
+  OAuth/OIDC/MCP, Swagger/Scalar/OpenAPI, `/routes` et `/public/*` sont
+  restreints aux réseaux d'exploitation au niveau de Traefik. `PROXY_BASE_URL`
+  est fixé à l'origine HTTPS publique (`DGX_API`) pour que les métadonnées
+  OAuth/OIDC/MCP n'annoncent plus `http://api…` ; HSTS est activé dans LiteLLM
+  (`LITELLM_ENABLE_HSTS`), et le bord ajoute `Referrer-Policy` et
+  `Permissions-Policy`.
+
 - **Alias `custom/auto-model` (28/12/2026)** : `auto-model` est désormais aussi
   enregistré sous le nom `custom/auto-model`, pour les clients compatibles
   OpenAI qui préfixent l'identifiant par leur fournisseur `custom/` (par exemple

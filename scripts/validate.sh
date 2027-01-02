@@ -121,7 +121,7 @@ refuse() {
 # property of the code — it is a property of the queue. Measuring the queue lets
 # the run say "not run: the machine was serving users" instead of "broken".
 busy_avg_seconds() {
-  docker exec litellm-postgres psql -U litellm -d litellm -Atc \
+  docker exec dgx-litellm-postgres psql -U litellm -d litellm -Atc \
     'select coalesce(round(avg(extract(epoch from ("endTime"-"startTime")))),0) from "LiteLLM_SpendLogs" where "startTime" > now() - interval '"'"'15 minutes'"'"';' \
     2>/dev/null | tr -d ' ' | head -1
 }
@@ -287,7 +287,7 @@ check_backup() {
   # yet. The upload itself reads the archive back from the bucket before
   # reporting success (portal-rs/src/backups.rs), so a run that reports ok is verified.
   local cfg
-  cfg=$(docker exec portal-rs portal backup-settings 2>/dev/null) \
+  cfg=$(docker exec dgx-portal-rs portal backup-settings 2>/dev/null) \
     || { echo "portal-rs did not answer (backup settings)"; return 1; }
   python3 - "$cfg" /var/backups/dgx/state.json <<'PY'
 import json, sys

@@ -366,7 +366,7 @@ def portal_db_file() -> str:
     same file the Flask backend reads until its retirement (lot 4)."""
     import subprocess
     r = subprocess.run(
-        ["docker", "inspect", "portal-rs", "-f",
+        ["docker", "inspect", "dgx-portal-rs", "-f",
          '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Source}}{{end}}{{end}}'],
         capture_output=True, text=True, timeout=30)
     src = r.stdout.strip()

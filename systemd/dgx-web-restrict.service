@@ -19,7 +19,7 @@ RemainAfterExit=yes
 # declaring protection that was never installed.
 Restart=on-failure
 RestartSec=15
-# The subnet is deliberately NOT pinned in docker-compose.yml (pinning it
+# The subnet is deliberately NOT pinned in compose.yaml (pinning it
 # forces docker to recreate the network): so we read it at runtime.
 #
 # TWO filters, not one (audit of 2026-10-02). The first is the historical INPUT

@@ -106,6 +106,19 @@ docker compose up -d     # portal + API gateway + database + web search
 The Compose project is pinned to `ai-platform` (`COMPOSE_PROJECT_NAME`), so the
 checkout directory name does not change the networks or the volumes.
 
+Two Compose files ship with the repository:
+
+- `compose.yaml` — the **full** stack: portal, API gateway, database, web search
+  and the decisions service (`d1-decisions`). `docker compose up -d --wait` or
+  `make up` starts it.
+- `compose.minimal.yaml` — the **minimal** stack: portal + API gateway +
+  database only. `docker compose -f compose.minimal.yaml up -d --wait` or
+  `make up-minimal` starts it.
+
+The GPU runtime (chat engine, `vllm-runner`, ComfyUI video and the on-demand
+media sidecars) stays host-managed; see [architecture](docs/architecture.md) and
+[traefik](docs/traefik.md) for the edge integration.
+
 Then open the portal (`http://<host>:5000`, or your HTTPS domain behind Traefik),
 go to **Admin**, and launch a model from the catalog. The detailed guide
 (upgrades, host state, shipping a change to a running box):
@@ -136,6 +149,7 @@ loop:
 | [docs/agent-guide.md](docs/agent-guide.md) | **read first if you are an agent**: the enforced rules, the traps, and how to prove a change |
 | [docs/architecture.md](docs/architecture.md) | request path, components, repository layout, backend module map |
 | [docs/deployment.md](docs/deployment.md) | install, first launch, shipping a change to a running box |
+| [docs/traefik.md](docs/traefik.md) | edge integration: portal/API exposure, routers, allowlists, Traefik Manager, streaming |
 | [docs/configuration.md](docs/configuration.md) | `.env` keys, the token budget model, the Admin configuration tab |
 | [docs/authentication.md](docs/authentication.md) | SSO, LDAP, local accounts, blocking, deletion, sessions |
 | [docs/features.md](docs/features.md) | every portal page: playground, media, Support, admin, users |

@@ -221,7 +221,7 @@ Shell traps that cost real time:
 > **Refreshing these screenshots** — nothing here is hand-made: the whole set is
 > captured by `scripts/screenshots.py`, in **English** and in the **dark theme**,
 > with the dedicated **`demo`** account (a plain, non-admin account created by
-> `docker exec -u 10001 -e DEMO_PW="$(cat "$DEMO_CREDENTIALS_FILE")" portal-rs portal create-demo-account`
+> `docker exec -u 10001 -e DEMO_PW="$(cat "$DEMO_CREDENTIALS_FILE")" dgx-portal-rs portal create-demo-account`
 > — a screenshot must never expose a real person's dashboard). One command per step:
 >
 > ```bash
@@ -280,7 +280,7 @@ the human-readable half of the same promise. Both follow
 that does not match its entry cannot be published.
 
 While the major version is `0`, the **minor** carries breaking changes: anything
-that forces an operator to act (a service or volume in `docker-compose.yml`, a
+that forces an operator to act (a service or volume in `compose.yaml`, a
 key in `.env`, an HTTP contract, the model/sidecar catalog format) bumps minor
 (`0.1.0` → `0.2.0`). Everything else bumps patch. The major stays `0` while the
 deployment contract is still moving.

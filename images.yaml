@@ -1,0 +1,101 @@
+# Canonical image catalogue for the platform.
+#
+# One image name per component: the name built locally, referenced by Compose
+# and (for `publish: true`) pushed to Docker Hub by the release workflow. Keep
+# this file, compose*.yaml, the recreate scripts and docs/reference/images.md
+# in sync (scripts/check-docs.py verifies the catalogue).
+#
+# Registry namespace is deliberately not stored here: the publish workflow uses
+# the Docker Hub account from its secrets, and the release notes state the full
+# image references with digests. Images with `publish: false` stay local (or
+# GHCR) until their slimming and GPU validation land.
+version: 1
+
+first_party:
+  - name: portal-rs
+    image: dgx-portal-rs
+    dockerfile: Dockerfile.portal-rs
+    context: .
+    platforms: [linux/arm64, linux/amd64]
+    compose_service: portal-rs
+    container: dgx-portal-rs
+    lifecycle: core
+    publish: true
+  - name: portal-frontend
+    image: dgx-portal-frontend
+    dockerfile: dgx-portal-frontend/Dockerfile
+    context: dgx-portal-frontend
+    platforms: [linux/arm64, linux/amd64]
+    compose_service: dgx-portal-frontend
+    container: dgx-portal-frontend
+    lifecycle: core
+    publish: true
+  - name: decisions
+    image: dgx-d1-decisions:3b-cu130
+    dockerfile: decisions-d1/Dockerfile
+    context: decisions-d1
+    platforms: [linux/arm64]
+    compose_service: d1-decisions
+    container: dgx-d1-decisions
+    lifecycle: optional
+    publish: false
+  - name: asr
+    image: dgx-asr:cu130
+    dockerfile: asr/Dockerfile
+    context: asr
+    platforms: [linux/arm64]
+    container: asr
+    lifecycle: on-demand
+    publish: false
+  - name: voice-chatterbox
+    image: dgx-voice-chatterbox:2.0.0-cu130
+    dockerfile: voice/Dockerfile
+    context: voice
+    platforms: [linux/arm64]
+    container: voice
+    lifecycle: on-demand
+    publish: false
+  - name: voice-kyutai
+    image: dgx-voice-kyutai:1.6b-cu130
+    dockerfile: voice-kyutai/Dockerfile
+    context: voice-kyutai
+    platforms: [linux/arm64]
+    container: voice
+    lifecycle: on-demand
+    publish: false
+  - name: voice-qwen
+    image: dgx-voice-qwen:cu130
+    dockerfile: voice-qwen/Dockerfile
+    context: voice-qwen
+    platforms: [linux/arm64]
+    container: voice
+    lifecycle: on-demand
+    publish: false
+  - name: image-gen
+    image: dgx-image-gen:flux2-klein-4b
+    dockerfile: image-gen/Dockerfile
+    context: image-gen
+    platforms: [linux/arm64]
+    container: image
+    lifecycle: on-demand
+    publish: false
+
+# Upstream images: never re-hosted under our namespace; pinned by digest in
+# compose.minimal.yaml / compose.yaml. The OCR sidecar uses the upstream vLLM
+# image, selected by ocr/ocr-recreate.sh.
+upstream:
+  - name: postgres
+    image: postgres:15-alpine
+    used_by: compose.minimal.yaml
+  - name: litellm
+    image: ghcr.io/berriai/litellm
+    used_by: compose.minimal.yaml
+  - name: searxng
+    image: searxng/searxng
+    used_by: compose.yaml
+  - name: crawl4ai
+    image: unclecode/crawl4ai
+    used_by: compose.yaml
+  - name: ocr-vllm
+    image: vllm/vllm-openai
+    used_by: ocr/ocr-recreate.sh

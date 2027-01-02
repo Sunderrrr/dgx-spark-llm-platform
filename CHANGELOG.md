@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+- **Socle Compose normalisé (02/01/2027)** : `compose.yaml` (full : portail + API
+  + recherche web + décisions) et `compose.minimal.yaml` (portail + API) ; le
+  projet reste épinglé `ai-platform` ; services/DNS inchangés, conteneurs et
+  images passés en `dgx-*` (`images.yaml`) ; healthchecks frontend, LiteLLM,
+  SearXNG et décisions, `depends_on` sains, portail publié en loopback par
+  défaut. `d1-decisions` passe de l'unité systemd à Compose (unité retirée,
+  migration par `install.sh`). Ajout de `Makefile`, `scripts/doctor.sh`,
+  `deploy/traefik/` + `scripts/check-traefik-drift.sh` + `docs/traefik.md` ;
+  scripts, backup, monitoring et `deploy.sh` (attente `up --wait`) adaptés ;
+  tags des images sidecars alignés (`dgx-asr`, `dgx-voice-*`, `dgx-image-gen`,
+  `dgx-d1-decisions`).
+
 - **Scrub des données de site et remise à jour de la documentation (02/01/2027)** :
   le nom d'hôte réel et l'email non génériques de l'historique courant sont
   remplacés par des valeurs d'exemple ; les exemples de comptes et les chemins

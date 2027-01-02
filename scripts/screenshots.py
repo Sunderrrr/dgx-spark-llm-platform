@@ -31,7 +31,7 @@ Missing variable or unreadable file → only the STRUCTURAL patterns (email, key
 Prerequisites: playwright + chromium (`playwright install chromium`), and the
 password of the demonstration account in SHOTS_PW_FILE (default
 ~/shots/demo-credentials, chmod 600, outside the repo). The account is
-created with `docker exec portal-rs portal create-demo-account`; it is NOT an administrator —
+created with `docker exec dgx-portal-rs portal create-demo-account`; it is NOT an administrator —
 /admin and /users require granting is_admin for the duration of the capture,
 then removing it (the script refuses to capture those pages without the rights
 and deletes the file: a « Administrators only » page must not end up in the

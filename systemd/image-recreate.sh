@@ -75,4 +75,4 @@ exec docker run -d --name image --restart unless-stopped \
   -v "${HOME}/models/esrgan:/esrgan:ro" \
   -e MODEL_DIR=/model -e MODEL_NAME="$NAME" \
   -e IMAGE_STEPS="$STEPS" -e IMAGE_GUIDANCE="$GUIDANCE" \
-  ai-platform-image-gen
+  dgx-image-gen:flux2-klein-4b

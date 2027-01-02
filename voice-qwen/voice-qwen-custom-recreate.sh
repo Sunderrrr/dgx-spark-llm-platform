@@ -57,5 +57,5 @@ exec docker run -d --name voice --restart unless-stopped \
   -e HF_TOKEN_PATH=/app/no-hf-token \
   -e QWEN_TTS_FINETUNE_DIR=/app/finetune \
   -e QWEN_TTS_SPEAKER="$SPEAKER" \
-  qwen3-tts-voice:1.7b-cu130 \
+  dgx-voice-qwen:cu130 \
   python3 -m uvicorn server:app --host 0.0.0.0 --port 8004

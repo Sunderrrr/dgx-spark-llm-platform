@@ -40,5 +40,5 @@ exec docker run -d --name voice --restart unless-stopped \
   -e HF_HOME=/app/hf_cache \
   -e HF_TOKEN_PATH=/app/no-hf-token \
   -e KYUTAI_TTS_REPO="$1" \
-  kyutai-tts-voice:1.6b-cu130 \
+  dgx-voice-kyutai:1.6b-cu130 \
   python3 -m uvicorn server:app --host 0.0.0.0 --port 8004

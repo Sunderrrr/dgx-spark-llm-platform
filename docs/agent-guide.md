@@ -187,7 +187,7 @@ detail — read it before touching the area.
 5. **Never mount the whole `runtime/` into the gateway.** It holds the file that
    starts a **root** validation run; the gateway gets `./runtime/litellm` only, runs
    as uid 65532, and writes the in-flight database the portal reads read-only.
-   `docker-compose.yml`.
+   `compose.yaml`.
 6. **`host.docker.internal` is pinned — do not "fix" it back to `host-gateway`.**
    `host-gateway` follows the network attach order; packets then leave with a source
    the firewall drops and **nothing is logged**. After adding a network to
@@ -254,7 +254,7 @@ A change is proven by a command whose output you can quote, not by reasoning.
   the advertised context.
 - **A backup** — `./scripts/restore-drill.sh [archive]`: decrypt, untar,
   `PRAGMA integrity_check`, row counts. Exit 0, or the archive is an incident now.
-- **A fresh volume** — `docker logs portal-rs 2>&1 | grep setup`: the schema came
+- **A fresh volume** — `docker logs dgx-portal-rs 2>&1 | grep setup`: the schema came
   from the migrations and the `setup token:` line was printed once.
 
 Then say what you did **not** run. A PARTIAL run, a skipped journey or a check you
@@ -274,6 +274,7 @@ could not execute is reported as such — never rounded up to green.
 | [authentication](authentication.md) | SSO, LDAP, local accounts, blocking, deletion, sessions, avatars |
 | [configuration](configuration.md) | `.env` keys, first start, Admin → Config, the token budget model |
 | [deployment](deployment.md) | install, first launch, shipping a change, host state |
+| [traefik](traefik.md) | edge integration: portal/API exposure, routers, allowlists, Traefik Manager, streaming |
 | [api](api.md) | endpoints, `auto-model`, integration snippets, request contract |
 | [features](features.md) | every portal page, the Support assistant's action contract |
 | [ci](ci.md) | what CI runs, what only the box can run, why each job exists |

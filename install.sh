@@ -20,7 +20,7 @@ RUNNER_HOME="/var/lib/vllm-runner"
 # Both read from /etc/vllm-runner/paths.env (written in §7c below).
 VLLM_BIN="${HOME}/.local/bin/vllm"
 HF_HOME_DIR="${HOME}/.cache/huggingface"
-# The subnet the portal's URLs (172.19.0.1:8000/8001/8188, docker-compose.yml)
+# The subnet the portal's URLs (172.19.0.1:8000/8001/8188, compose.yaml)
 # and vllm-restrict.service are written for.
 DEFAULT_SUBNET="172.19.0.0/16"
 DEFAULT_GATEWAY="172.19.0.1"
@@ -70,7 +70,7 @@ if [ ! -x "$VLLM_BIN" ] && ! command -v vllm >/dev/null 2>&1; then
 fi
 
 # ── 4. Repository ───────────────────────────────────────────────────────────
-if [ -f docker-compose.yml ] && [ -d portal-rs ]; then
+if [ -f compose.yaml ] && [ -d portal-rs ]; then
   REPO_DIR="$(pwd)"
 else
   log "Cloning repository to $DEFAULT_DIR"
@@ -143,7 +143,7 @@ fi
 # model. Compose adopts a network created beforehand with its labels (verified,
 # Compose v5.2), so a fresh install creates it with the expected subnet. An
 # existing network is never touched (recreating it detaches running stacks).
-# The Compose project is pinned to ai-platform (compose top-level `name` and
+# The Compose project is pinned to ai-platform (compose.yaml `name:` and
 # COMPOSE_PROJECT_NAME in .env). Ask Compose for the resolved project name so
 # dotenv quoting/comments and the environment are interpreted exactly the same
 # way; fall back to ai-platform when .env is missing or Compose cannot parse
@@ -155,11 +155,11 @@ if ! docker network inspect "$NET" >/dev/null 2>&1; then
   docker network create --subnet "$DEFAULT_SUBNET" --gateway "$DEFAULT_GATEWAY" \
     --label com.docker.compose.project="$PROJECT" --label com.docker.compose.network=default \
     "$NET" >/dev/null \
-    || warn "could not create $NET on $DEFAULT_SUBNET (subnet taken?) — the portal will not reach the runner; see the subnet note in docker-compose.yml"
+    || warn "could not create $NET on $DEFAULT_SUBNET (subnet taken?) — the portal will not reach the runner; see the subnet note in compose.minimal.yaml"
 else
   sub=$(docker network inspect "$NET" -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}')
   [ "$sub" = "$DEFAULT_SUBNET" ] \
-    || warn "$NET has subnet $sub, not $DEFAULT_SUBNET — the portal will not reach the runner; see the subnet note in docker-compose.yml"
+    || warn "$NET has subnet $sub, not $DEFAULT_SUBNET — the portal will not reach the runner; see the subnet note in compose.minimal.yaml"
 fi
 
 # ── 6d. The runner daemon: the Rust binary, built from the repo ─────────────
@@ -190,7 +190,7 @@ MODELS_DIR=${HOME}/models
 TEMPLATES_DIR=${HOME}/models/templates
 EXL3_PY=${HOME}/venvs/exl3/bin/python
 # Host address the vllm-docker engine publishes on: the portal's bridge gateway
-# (docker-compose.yml, VLLM_API_URL). Loopback would hide the engine from the portal.
+# (compose.minimal.yaml, VLLM_API_URL). Loopback would hide the engine from the portal.
 VLLM_DOCKER_PUBLISH=172.19.0.1
 EOF
   chmod 0644 /etc/vllm-runner/paths.env
@@ -205,11 +205,18 @@ for unit in vllm-runner.service vllm-restrict.service dgx-docker-restrict.servic
              dgx-traefik-boot.service dgx-monitor.service dgx-monitor.timer \
              dgx-backup.service dgx-backup.timer dgx-logs.service dgx-logs.timer \
              dgx-validation.service dgx-validation.path \
-             comfyui.service comfyui-relay.service d1-decisions.service; do
+             comfyui.service comfyui-relay.service; do
   [ -f "systemd/$unit" ] || continue
   # Units use /root as the placeholder for the install user's home (see above).
   sed -e "s#/root/ai-platform#${REPO_DIR}#g" -e "s#/root/#${HOME%/}/#g" "systemd/$unit" > "/etc/systemd/system/$unit"
 done
+# The decisions service moved into the full Compose stack (d1-decisions).
+# Remove the former host unit on existing installs; Compose owns it now.
+if [ -f /etc/systemd/system/d1-decisions.service ]; then
+  systemctl disable --now d1-decisions.service >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/d1-decisions.service
+  systemctl daemon-reload >/dev/null 2>&1 || true
+fi
 # The site's firewall sources: a template only, never overwritten.
 [ -f /etc/default/dgx-firewall ] || install -m 0644 systemd/dgx-firewall.example /etc/default/dgx-firewall
 # earlyoom drop-in (GB10 unified memory: the kernel OOM killer cannot see GPU
@@ -347,11 +354,12 @@ cat <<EOF
 Next steps:
   1. Edit  $REPO_DIR/.env : set DGX_WEB and DGX_API (docker compose refuses
      to start without them). Nothing else is required there.
-  2. Start the stack:      cd $REPO_DIR && docker compose up -d
+  2. Start the stack:      cd $REPO_DIR && docker compose up -d        # full (portal + API + search + decisions)
+                           docker compose -f compose.minimal.yaml up -d # minimal (portal + API)
   3. Open the portal: http://<host>:5000 for a first look, or DGX_WEB behind
      your reverse proxy. The login page creates the OWNER account; it asks for
      the setup token printed in the portal's log:
-       docker logs portal-rs 2>&1 | grep setup
+       docker logs dgx-portal-rs 2>&1 | grep setup
   4. Admin → Config: LDAP, SSO and e-mail (all optional). Then Admin → launch
      a model from the catalog.
 

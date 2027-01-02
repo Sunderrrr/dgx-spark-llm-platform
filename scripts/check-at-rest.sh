@@ -16,7 +16,7 @@ fi
 
 # The volume name depends on the compose project: ask the container where its
 # /app/data actually lives instead of assuming `ai-platform_…`.
-VOL=$(docker inspect portal-rs -f '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Name}}{{end}}{{end}}' 2>/dev/null)
+VOL=$(docker inspect dgx-portal-rs -f '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Name}}{{end}}{{end}}' 2>/dev/null)
 if [ -z "$VOL" ]; then
   echo "cannot find the portal's data volume (is portal-rs running?)"
   exit 2

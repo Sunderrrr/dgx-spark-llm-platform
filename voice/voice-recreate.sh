@@ -89,4 +89,4 @@ exec docker run -d --name voice --restart unless-stopped \
   -v "${VOICE_CACHE}:/app/hf_cache" \
   -e HF_HOME=/app/hf_cache \
   -e HF_TOKEN_PATH=/app/no-hf-token \
-  chatterbox-voice:v2.0.0-cu130
+  dgx-voice-chatterbox:2.0.0-cu130

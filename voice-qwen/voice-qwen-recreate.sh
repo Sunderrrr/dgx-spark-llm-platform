@@ -68,5 +68,5 @@ exec docker run -d --name voice --restart unless-stopped \
   -e HF_HOME=/app/hf_cache \
   -e HF_TOKEN_PATH=/app/no-hf-token \
   -e QWEN_TTS_MODEL="Qwen/$MODEL" \
-  qwen3-tts-voice:1.7b-cu130 \
+  dgx-voice-qwen:cu130 \
   python3 -m uvicorn server:app --host 0.0.0.0 --port 8004

@@ -46,4 +46,4 @@ exec docker run -d --name asr --restart unless-stopped \
   -v "${HOME}/.cache/huggingface-asr:/app/hf_cache" \
   -e HF_HOME=/app/hf_cache \
   -e ASR_MODEL="$MODEL" \
-  whisper-asr:turbo-cu130
+  dgx-asr:cu130

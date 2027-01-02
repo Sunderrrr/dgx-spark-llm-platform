@@ -49,9 +49,9 @@ APP_NAME = "DGX platform"
 SERVICES = [
     ("vllm-runner", "http", "http://127.0.0.1:8001/status", (200, 401)),
     ("traefik", "container", "traefik", None),
-    ("litellm", "container", "litellm", None),
-    ("litellm-postgres", "container", "litellm-postgres", None),
-    ("portal-rs", "container", "portal-rs", None),
+    ("litellm", "container", "dgx-litellm", None),
+    ("litellm-postgres", "container", "dgx-litellm-postgres", None),
+    ("portal-rs", "container", "dgx-portal-rs", None),
     ("dgx-portal-frontend", "container", "dgx-portal-frontend", None),
 ]
 
@@ -79,7 +79,7 @@ DATA_FLOOR = 20         # never an alert while the watermark is < 20
 # database.
 # The portal binary answers these read-only questions itself
 # (portal-rs/src/monitor_read.rs) and opens the database read-only.
-PORTAL_READ = ["docker", "exec", "portal-rs", "portal"]
+PORTAL_READ = ["docker", "exec", "dgx-portal-rs", "portal"]
 
 
 def _data_intact(watermark):

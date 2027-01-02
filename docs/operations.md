@@ -312,16 +312,16 @@ A decision model is not a chat model: LiquidAI **d1-3B** reads a state and a
 schema of typed questions and returns probabilities in **one forward pass**. It
 has no chat endpoint, so it cannot be served on `:8000` without replacing the
 chat model — and it must not. It runs in its **own container**, started by
-`systemd/d1-decisions.service`, published on the docker bridge at
-`172.19.0.1:8002`:
+the full Compose stack (`d1-decisions` service, container `dgx-d1-decisions`),
+published on the docker bridge at `172.19.0.1:8002`:
 
 | Piece | Value |
 |---|---|
-| Unit | `d1-decisions.service` (`install.sh` installs it; enable it once with `systemctl enable --now d1-decisions`) |
-| Image | `d1-decisions:3b-cu130`, built from `decisions-d1/Dockerfile` (CUDA 13 runtime, torch cu130, `transformers>=5.14`) |
+| Service | `d1-decisions` in `compose.yaml` (part of the full stack; `docker compose up -d d1-decisions`) |
+| Image | `dgx-d1-decisions:3b-cu130`, built from `decisions-d1/Dockerfile` (CUDA 13 runtime, torch cu130, `transformers>=5.14`) |
 | Weights | mounted read-only at `/app/model`, in **bf16** (`config.json` → `"dtype": "bfloat16"`, loaded in bf16 on the GPU) |
 | HTTP | `POST /v1/systemone` served by `decisions-d1/server.py` (FastAPI), plus `GET /health` and `GET /v1/models` |
-| Publish | `-p 172.19.0.1:8002:8002` — docker bridge only, never host-wide |
+| Publish | `172.19.0.1:8002:8002` — docker bridge only, never host-wide |
 
 The System One contract (`state`, typed `questions`, `answers`, `usage`) is
 [api → decisions](api.md#decisions); the engine answers it itself — there is no
@@ -333,11 +333,11 @@ Rules, all of them structural or measured:
 - **It is a service, not an on-demand process.** Clef was spawned on request by
   the runner; that path was retired with Clef on 2026-11-25. d1 is small (5.9 GiB
   of bf16 weights) and stays warm next to the chat model, so a decision costs
-  milliseconds instead of a load on the first one. Once enabled, it comes up at
-  boot.
-- **It never replaces the chat model.** Starting or stopping this unit touches
-  only its own container.
-- **No memory limit on the container.** The unit sets no `--memory`: on the GB10
+  milliseconds instead of a load on the first one. In the full stack it starts
+  with the other services (`restart: unless-stopped`), so it comes up at boot.
+- **It never replaces the chat model.** Starting or stopping this service
+  touches only its own container.
+- **No memory limit on the container.** Compose sets no `mem_limit`: on the GB10
   a container memory cap also caps GPU memory and breaks CUDA loading.
 - **The port is on the docker bridge only.** `vllm-restrict.service` admits
   `8002` from loopback and `172.19.0.0/16` and drops it from the VPN — that is
@@ -348,33 +348,31 @@ Rules, all of them structural or measured:
 - **The runner's `/decisions/*` routes are legacy.** `vllm-runner-rs/src/decisions.rs`
   still answers `/decisions/status|start|stop|logs`, and Admin → Modèles still
   has buttons wired to them, but they do **not** manage this container (a start
-  there would try to bind a port the container already holds). Use systemd.
+  there would try to bind a port the container already holds). Use Compose.
 
 ### Running it
 
-1. **Start / stop / inspect**:
+1. **Start / stop / inspect** (full stack):
    ```bash
-   sudo systemctl start d1-decisions      # or restart, stop
-   systemctl status d1-decisions
-   journalctl -u d1-decisions -f           # the container's output
+   docker compose up -d d1-decisions      # or restart, stop
+   docker compose ps d1-decisions
+   docker compose logs -f d1-decisions     # the container's output
    ```
-   `journalctl` is the log: the unit runs `docker run` under systemd, so the
-   container's stdout lands there.
-2. **Build the image** if it is absent — the unit only runs it:
+2. **Build the image** if it is absent (compose builds it from
+   `decisions-d1/`, or reuses the tagged local image):
    ```bash
-   docker build -t d1-decisions:3b-cu130 decisions-d1/
+   docker compose build d1-decisions
    ```
-   The weights live in the directory the unit mounts read-only at `/app/model`
-   (`/root/models/d1-3b` in the shipped unit; `install.sh` rewrites the home
-   prefix). The model ships its own code, loaded with `trust_remote_code` from
-   that read-only directory.
+   The weights live in the directory Compose mounts read-only at `/app/model`
+   (`${MODELS_DIR:-/root/models}/d1-3b`). The model ships its own code, loaded
+   with `trust_remote_code` from that read-only directory.
 3. **Check that it answers**:
    ```bash
    curl -fsS http://172.19.0.1:8002/health
    # {"status":"ok","model":"d1-3B","error":null}
    ```
    `503` with `"status":"loading"` means the weights are still loading; a
-   connection refused means the unit is down (`systemctl status`). `GET /v1/models`
+   connection refused means the service is down (`docker compose ps d1-decisions`). `GET /v1/models`
    answers `d1-3b`.
 4. **Verify end to end**, with a user key:
    ```bash
@@ -511,7 +509,7 @@ ecosystem:
 - **LiteLLM image**: pull `ghcr.io/berriai/litellm:main-stable`, check the
   embedded version, compare the Prisma migrations (`litellm_proxy_extras/migrations`)
   and probe on a throwaway database before replacing the digest in
-  `docker-compose.yml`; then recreate only the `litellm` service (never the
+  `compose.yaml`; then recreate only the `litellm` service (never the
   chat model) and re-check `runtime/inflight.db` (1 row during, 0 after),
   budgets and SpendLogs.
 - **Engines and sidecars** (checked weekly, applied only in a maintenance
@@ -621,8 +619,8 @@ are contracts, not decoration:
   1.114.2, **opening** uses the synchronous `log_pre_api_call`, while
   **closing** uses `async_log_success_event` / `async_log_failure_event` (the
   async twins of the pre-call hook are still never called; measure on a
-  throwaway container before trusting a new pin — see the history in
-  `docker-compose.yml`). `docker compose up -d` does not reload a modified
+  throwaway container before trusting a new pin — see the operator notes).
+  `docker compose up -d` does not reload a modified
   mounted file (use `restart`). It is SQLite because the proxy image has no
   PostgreSQL driver. A write error never surfaces (it goes to the proxy's error
   output). The **oldest** request of an account gives the displayed age. Expired
@@ -661,7 +659,7 @@ root** on the host (access to the docker socket + the 600 `.env`).
 
 - **`dgx-monitor.timer`/`.service`** (every 5 min) → `monitoring/monitor.py`:
   probes the always-up **core** (`vllm-runner` `:8001`, containers `traefik` /
-  `litellm` / `litellm-postgres` / `portal-rs` / `dgx-portal-frontend`) and sends an
+  `dgx-litellm` / `dgx-litellm-postgres` / `dgx-portal-rs` / `dgx-portal-frontend`) and sends an
   alert email to the alert recipient (Admin → Config) when a service goes down,
   then a recovery email. The SMTP settings are read through the portal
   container and kept in a root-only copy (`/var/lib/dgx-monitor/smtp.json`), so
@@ -675,7 +673,7 @@ root** on the host (access to the docker socket + the 600 `.env`).
   < 26 h): a missing/old backup counts as a service down.
 - **`dgx-backup.timer`/`.service`** (daily 03:00) → `scripts/backup.sh`:
   consistent SQLite copy of the portal database, `pg_dump` of the LiteLLM
-  database, `docker-compose.yml`, `.env` and `secrets/`, archived. **Admin →
+  database, `compose.yaml`, `.env` and `secrets/`, archived. **Admin →
   Stockage** chooses where it goes (local `/var/backups/dgx/archives`, 0700,
   the S3 bucket of Admin → Config, or both) and how many archives each keeps
   (default 7). The upload runs inside the portal (`portal-rs/src/backups.rs`: the
@@ -732,12 +730,14 @@ Traefik/DNS race, and a short checklist covers the rest.
 ## Updating a sidecar image (the tag is not obvious)
 
 The recreate scripts are what the runner calls, and they name the image the
-container will run — not the tag you may have built by hand:
+container will run — not the tag you may have built by hand (`images.yaml` is
+the single catalogue):
 
-- `asr-recreate.sh` → **`whisper-asr:turbo-cu130`** (build with
-  `docker build -f asr/Dockerfile -t whisper-asr:turbo-cu130 asr/`)
-- `image-recreate.sh` → **`ai-platform-image-gen`** (build with
-  `docker build -f image-gen/Dockerfile -t ai-platform-image-gen image-gen/`)
+- `asr-recreate.sh` → **`dgx-asr:cu130`** (`docker build -f asr/Dockerfile -t dgx-asr:cu130 asr/`)
+- `image-recreate.sh` → **`dgx-image-gen:flux2-klein-4b`** (`docker build -f image-gen/Dockerfile -t dgx-image-gen:flux2-klein-4b image-gen/`)
+- `voice-recreate.sh` → **`dgx-voice-chatterbox:2.0.0-cu130`** (`voice/Dockerfile`)
+- `voice-qwen-recreate.sh` / `voice-qwen-custom-recreate.sh` → **`dgx-voice-qwen:cu130`** (`voice-qwen/Dockerfile`)
+- `voice-kyutai-recreate.sh` → **`dgx-voice-kyutai:1.6b-cu130`** (`voice-kyutai/Dockerfile`)
 
 A rebuild under another tag changes nothing: the running container keeps the old
 image, and the version check (`docker exec asr python3 -c

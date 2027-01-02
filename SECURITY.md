@@ -112,7 +112,7 @@ like the other GPU-heavy routes instead of budget-capped.
 **`docker.sock` is NOT mounted nowhere on this host — this section said it was,
 which was false, and the error is instructive: the claim was about *our* stack
 while the machine also runs containers started outside it.** Two third-party
-administration agents, both started outside `docker-compose.yml`, mount it
+administration agents, both started outside `compose.yaml`, mount it
 (verified 2026-10-02 with `docker inspect`):
 
 - **A Docker control-plane agent** used to drive the runner. It *does* mount
@@ -121,7 +121,7 @@ administration agents, both started outside `docker-compose.yml`, mount it
   on the LAN/overlay but firewalled to exactly two admin hosts, and it requires a
   bearer token. It is **not currently running**.
 - **A second, generic container-management agent**, created **2026-09-26** after
-  the previous audit, by `docker run` (absent from `docker-compose.yml`, from this
+  the previous audit, by `docker run` (absent from `compose.yaml`, from this
   document and from the accepted-risk note). It mounts `/var/run/docker.sock:rw`
   **and** a host configuration directory read-write, runs as **root** (`uid 0`)
   with no `cap_drop` and no `no-new-privileges`. That directory holds the Traefik
@@ -420,7 +420,7 @@ accounts is a security parameter — keep it small.
   two extra headers. LiteLLM's HSTS, CSP `frame-ancestors`, `X-Frame-Options`
   and `nosniff` are in-process and survive that sync.
 - **Two third-party administration containers run from a floating `:latest`
-  tag.** Neither is started from `docker-compose.yml` (both are `docker run`,
+  tag.** Neither is started from `compose.yaml` (both are `docker run`,
   `unless-stopped`), so no declarative file pins them. One is a generic
   container-management agent, the other an external Traefik configuration agent.
   A `:latest` tag only moves when someone pulls, so the exposure is not a silent

@@ -95,7 +95,7 @@ OpenAI-shaped routes (`/v1/images/generations`, `/v1/audio/transcriptions`,
 `/v1/audio/speech`) and LiteLLM calls it as an `openai/...` model with
 `api_base: http://portal-rs:<PORTAL_RUST_PORT>/v1` (`5100` unless `.env` overrides it; the value is never written literally in a tracked file — the secret hooks compare against `.env`).
 
-**Why not pass-through endpoints.** The pinned LiteLLM (1.114.2, see `docker-compose.yml`) has them, and they
+**Why not pass-through endpoints.** The pinned LiteLLM (1.114.2, see `compose.yaml`) has them, and they
 authenticate the caller's key — but they also require
 `allowed_passthrough_routes` on the key, which answers *« This feature is only
 available for LiteLLM Enterprise users »* (measured). Registered models use the
@@ -177,8 +177,8 @@ scale. The platform serves one, LiquidAI **d1-3B**, in **bf16** (its
 `config.json` declares `"dtype": "bfloat16"`, loaded in bf16 on the GPU),
 registered as **`d1-3b`**, on the same gateway and with the same keys and
 budgets as chat. It is **not** a chat model: `/v1/chat/completions` does not
-exist for it. The engine is the `d1-decisions` container
-(`systemd/d1-decisions.service`), which serves `/v1/systemone` itself — there is
+exist for it. The engine is the `dgx-d1-decisions` container
+(`d1-decisions` Compose service, container `dgx-d1-decisions`), which serves `/v1/systemone` itself — there is
 no llama.cpp and no GGUF in this path. The admin catalog still carries a legacy
 `clef-q4km` name. It is a catalog label, not the served model.
 

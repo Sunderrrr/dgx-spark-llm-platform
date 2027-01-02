@@ -37,6 +37,14 @@ docker compose up -d       # portal + API gateway + database + web search
 The Compose project is pinned to `ai-platform` (`COMPOSE_PROJECT_NAME`), so the
 checkout directory name does not change the networks or the volumes.
 
+Two stacks are provided: `compose.yaml` is the full stack (portal, API gateway,
+database, web search, decisions service), started with `docker compose up -d
+--wait` or `make up`; `compose.minimal.yaml` is the portal + API + database only,
+started with `docker compose -f compose.minimal.yaml up -d --wait` or `make
+up-minimal`. The GPU runtime (chat engine, `vllm-runner`, ComfyUI, on-demand
+media sidecars) remains host-managed. Edge integration is documented in
+[traefik](traefik.md).
+
 Then open the portal (`http://<host>:5000`, or your HTTPS domain behind Traefik),
 go to **Admin**, and launch a model from the catalog.
 

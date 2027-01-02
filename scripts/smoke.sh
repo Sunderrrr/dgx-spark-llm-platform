@@ -39,14 +39,14 @@ code=$(curl -s -o /dev/null -w '%{http_code}' -m 15 "$API/v1/models")
 
 echo "· the portal reaches the host engines"
 # The portal's URLs target 172.19.0.1 (see the subnet note in
-# docker-compose.yml). On another subnet the packets leave with a source the
+# compose.yaml). On another subnet the packets leave with a source the
 # firewall drops, and the only symptom is « no model », with nothing logged.
 # Any HTTP answer counts (the runner asks for its token): only no answer fails.
-code=$(docker exec portal-rs sh -c 'curl -s -o /dev/null -w "%{http_code}" -m 5 "$VLLM_RUNNER_URL/status"' 2>/dev/null) || code=000
+code=$(docker exec dgx-portal-rs sh -c 'curl -s -o /dev/null -w "%{http_code}" -m 5 "$VLLM_RUNNER_URL/status"' 2>/dev/null) || code=000
 if [ "$code" != "000" ] && [ -n "$code" ]; then
   ok "runner reachable from the portal (HTTP $code)"
 else
-  gw=$(docker inspect portal-rs -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}={{$v.Gateway}} {{end}}' 2>/dev/null)
+  gw=$(docker inspect dgx-portal-rs -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}={{$v.Gateway}} {{end}}' 2>/dev/null)
   ko "runner unreachable from the portal — its networks: ${gw:-?} (expected a 172.19.0.1 gateway)"
 fi
 
@@ -59,7 +59,7 @@ echo "· the model serves an answer"
 # compose does, from .env, and never print it.
 LITELLM_MASTER_KEY=${LITELLM_MASTER_KEY:-$(grep -E '^LITELLM_MASTER_KEY=' "$DGX_ROOT/.env" 2>/dev/null | cut -d= -f2-)}
 BODY='{"model":"auto-model","messages":[{"role":"user","content":"say ok"}],"max_tokens":6}'
-code=$(printf 'Authorization: Bearer %s\n' "$LITELLM_MASTER_KEY" | docker exec -i portal-rs sh -c \
+code=$(printf 'Authorization: Bearer %s\n' "$LITELLM_MASTER_KEY" | docker exec -i dgx-portal-rs sh -c \
   'IFS= read -r H; curl -s -o /dev/null -w "%{http_code}" -m 90 -H "$H" -H "Content-Type: application/json" -d "$1" "$LITELLM_URL/v1/chat/completions"' \
   sh "$BODY" 2>/dev/null) || code=000
 [ "$code" = "200" ] && ok "a real key generates an answer (200)" || ko "generation fails (HTTP $code)"
@@ -67,7 +67,7 @@ unset LITELLM_MASTER_KEY
 
 echo "· web search finds something"
 # SearXNG, asked the way the portal asks it (websearch.rs). crawl4ai is not probed here.
-if docker exec portal-rs sh -c 'curl -s -m 15 -G "$SEARXNG_URL/search" --data-urlencode q=test -d format=json -d language=fr' 2>/dev/null \
+if docker exec dgx-portal-rs sh -c 'curl -s -m 15 -G "$SEARXNG_URL/search" --data-urlencode q=test -d format=json -d language=fr' 2>/dev/null \
     | python3 -c 'import json, sys; sys.exit(0 if json.load(sys.stdin).get("results") else 1)' >/dev/null 2>&1; then
   ok "SearXNG returns results"
 else
@@ -75,7 +75,7 @@ else
 fi
 
 echo "· the services answer"
-code=$(docker exec portal-rs sh -c 'curl -s -o /dev/null -w "%{http_code}" -m 10 "$LITELLM_URL/health/liveliness"' 2>/dev/null) || code=000
+code=$(docker exec dgx-portal-rs sh -c 'curl -s -o /dev/null -w "%{http_code}" -m 10 "$LITELLM_URL/health/liveliness"' 2>/dev/null) || code=000
 [ "$code" = "200" ] && ok "litellm (200)" || ko "litellm does not answer (HTTP $code)"
 
 if [ "$FAILED" -eq 0 ]; then

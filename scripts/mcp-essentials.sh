@@ -27,8 +27,8 @@ cd "$(dirname "$0")/.."
 
 # The portal database: the data volume of portal-rs, written on the host
 # (the same file, the same table; no Python inside any container).
-PORTAL_DB="$(docker inspect portal-rs -f '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Source}}{{end}}{{end}}')/portal.db" \
-  || { echo "portal-rs data volume not found"; exit 1; }
+PORTAL_DB="$(docker inspect dgx-portal-rs -f '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Source}}{{end}}{{end}}')/portal.db" \
+  || { echo "dgx-portal-rs data volume not found"; exit 1; }
 
 python3 - "$PORTAL_DB" "$@" <<'PYEOF'
 import sqlite3

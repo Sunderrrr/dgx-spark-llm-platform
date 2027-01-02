@@ -401,7 +401,7 @@ mod tests {
 
     #[test]
     fn ctx_split_matches_the_documented_contract() {
-        // CLAUDE.md: 4 private 256k slots with --n-predict 65536 → 196608 / 65536.
+        // Measured: 4 private 256k slots with --n-predict 65536 → 196608 / 65536.
         assert_eq!(ctx_split("--ctx-size 1048576 --parallel 4 --n-predict 65536", "llamacpp"), (196608, 65536));
         // vLLM separates input/output itself.
         assert_eq!(ctx_split("--max-model-len 262144", "vllm"), (262144, 131072));

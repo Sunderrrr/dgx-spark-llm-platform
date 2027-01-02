@@ -36,7 +36,7 @@ checked; what ships as *behaviour* is checked where it runs.
 
 | Job | Why it exists |
 |---|---|
-| `version` | `package.json`, the newest CHANGELOG entry and the tag must agree (`scripts/release.sh --check`); the lockfile is enforced by `npm ci` in the frontend job. A disagreement breaks no test, it just makes production unidentifiable. |
+| `version` | `package.json` and the newest CHANGELOG entry must agree (`scripts/release.sh --check`); the tag is checked by the release workflow (`release.sh --check "$GITHUB_REF_NAME"`), and the lockfile by `npm ci` in the frontend job. A disagreement breaks no test, it just makes production unidentifiable. |
 | `secrets` | Two hooks run locally. This is the net for a `--no-verify` push, including **commit messages** (incident of 2026-10-06). |
 | `backend` | `cargo test --locked` + clippy (errors only: the codebase carries accepted warnings, and a gate nobody can pass is not read). |
 | `runner-rs` | The second shipped binary — the GPU supervisor. Until 2026-10-24 it had no CI at all. |

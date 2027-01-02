@@ -44,8 +44,8 @@ export async function getJSON<T>(url: string): Promise<T> {
     const body = (await res.json().catch(() => null)) as { error?: string; code?: string } | null;
     const err = new Error(body?.error || `Échec du chargement (${url}).`) as Error & { code?: string };
     // `code` travels with the error: it is what lets a screen translate
-    // a refusal or a stable upstream outage (the portal answers in French, cf.
-    // CLAUDE.md § i18n) instead of displaying a French sentence in English mode.
+    // a refusal or a stable upstream outage (the portal answers in French, see
+    // the i18n contract in lib/i18n) instead of displaying a French sentence in English mode.
     if (body?.code) err.code = body.code;
     throw err;
   }
@@ -99,7 +99,7 @@ export async function postForm(url: string, csrf: string, data: Record<string, s
  * `ok: false` covers the three ways of failing, including the one that misled
  * the most: a NON-JSON response (HTML redirect, error page) is a failure, not
  * a success by default. The `code` of a stable refusal is surfaced as-is,
- * so that the UI can translate it (cf. CLAUDE.md § i18n).
+ * so that the UI can translate it (see the i18n contract in lib/i18n).
  */
 export async function postFormChecked(
   url: string,

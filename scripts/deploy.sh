@@ -50,7 +50,7 @@ fi
 
 echo "· build: $SERVICES"
 # The heap is capped in the Dockerfile: a build must never push the served
-# model into swap (CLAUDE.md, « Any heavy build is memory-capped »).
+# model into swap (docs/deployment.md: any heavy build is memory-capped).
 # shellcheck disable=SC2086
 docker compose build $SERVICES
 

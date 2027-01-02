@@ -19,7 +19,7 @@
 #     poisoning path (a malicious OCR repo can no longer write into the cache
 #     read by the runner). The OCR model (re)downloads into this isolated
 #     folder.
-#   NO --memory: GB10 unified memory (would cap the VRAM). See CLAUDE.md.
+#   NO --memory: GB10 unified memory (would cap the VRAM). See docs/troubleshooting.md.
 set -euo pipefail
 
 if [ $# -lt 1 ]; then

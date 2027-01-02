@@ -5,8 +5,9 @@
 - **Scrub des données de site et remise à jour de la documentation (02/01/2027)** :
   le nom d'hôte réel et l'email non génériques de l'historique courant sont
   remplacés par des valeurs d'exemple ; les exemples de comptes et les chemins
-  `/root/ai-platform` des docs/scripts sont génériques ; les renvois publics vers
-  `CLAUDE.md` (non publié) sont retirés. Correction des contradictions
+  `/root/ai-platform` des docs/scripts sont génériques ; les renvois vers
+  `CLAUDE.md` (non publié) sont retirés des documents et commentaires publics.
+  Correction des contradictions
   d'exposition (portail derrière Cloudflare, API servie directement par Traefik),
   des prérequis (pas de compte owner avant le premier lancement, toolchain Rust
   pour le runner), des restes Flask et des ancres cassées.

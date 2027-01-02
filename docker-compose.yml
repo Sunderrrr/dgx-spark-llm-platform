@@ -322,7 +322,7 @@ services:
       - ./secrets/crawl4ai_token:/run/secrets/api_token:ro
     # Chromium needs shared memory: without it it crashes on somewhat heavy
     # pages. This is /dev/shm, NOT a memory limit — NEVER set `mem_limit` on a
-    # sidecar of this machine (unified memory, see CLAUDE.md).
+    # sidecar of this machine (unified memory, see docs/troubleshooting.md).
     shm_size: 1g
     security_opt:
       - no-new-privileges:true

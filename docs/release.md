@@ -105,22 +105,26 @@ images. Do not push site-specific data: images contain code, never `.env`,
 ```bash
 export DGX_IMAGE_NAMESPACE=<dockerhub-account>
 export DGX_IMAGE_TAG=v1.0.0
-docker compose -f compose.yaml -f compose.release.yaml pull
+docker compose -f compose.yaml -f compose.release.yaml pull --ignore-buildable
 docker compose -f compose.yaml -f compose.release.yaml up -d --wait
 ```
 
 For the portal + API only:
 
 ```bash
-docker compose -f compose.minimal.yaml -f compose.release.yaml pull
+docker compose -f compose.minimal.yaml -f compose.release.yaml pull --ignore-buildable
 docker compose -f compose.minimal.yaml -f compose.release.yaml up -d --wait
 ```
 
 `compose.release.yaml` removes `build:` for the two portal services and pins
 their published references. The full stack still needs `dgx-d1-decisions`
-locally (`docker compose build d1-decisions`) until that image is published; the
-minimal stack needs no local first-party build. The host-managed GPU runtime
-(`vllm-runner`, chat engine, ComfyUI, on-demand media sidecars) is unchanged.
+locally (`docker compose build d1-decisions`) until that image is published:
+`pull --ignore-buildable` skips services that Compose can build locally, so the
+pull does not fail on that unpublished image — the minimal stack has no local
+first-party build at all. Keep `-f compose.release.yaml` on every `up` command
+as well: without it Compose falls back to the local `build:` sections. The
+host-managed GPU runtime (`vllm-runner`, chat engine, ComfyUI, on-demand media
+sidecars) is unchanged.
 
 Pin a release by tag or digest in production; `latest` is for a quick trial. The
 `sha-<short>` tag identifies the exact commit.

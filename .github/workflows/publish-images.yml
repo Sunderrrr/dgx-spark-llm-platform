@@ -29,7 +29,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: publish-images-${{ github.ref }}
+  # Keyed by the release tag being published, not by github.ref: a manual
+  # workflow_dispatch runs on a branch ref, so keying on ref would let a
+  # dispatch and a tag push for the same version race and overwrite manifests.
+  group: publish-images-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -50,12 +53,16 @@ jobs:
 
       - name: Verify version coherence (tag <-> package <-> CHANGELOG)
         id: meta
+        # The tag reaches the shell only through env, never as an inlined
+        # expression: a workflow_dispatch input is attacker-shaped text.
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          TAG="${{ inputs.tag || github.ref_name }}"
-          case "$TAG" in
-            v[0-9]*.[0-9]*.[0-9]*) ;;
-            *) echo "::error::expected a release tag vX.Y.Z, got '$TAG'"; exit 1 ;;
-          esac
+          TAG="$RELEASE_TAG"
+          if ! printf '%s\n' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::expected a release tag vX.Y.Z, got '$TAG'"
+            exit 1
+          fi
           ./scripts/release.sh --check "$TAG"
           {
             echo "tag=$TAG"
@@ -105,7 +112,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          ref: ${{ needs.prepare.outputs.tag }}
+          # The exact commit verified by `prepare`, so a moved tag cannot slip
+          # a different tree into the published image.
+          ref: ${{ needs.prepare.outputs.revision }}
           fetch-depth: 1
 
       - name: Build and push the image

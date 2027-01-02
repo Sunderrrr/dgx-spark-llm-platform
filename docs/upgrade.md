@@ -37,8 +37,11 @@ With published images (`compose.release.yaml`):
 ```bash
 export DGX_IMAGE_NAMESPACE=<dockerhub-account>
 export DGX_IMAGE_TAG=vX.Y.Z
-docker compose -f compose.yaml -f compose.release.yaml pull
+docker compose -f compose.yaml -f compose.release.yaml pull --ignore-buildable
 ```
+
+`--ignore-buildable` skips `dgx-d1-decisions`, which has no published image yet
+and is built locally; the pull otherwise fails on it.
 
 Or build locally (source installs):
 
@@ -48,8 +51,20 @@ docker compose build            # portal, frontend, decisions (heavy; memory-cap
 
 ## Apply
 
+Keep the release override on the `up` command too — dropping it makes Compose
+use the local `build:` sections and the local image names instead of the pulled
+references:
+
 ```bash
 # Full stack (or `-f compose.minimal.yaml` for the minimal one)
+docker compose -f compose.yaml -f compose.release.yaml up -d --wait
+./scripts/smoke.sh
+./scripts/doctor.sh
+```
+
+For a local build, drop the override:
+
+```bash
 docker compose up -d --wait
 ./scripts/smoke.sh
 ./scripts/doctor.sh
@@ -90,8 +105,8 @@ gateway restart. Schedule the upgrade outside long-running generations.
    back:
    ```bash
    git checkout vX.Y.Z-1
-   docker compose -f compose.yaml -f compose.release.yaml pull
-   docker compose up -d --wait
+   docker compose -f compose.yaml -f compose.release.yaml pull --ignore-buildable
+   docker compose -f compose.yaml -f compose.release.yaml up -d --wait
    ```
    Or, for a local build, `git checkout <previous-commit> && ./scripts/deploy.sh`.
 2. **Schema:** if the new release changed a schema incompatibly, restore the

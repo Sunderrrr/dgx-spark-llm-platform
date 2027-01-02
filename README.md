@@ -124,7 +124,7 @@ media sidecars) stays host-managed; see [architecture](docs/architecture.md) and
 
 ```bash
 export DGX_IMAGE_NAMESPACE=<dockerhub-account> DGX_IMAGE_TAG=v1.0.0
-docker compose -f compose.yaml -f compose.release.yaml pull
+docker compose -f compose.yaml -f compose.release.yaml pull --ignore-buildable
 docker compose -f compose.yaml -f compose.release.yaml up -d --wait
 ```
 

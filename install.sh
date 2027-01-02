@@ -143,10 +143,12 @@ fi
 # model. Compose adopts a network created beforehand with its labels (verified,
 # Compose v5.2), so a fresh install creates it with the expected subnet. An
 # existing network is never touched (recreating it detaches running stacks).
-# Compose names the project from COMPOSE_PROJECT_NAME (environment, then .env),
-# else from the directory.
+# The Compose project is pinned to ai-platform (compose top-level `name` and
+# COMPOSE_PROJECT_NAME in .env). Fall back to that same value here so the
+# network the installer creates is the one Compose will adopt, even on an
+# older .env without COMPOSE_PROJECT_NAME or a checkout in another directory.
 PROJECT=${COMPOSE_PROJECT_NAME:-$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' .env 2>/dev/null | tail -1)}
-PROJECT=${PROJECT:-$(basename "$REPO_DIR" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')}
+PROJECT=${PROJECT:-ai-platform}
 NET="${PROJECT}_default"
 if ! docker network inspect "$NET" >/dev/null 2>&1; then
   docker network create --subnet "$DEFAULT_SUBNET" --gateway "$DEFAULT_GATEWAY" \

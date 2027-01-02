@@ -57,9 +57,11 @@ jobs:
             *) echo "::error::expected a release tag vX.Y.Z, got '$TAG'"; exit 1 ;;
           esac
           ./scripts/release.sh --check "$TAG"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
-          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          {
+            echo "tag=$TAG"
+            echo "version=${TAG#v}"
+            echo "revision=$(git rev-parse HEAD)"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Check Docker Hub credentials
         id: secrets

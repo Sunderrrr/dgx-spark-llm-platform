@@ -322,11 +322,5 @@ License: MIT — see [`LICENSE`](../LICENSE).
 
 The **enforceable rules** are published in [`agent-guide.md`](agent-guide.md): the
 PR loop, the validation gate, the golden rules, the traps that cost incidents, and
-how to prove a change. Read that first.
-
-A longer **measurement log** named `CLAUDE.md` is kept on the machine (golden rules
-in prose, GB10 measurements, per-model notes, the reboot runbook). It is
-deliberately **not published** (git-ignored) and it is **truncated when injected**
-into an agent's context, which is exactly why the obligations moved to the tracked
-guide above. A bare `CLAUDE.md` in a comment points at a file that exists on the
-box, not in this repository.
+how to prove a change. Read that first. The operator's longer measurement log is
+kept privately and is not part of this repository.

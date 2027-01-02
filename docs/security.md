@@ -75,8 +75,9 @@ while the LiteLLM headers above survive a routing sync.
   through an out-of-band confirmation, never on the model's word (see
   [features → Support](features.md#support-assistant)).
 - **Known open items** (§3.3), starting with the third-party edge agent above.
-- **Host services accepted, not vulnerabilities**: the box is LAN/netbird-only
-  (no public IP; the internet path is Cloudflare → Traefik on 80/443). A few host
+- **Host services accepted, not vulnerabilities**: the portal hostname is
+  Cloudflare-proxied, while the API hostname is served directly by Traefik with
+  TLS at the edge (see [api](api.md)). A few host
   services are **deliberately** exposed on `0.0.0.0` with no firewall DROP and
   are used by the operator. The specifics are operator-private and live in a
   machine-local, git-ignored note — do not copy that inventory into any public
@@ -183,7 +184,7 @@ the secret stays stored is refused (run-6), and an S3 endpoint must be HTTPS
 read access to `/root` and `.env`; the sandbox limits writes, not reads. Its
 cargo target now lives in systemd's `CacheDirectory` (`/var/cache/dgx-validation`,
 XDG_CACHE_HOME), which fixes the 226/NAMESPACE failure caused by the absent
-`/root/ai-platform/.cache`. Removing root from the code-gate path requires
+`<repo>/.cache`. Removing root from the code-gate path requires
 splitting groups 2–4 (Docker/host probes) from the repository code gates; until
 then, treat validation code as untrusted and review merges accordingly. The
 validation control directory is `3770 root:10001` (sticky + setgid): the portal

@@ -14,10 +14,11 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 RUNNER = "http://127.0.0.1:8001"
 ENGINE = "http://127.0.0.1:8000"
-ENV = dict(re.findall(r"^([A-Z0-9_]+)=(.*)$", open("/root/ai-platform/.env", encoding="utf-8").read(), re.M))
+ENV = dict(re.findall(r"^([A-Z0-9_]+)=(.*)$", (Path(__file__).resolve().parent.parent / ".env").read_text(encoding="utf-8"), re.M))
 TOKEN = ENV["RUNNER_TOKEN"]
 SHORT = "Raconte en trois phrases ce qu'est un serveur d'inférence."
 LONG = ("Voici un document technique. " * 300) + "\nRésume-le en deux phrases."

@@ -41,10 +41,6 @@ apt-get update -y
 # earlyoom acts on MemAvailable first (drop-in installed in step 7).
 apt-get install -y ca-certificates curl git iptables acl python3 python3-pip pipx earlyoom sudo
 
-# Flask for the host runner (system python3). PEP 668-safe. Pinned version
-# (audit M5).
-apt-get install -y python3-flask 2>/dev/null || pip3 install --break-system-packages "flask==3.1.3"
-
 # ── 2. Docker + compose plugin ──────────────────────────────────────────────
 # get.docker.com is the official script, but we no longer pipe it straight into
 # sh: we download it, check the download is neither empty nor truncated, then

@@ -6,9 +6,11 @@ pieces are, see [architecture](architecture.md). For the keys you fill in,
 
 ## Prerequisites
 
-Prerequisites: a DGX Spark (or any CUDA host), an owner account (**local accounts
-work out of the box**; LDAP and OIDC are optional integrations), and outbound
-internet for pulling images and model weights.
+Prerequisites: a DGX Spark (or any CUDA host) with NVIDIA drivers, outbound
+internet for pulling images and model weights, and — for a source checkout —
+Docker with Compose, Python 3/pipx, and a Rust toolchain (`cargo`, used to build
+the host runner). No account exists yet: the first visit to the portal creates
+the owner account; LDAP and OIDC are optional integrations.
 
 ## One-shot bootstrap
 
@@ -29,8 +31,11 @@ git clone https://github.com/Sunderrrr/dgx-spark-llm-platform.git
 cd dgx-spark-llm-platform
 sudo ./install.sh          # installs packages + systemd units, generates .env
 #   → then fill the remaining secrets in .env (LDAP/OIDC/SMTP/Discord)
-docker compose up -d       # frontend + backend + gateway + database
+docker compose up -d       # portal + API gateway + database + web search
 ```
+
+The Compose project is pinned to `ai-platform` (`COMPOSE_PROJECT_NAME`), so the
+checkout directory name does not change the networks or the volumes.
 
 Then open the portal (`http://<host>:5000`, or your HTTPS domain behind Traefik),
 go to **Admin**, and launch a model from the catalog.

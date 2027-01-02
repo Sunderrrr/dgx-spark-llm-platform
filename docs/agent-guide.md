@@ -4,12 +4,10 @@ The **tracked, enforceable** subset of the operating rules for AI agents working
 in this repository. Read it before your first edit. It is short on purpose: it is
 an index of obligations, not a manual.
 
-**Why it exists.** The long form is `CLAUDE.md` at the repo root: **git-ignored**
-(so invisible to a clone, a reviewer, CI) and **truncated when injected** into a
-context — a recent session received 65 KB of 108 KB, and the cut part held the auth
-rules, the admin contract and the i18n contract. The obligations therefore live
-here; the measurements stay in `CLAUDE.md` and `docs/`. Where they disagree, this
-file and the code win.
+**Why it exists.** The obligations must travel with the repository: a clone, a
+reviewer and CI need the same enforceable rules. Longer operator notes and
+measurement logs stay private on the operator's machine and are not part of this
+repository; where such notes and this guide disagree, this guide and the code win.
 
 ## 1 · How to work here
 
@@ -90,7 +88,7 @@ Each one is a "never" with the file or command that backs it.
    into the module of its domain, never into the biggest file around.
    → `scripts/check-structure.py`
 10. **The host perimeter is machine-local and not yours to change**: never re-add
-    the removed geoblock / fail2ban / breidablik middlewares, never edit
+    the removed edge middlewares (geoblock, fail2ban and operator-specific ones), never edit
     `/opt/traefik`, never publish the gateway or the runner.
     → [security](security.md#pen-test-and-perimeter-hardening-2026-10-06--2026-10-07)
 
@@ -281,18 +279,6 @@ could not execute is reported as such — never rounded up to green.
 | [ci](ci.md) | what CI runs, what only the box can run, why each job exists |
 | [rust-migration](rust-migration.md) | the Flask → Rust retirement, phase by phase, with parity evidence |
 | [security-review-webapp](security-review-webapp.md) | what the running application was measured to do |
-
-`CLAUDE.md` (untracked) remains the measurement history and the per-model notes;
-[development](development.md#the-operating-guide) explains why it is not published.
-
-**Sentences already known to be stale** (checked 2026-12-23 — trust the code and
-this guide over them):
-
-- `CLAUDE.md` still describes `vllm-runner/runner.py` (the daemon is
-  `vllm-runner-rs/src/*.rs`) and duplicates ~51 lines of
-  [troubleshooting](troubleshooting.md) verbatim.
-- `CONTRIBUTING.md` and `development.md` now match the enforced rules; the traps in
-  `troubleshooting.md` are the ones to read before touching memory or networking.
 
 When you change a rule, change it **here** first, then the doc that carries the
 detail. Keep this file under 300 lines — it is what an agent actually receives.

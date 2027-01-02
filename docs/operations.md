@@ -2,9 +2,8 @@
 
 Day-to-day runbook: launching and stopping the model, the sidecars, what the
 dashboard numbers mean, and the host services around the stack. Traps and
-symptoms are in [troubleshooting](troubleshooting.md). The deeper operating guide
-kept on the machine (`CLAUDE.md`, not published in this repository) carries the
-full measurement history.
+symptoms are in [troubleshooting](troubleshooting.md). The operator's longer
+measurement history is kept privately outside this repository.
 
 > **Golden rule: never stop or restart the served chat model without explicit
 > go-ahead.** A restart kills whatever is loading/serving with no warning.
@@ -714,7 +713,7 @@ with the database key, outside the machine.
   Admin's « run the validation » button writes `runtime/validation/demande.txt`
   (a per-run token that the service echoes; a stale verdict cannot be replayed).
   Cargo's target directory is `XDG_CACHE_HOME=/var/cache/dgx-validation`
-  (`CacheDirectory=dgx-validation`), not `/root/ai-platform/.cache`; the old
+  (`CacheDirectory=dgx-validation`), not `<repo>/.cache`; the old
   ReadWritePaths on the absent directory made systemd fail with 226/NAMESPACE.
   `runtime/validation` is `3770 root:10001` (sticky + setgid): the portal writes
   the trigger and reads the log, but cannot replace the root-owned log.
@@ -790,7 +789,7 @@ OpenCode cannot search the web on its own without a paid provider (Exa,
 Firecrawl, Parallel, Tavily, TinyFish — all API keys). It speaks MCP, so:
 
 ```sh
-opencode mcp add websearch -- python3 /root/ai-platform/scripts/mcp-websearch.py
+opencode mcp add websearch -- python3 <repo>/scripts/mcp-websearch.py
 opencode mcp list          # expect: ✓ websearch   connected
 ```
 
@@ -798,7 +797,7 @@ or by hand in `opencode.jsonc`:
 
 ```jsonc
 { "mcp": { "servers": { "websearch": {
-  "type": "local", "command": ["python3", "/root/ai-platform/scripts/mcp-websearch.py"] } } } }
+  "type": "local", "command": ["python3", "<repo>/scripts/mcp-websearch.py"] } } } }
 ```
 
 The tool description tells the model to call it **whenever the user explicitly

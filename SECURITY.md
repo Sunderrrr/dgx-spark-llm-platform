@@ -21,18 +21,23 @@ which is why several controls below are about *resource* abuse, not just access.
 ### The request path
 
 ```
-client → Cloudflare → Traefik → dgx-portal-frontend (:5000) → portal-rs (Rust)
-                        │                                        ├→ LiteLLM (:4001) → Postgres
-                        │                                        ├→ vllm-runner (:8001) → vLLM (:8000)
-                        └─ forwardAuth → /internal/authcheck      └→ sidecars (OCR, voice, ASR, image, video, web search)
+portal host:  client → Cloudflare → Traefik → dgx-portal-frontend (:3000) → portal-rs (Rust)
+API host:     client → (direct HTTPS) → Traefik → LiteLLM (:4001) → Postgres
+                                          │
+                  Traefik ─ forwardAuth ──┴→ /internal/authcheck (portal-rs :5100)
+                  portal-rs ─→ vllm-runner (:8001) → engine (:8000) ; sidecars (OCR, voice, ASR, image, web search)
+                  portal-rs ─→ LiteLLM (:4001) → engine (:8000)
 ```
 
-TLS terminates at Cloudflare/Traefik. Everything behind it is plain HTTP on
-docker networks. `portal-rs` is published **only on loopback** (`127.0.0.1:5100`,
-for the host healthcheck/probes) — it is not reachable over LAN/VPN; the Next.js
-frontend is the only externally reachable web entry and talks to the portal over
-the internal network. LiteLLM publishes loopback `:4001` and is opened on the VPN
-by the separate perimeter rule; the host firewall and Traefik enforce the rest.
+TLS terminates at Cloudflare for the portal hostname and at Traefik for the API
+hostname (the API is served directly by the origin, without Cloudflare). Everything
+behind the edge is plain HTTP on docker networks. `portal-rs` is published **only
+on loopback** (`127.0.0.1:5100`, for the host healthcheck/probes) — it is not
+reachable over LAN/VPN; the Next.js frontend is the portal's web entry and talks
+to the portal over the internal network. LiteLLM listens on `:4001` inside the
+stack, is published on loopback by default, and is opened on the VPN by the
+separate perimeter rule when the operator sets `DGX_LITELLM_PUBLISH`; the host
+firewall and Traefik enforce the rest.
 
 ### Who is trusted with what
 
@@ -179,8 +184,8 @@ scrape arrives without it. This matters because the frontend's catch-all rewrite
   exotic token yields a rejection, not a 500). The **session id is regenerated at every
   login**. The CSRF token is deliberately **carried over** (it lives in a signed,
   HttpOnly cookie and is reused so that a session opened by SSO does not break
-  every POST of the browser that already holds the old one — see the 2026-09-14
-  note in `CLAUDE.md`). This paragraph said "session and CSRF token are
+  every POST of the browser that already holds the old one). This paragraph said
+  "session and CSRF token are
   regenerated at login" until 2026-10-02. Only the session is.
 - Brute-force lockout persisted in SQLite — one Rust portal process, so every
   request sees the same counters, and they survive a redeploy. Two classic
@@ -324,8 +329,7 @@ output is negotiated as `image/webp`), but the upgrade removes the question.
 
 > **Never set `--memory` on a sidecar.** On unified memory a container memory cap
 > also caps GPU memory and breaks CUDA loading. This is an availability control
-> that looks like a hardening one, and it must not be "fixed". See `CLAUDE.md`,
-> the operating guide kept on the machine (not published).
+> that looks like a hardening one, and it must not be "fixed".
 
 One host path is mounted into `portal-rs` **read-only**: `/var/lib/dgx-monitor`,
 the host monitor's state file, which holds current incidents and the backup figures
@@ -437,7 +441,7 @@ accounts is a security parameter — keep it small.
 - **The historical monolith.** `dgx-portal/app.py` (removed in `8ac2109`; pre-rewrite history) was a single 7 200-line file
   holding auth, budgets, admin, media proxying, which made it hard to
   guarantee no route had lost a guard. It was then a wiring facade over a shared
-  core and route blueprints. The Rust backend now plays that role (see [README → Repository layout](README.md#repository-layout));
+  core and route blueprints. The Rust backend now plays that role (see [architecture → Repository layout](docs/architecture.md#repository-layout));
   the Flask route-guard test did not survive, so the invariant is kept by the
   security journey and manual review rather than by a test.
 

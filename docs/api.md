@@ -280,9 +280,9 @@ all checked against the real routes):
   takes JSON with a **media** category (`image`/`video`/`ocr`/`voice`).
 - `account/delete` with a bad confirmation answers **409** « Confirmation
   requise » with the inventory of what would be lost.
-- Errors that must reach the user are never **502**: Cloudflare replaces the body
-  of a 502 with its own error page (the same JSON as 503 passes through intact),
-  so 502 is banned for user-facing answers.
+- Errors that must reach the user are explicit JSON answers with their own status
+  (`400`, `401`, `403`, `409`, `429`); `502` is reserved for an upstream that could
+  not answer and never carries a user-facing message.
 - A key is required for everything through the gateway. Budgets are enforced by
   LiteLLM (**429** `ExceededBudget` past the cap).
 

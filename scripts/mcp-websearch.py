@@ -16,7 +16,7 @@ OpenCode calls "local"). Two tools:
 Run it directly to smoke-test (one JSON per line on stdin), or point a client at
 it:
 
-    opencode mcp add websearch -- python3 /root/ai-platform/scripts/mcp-websearch.py
+    opencode mcp add websearch -- python3 <repo>/scripts/mcp-websearch.py
 
 Code is English; user-facing tool descriptions are French like the rest of the
 tools the models see (msgids), with English in the same schema description.

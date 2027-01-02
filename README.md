@@ -62,22 +62,27 @@ The UI is a **Next.js shell** (`dgx-portal-frontend`, port 5000) talking to a
 internal docker network. The portal owns authentication (LDAP/OIDC, sessions,
 per-request account checks) and business logic; it issues per-user keys and
 budgets to **LiteLLM**, the OpenAI-compatible gateway that serves the public API
-(`https://api.example.org/v1`) through Cloudflare and Traefik. LiteLLM publishes
-only on the loopback interface (`127.0.0.1:4001`). It keeps keys and spend logs
+(`https://api.example.org/v1`) **directly through Traefik** (TLS at the edge; the
+portal hostname is the Cloudflare-proxied one). LiteLLM listens on `:4001` inside
+the stack and is published on loopback by default; an operator can open it on the
+VPN with `DGX_LITELLM_PUBLISH` and the host firewall. It keeps keys and spend logs
 in **PostgreSQL**.
 On the GPU, a systemd daemon (`vllm-runner`) starts and stops **one chat model**
 at a time (vLLM host or Docker, llama.cpp, ds4, exllamav3, or the legacy `edge0`
 identifier) and auto-resumes it after a crash
-or reboot. OCR, video, image, voice and dictation run in **on-demand
-sidecars**, each on its own network: one 128 GB GPU cannot hold the chat model
-and several media models at once, so they start at first use and leave memory
-when idle. Full diagram and component map: [docs/architecture.md](docs/architecture.md).
+or reboot. OCR, image, voice and dictation run in **on-demand Docker sidecars**,
+each on its own network; video runs an on-demand ComfyUI service on the host.
+One 128 GB GPU cannot hold the chat model and several media models at once, so
+they start at first use and leave memory when idle. Full diagram and component
+map: [docs/architecture.md](docs/architecture.md).
 
 ## How to deploy it
 
-Prerequisites: a DGX Spark (or any CUDA host), an owner account (**local accounts
-work out of the box**; LDAP and OIDC are optional integrations), and outbound
-internet for pulling images and model weights.
+Prerequisites: a DGX Spark (or any CUDA host) with NVIDIA drivers, outbound
+internet for pulling images and model weights, and — for a source checkout —
+Docker with Compose, Python 3/pipx, and a Rust toolchain (`cargo`, used to build
+the host runner). No account exists yet: the first visit to the portal creates
+the owner account; LDAP and OIDC are optional integrations.
 
 One-shot bootstrap — installs Docker, Python/pipx, vLLM, clones the repo,
 generates `.env`, installs the systemd units + firewall rules + media sidecar
@@ -94,9 +99,12 @@ git clone https://github.com/Sunderrrr/dgx-spark-llm-platform.git
 cd dgx-spark-llm-platform
 sudo ./install.sh        # packages + systemd units + a generated .env
 #   → fill the remaining secrets in .env (LDAP/OIDC/SMTP/Discord)
-docker compose up -d     # frontend + backend + gateway + database
+docker compose up -d     # portal + API gateway + database + web search
 ./scripts/deploy.sh      # build + replace + verify the running service
 ```
+
+The Compose project is pinned to `ai-platform` (`COMPOSE_PROJECT_NAME`), so the
+checkout directory name does not change the networks or the volumes.
 
 Then open the portal (`http://<host>:5000`, or your HTTPS domain behind Traefik),
 go to **Admin**, and launch a model from the catalog. The detailed guide
@@ -142,8 +150,6 @@ loop:
 
 Companion documents: [SECURITY.md](SECURITY.md) · [CHANGELOG.md](CHANGELOG.md) ·
 [CONTRIBUTING.md](CONTRIBUTING.md) · [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
-The enforceable rules are in [`docs/agent-guide.md`](docs/agent-guide.md). A longer
-measurement log named `CLAUDE.md` is kept on the machine and deliberately not
-published: links to it point at a file that only exists in a checkout on the box.
+The enforceable rules are in [`docs/agent-guide.md`](docs/agent-guide.md).
 
 License: MIT — see [LICENSE](LICENSE).

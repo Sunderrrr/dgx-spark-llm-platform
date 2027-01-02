@@ -1,9 +1,9 @@
 #!/bin/bash
 # Generates the .env file with random secrets.
 #
-# All PURELY INTERNAL secrets (LiteLLM master key, Postgres password, Flask
-# session key, portal↔runner token) are generated here: after this script, the
-# stack starts with no "changeme" value left anywhere on an internal path.
+# All PURELY INTERNAL secrets (LiteLLM master key, Postgres password,
+# portal↔runner token, SearXNG secret) are generated here: after this script,
+# the stack starts with no "changeme" value left anywhere on an internal path.
 # LDAP, SSO and SMTP are NOT .env matters: they are set from the web interface
 # (Admin → Config) once the owner account exists.
 set -e

@@ -42,7 +42,7 @@ integration is documented in [traefik](traefik.md).
 | Component | Role | Port | Runs as |
 |---|---|---|---|
 | **litellm** | OpenAI-compatible gateway: per-user keys, budgets, token accounting | `4001` | Docker container |
-| **litellm-postgres** | LiteLLM database (keys, spend logs) | `5432` (internal) | Docker container |
+| **postgres** (container `dgx-litellm-postgres`) | LiteLLM database (keys, spend logs) | `5432` (internal) | Docker container |
 | **dgx-portal-frontend** | The UI (Next.js + Astryx): login, home, playground, media pages, support, find-a-model, leaderboard, admin, users (keys and memory live in the Settings dialog) | `5000` | Docker container (non-root) |
 | **portal-rs** | Backend (Rust): LDAP/OIDC auth, sessions, JSON API, business logic, jobs | `5100` (loopback only) | Docker container (non-root) |
 | **vllm-runner** | Daemon driving **one** chat model process (start/stop/logs and engines `vllm`, `vllm-docker`, `llamacpp`, `ds4`, `exllamav3`, `edge0` (one list, shared with the console: `models::ENGINES`)) with auto-resume, plus scoped start/stop/recreate of every media sidecar | `8001` | systemd service on the host |

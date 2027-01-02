@@ -9,8 +9,8 @@ What is probed (always supposed to be up):
   - vllm-runner          → systemd daemon (port 8001, answers 200/401)
   - traefik              → container (docker inspect)
   - litellm              → container (docker inspect)
-  - litellm-postgres     → container (docker inspect)
-  - portal-rs            → container (docker inspect)
+  - dgx-litellm-postgres → container (docker inspect)
+  - dgx-portal-rs        → container (docker inspect)
   - dgx-portal-frontend  → container (docker inspect)
 
 What is NOT probed: vLLM (:8000) and the media sidecars (OCR/voice/

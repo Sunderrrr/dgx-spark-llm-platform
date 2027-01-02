@@ -103,14 +103,16 @@ gateway restart. Schedule the upgrade outside long-running generations.
 
 1. **Check whether the schema must be restored first.** An image rollback does
    not roll back a migration. If the release migrated the database incompatibly,
-   stop the services that own it and restore the pre-upgrade archive **before**
-   starting any previous image:
+   stop the services that write to it and restore the pre-upgrade archive
+   **before** starting any previous image:
    ```bash
-   docker compose stop dgx-portal-frontend portal-rs litellm postgres
-   # restore the Postgres dump and the portal SQLite file from the archive
-   # (scripts/backup.sh writes the archive and its digest; restore drills are
-   # described in operations.md). Never write the SQLite file under a running
-   # portal-rs, and never start the previous images before the restore is done.
+   # Stop the writers, not postgres: pg_restore/psql need the server up.
+   docker compose stop dgx-portal-frontend portal-rs litellm
+   # restore the Postgres dump into the running postgres, then the portal SQLite
+   # file (scripts/backup.sh writes the archive and its digest; restore drills
+   # are described in operations.md). Never write the SQLite file under a
+   # running portal-rs, and never start the previous images before the restore
+   # is done.
    ```
    A compatible migration needs no restore; the next step keeps its data.
 2. **Images/compose:** check out the previous tag, point `DGX_IMAGE_TAG` at it

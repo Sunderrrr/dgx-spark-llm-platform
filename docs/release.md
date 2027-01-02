@@ -52,7 +52,9 @@ tag input):
 2. builds each portal image natively on `ubuntu-24.04-arm` (GitHub's free arm64
    runner for public repositories), with `--sbom=true --provenance=mode=max` and
    an Actions layer cache;
-3. pushes four tags per image: `vX.Y.Z`, `X.Y.Z`, `sha-<short>`, `latest`;
+3. pushes `vX.Y.Z`, `X.Y.Z` and `sha-<short>` per image, plus `latest` only
+   when the published tag is the newest release tag (an older re-run leaves
+   `latest` alone);
 4. writes the tags/revision/attestations to the job summary.
 
 `latest` is a convenience only: pin `vX.Y.Z` (or a digest) in production.
@@ -82,8 +84,10 @@ its own `docker login` (no secret is copied into the repository):
 git checkout v1.0.0
 echo "<read/write token>" | docker login -u <dockerhub-account> --password-stdin
 # The default builder cannot export SBOM/provenance attestations: use the same
-# docker-container builder as the workflow.
-docker buildx create --name publish --use --driver docker-container
+# docker-container builder as the workflow (reuse it when it already exists).
+docker buildx inspect publish >/dev/null 2>&1 || \
+  docker buildx create --name publish --driver docker-container
+docker buildx use publish
 docker buildx inspect --bootstrap >/dev/null
 SHORT=$(git rev-parse --short=7 HEAD)
 # :latest moves only when this is the newest release tag, as in the workflow.

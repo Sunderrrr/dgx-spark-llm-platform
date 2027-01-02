@@ -144,10 +144,11 @@ fi
 # Compose v5.2), so a fresh install creates it with the expected subnet. An
 # existing network is never touched (recreating it detaches running stacks).
 # The Compose project is pinned to ai-platform (compose top-level `name` and
-# COMPOSE_PROJECT_NAME in .env). Fall back to that same value here so the
-# network the installer creates is the one Compose will adopt, even on an
-# older .env without COMPOSE_PROJECT_NAME or a checkout in another directory.
-PROJECT=${COMPOSE_PROJECT_NAME:-$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' .env 2>/dev/null | tail -1)}
+# COMPOSE_PROJECT_NAME in .env). Ask Compose for the resolved project name so
+# dotenv quoting/comments and the environment are interpreted exactly the same
+# way; fall back to ai-platform when .env is missing or Compose cannot parse
+# the file yet (the installer still has to finish and print its summary).
+PROJECT=$(docker compose config 2>/dev/null | sed -n 's/^name:[[:space:]]*//p' | head -1 || true)
 PROJECT=${PROJECT:-ai-platform}
 NET="${PROJECT}_default"
 if ! docker network inspect "$NET" >/dev/null 2>&1; then

@@ -2,3 +2,8 @@ node_modules
 .next
 .git
 *.md
+.env*
+*.log
+AGENTS.md
+CLAUDE.md
+coverage

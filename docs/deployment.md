@@ -45,6 +45,10 @@ up-minimal`. The GPU runtime (chat engine, `vllm-runner`, ComfyUI, on-demand
 media sidecars) remains host-managed. Edge integration is documented in
 [traefik](traefik.md).
 
+To run published images instead of building locally, add the release override
+(`docker compose -f compose.yaml -f compose.release.yaml up -d --wait`; see
+[release](release.md) and [upgrade](upgrade.md)).
+
 Then open the portal at `http://127.0.0.1:5000` on the host (or your HTTPS
 domain behind Traefik; set `DGX_WEB_PUBLISH=5000` only for direct LAN access),
 go to **Admin**, and launch a model from the catalog.

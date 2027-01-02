@@ -119,6 +119,19 @@ The GPU runtime (chat engine, `vllm-runner`, ComfyUI video and the on-demand
 media sidecars) stays host-managed; see [architecture](docs/architecture.md) and
 [traefik](docs/traefik.md) for the edge integration.
 
+**Published images** (linux/arm64, released on GitHub tags): use
+`compose.release.yaml` to pull the portal images instead of building them:
+
+```bash
+export DGX_IMAGE_NAMESPACE=<dockerhub-account> DGX_IMAGE_TAG=v1.0.0
+docker compose -f compose.yaml -f compose.release.yaml pull
+docker compose -f compose.yaml -f compose.release.yaml up -d --wait
+```
+
+See [release](docs/release.md) for the image catalogue, the automated
+publication workflow and the required secrets; [upgrade](docs/upgrade.md) for
+upgrading and rolling back safely.
+
 Then open the portal at `http://127.0.0.1:5000` on the host (or your HTTPS
 domain behind Traefik; set `DGX_WEB_PUBLISH=5000` only for direct LAN access),
 go to **Admin**, and launch a model from the catalog. The detailed guide
@@ -151,6 +164,8 @@ loop:
 | [docs/architecture.md](docs/architecture.md) | request path, components, repository layout, backend module map |
 | [docs/deployment.md](docs/deployment.md) | install, first launch, shipping a change to a running box |
 | [docs/traefik.md](docs/traefik.md) | edge integration: portal/API exposure, routers, allowlists, Traefik Manager, streaming |
+| [docs/release.md](docs/release.md) | versioning, published images, Docker Hub workflow, required secrets |
+| [docs/upgrade.md](docs/upgrade.md) | upgrade, schema/backup rules, rollback |
 | [docs/configuration.md](docs/configuration.md) | `.env` keys, the token budget model, the Admin configuration tab |
 | [docs/authentication.md](docs/authentication.md) | SSO, LDAP, local accounts, blocking, deletion, sessions |
 | [docs/features.md](docs/features.md) | every portal page: playground, media, Support, admin, users |

@@ -101,18 +101,28 @@ gateway restart. Schedule the upgrade outside long-running generations.
 
 ## Rollback
 
-1. **Images/compose:** check out the previous tag and bring the previous images
-   back:
+1. **Check whether the schema must be restored first.** An image rollback does
+   not roll back a migration. If the release migrated the database incompatibly,
+   stop the services that own it and restore the pre-upgrade archive **before**
+   starting any previous image:
+   ```bash
+   docker compose stop dgx-portal-frontend portal-rs litellm postgres
+   # restore the Postgres dump and the portal SQLite file from the archive
+   # (scripts/backup.sh writes the archive and its digest; restore drills are
+   # described in operations.md). Never write the SQLite file under a running
+   # portal-rs, and never start the previous images before the restore is done.
+   ```
+   A compatible migration needs no restore; the next step keeps its data.
+2. **Images/compose:** check out the previous tag, point `DGX_IMAGE_TAG` at it
+   (it still holds the tag being rolled back otherwise) and bring the previous
+   images back:
    ```bash
    git checkout vX.Y.Z-1
+   export DGX_IMAGE_TAG=vX.Y.Z-1   # the version being restored, not the new one
    docker compose -f compose.yaml -f compose.release.yaml pull --ignore-buildable
    docker compose -f compose.yaml -f compose.release.yaml up -d --wait
    ```
    Or, for a local build, `git checkout <previous-commit> && ./scripts/deploy.sh`.
-2. **Schema:** if the new release changed a schema incompatibly, restore the
-   pre-upgrade backup before starting the old images (`scripts/backup.sh` writes
-   the archive and its digest; restore drills are described in
-   [operations](operations.md)).
 3. **Host units / wrappers:** if `install.sh` or the unit set changed, re-run
    `sudo ./install.sh` from the previous checkout to reinstall the old units.
    Moving `systemd/` sources (repository layout) requires a reinstall; installed

@@ -81,13 +81,23 @@ its own `docker login` (no secret is copied into the repository):
 ```bash
 git checkout v1.0.0
 echo "<read/write token>" | docker login -u <dockerhub-account> --password-stdin
+# The default builder cannot export SBOM/provenance attestations: use the same
+# docker-container builder as the workflow.
+docker buildx create --name publish --use --driver docker-container
+docker buildx inspect --bootstrap >/dev/null
 SHORT=$(git rev-parse --short=7 HEAD)
+# :latest moves only when this is the newest release tag, as in the workflow.
+newest=$(git ls-remote --tags --refs origin 'refs/tags/v*' 2>/dev/null \
+  | sed 's#.*refs/tags/##' \
+  | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+tags=(v1.0.0 1.0.0 "sha-$SHORT")
+if [ "$newest" = "v1.0.0" ]; then tags+=(latest); fi
 for spec in \
   "dgx-portal-rs|.|Dockerfile.portal-rs|" \
   "dgx-portal-frontend|dgx-portal-frontend|dgx-portal-frontend/Dockerfile|BACKEND_URL=http://portal-rs:5100"; do
   IFS='|' read -r image context file build_arg <<< "$spec"
   args=(--platform linux/arm64 -f "$file" --sbom=true --provenance=mode=max)
-  for t in v1.0.0 1.0.0 "sha-$SHORT" latest; do
+  for t in "${tags[@]}"; do
     args+=(-t "docker.io/<dockerhub-account>/${image}:${t}")
   done
   [ -n "$build_arg" ] && args+=(--build-arg "$build_arg")

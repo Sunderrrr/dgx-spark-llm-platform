@@ -44,6 +44,7 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
       revision: ${{ steps.meta.outputs.revision }}
+      latest: ${{ steps.meta.outputs.latest }}
       publish: ${{ steps.secrets.outputs.publish }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -64,10 +65,18 @@ jobs:
             exit 1
           fi
           ./scripts/release.sh --check "$TAG"
+          # :latest must only move when this is the newest release tag: a
+          # manual dispatch for an older tag must not repoint it backwards.
+          newest=$(git ls-remote --tags --refs origin 'refs/tags/v*' 2>/dev/null \
+            | sed 's#.*refs/tags/##' \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)
+          latest=false
+          [ -n "$newest" ] && [ "$newest" = "$TAG" ] && latest=true
           {
             echo "tag=$TAG"
             echo "version=${TAG#v}"
             echo "revision=$(git rev-parse HEAD)"
+            echo "latest=$latest"
           } >> "$GITHUB_OUTPUT"
 
       - name: Check Docker Hub credentials
@@ -109,6 +118,7 @@ jobs:
       TAG: ${{ needs.prepare.outputs.tag }}
       VERSION: ${{ needs.prepare.outputs.version }}
       REVISION: ${{ needs.prepare.outputs.revision }}
+      LATEST: ${{ needs.prepare.outputs.latest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -144,17 +154,26 @@ jobs:
             --cache-from "type=gha,scope=${IMAGE}"
             --cache-to "type=gha,mode=max,scope=${IMAGE}"
           )
-          for t in "$TAG" "$VERSION" "sha-$SHORT" "latest"; do
+          tags=("$TAG" "$VERSION" "sha-$SHORT")
+          if [ "$LATEST" = "true" ]; then
+            tags+=("latest")
+          fi
+          for t in "${tags[@]}"; do
             args+=(--tag "${REF}:${t}")
           done
           if [ -n "$BUILD_ARG" ]; then
             args+=(--build-arg "$BUILD_ARG")
           fi
           docker buildx build "${args[@]}" --push "$CONTEXT"
+          tags_md=$(printf "\`%s\`" "${tags[0]}")
+          for t in "${tags[@]:1}"; do tags_md="${tags_md}, \`${t}\`"; done
           {
             echo "### ${REF}"
             echo
-            echo "- tags: \`${TAG}\`, \`${VERSION}\`, \`sha-${SHORT}\`, \`latest\`"
+            echo "- tags: ${tags_md}"
+            if [ "$LATEST" != "true" ]; then
+              echo "- \`latest\` not moved: this is not the newest release tag"
+            fi
             echo "- platform: \`linux/arm64\`"
             echo "- revision: \`${REVISION}\`"
             echo "- attestations: SBOM + provenance"

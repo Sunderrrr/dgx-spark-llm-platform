@@ -164,7 +164,7 @@ services:
       context: ./dgx-portal-frontend
       # Baked into the rewrites at build time (next.config.ts), same value as runtime.
       args:
-        BACKEND_URL: ${DGX_RUST_URL:-http://portal-rs:${PORTAL_RUST_PORT:-5100}}
+        BACKEND_URL: ${DGX_RUST_URL:-http://portal-rs:5100}
     container_name: dgx-portal-frontend
     labels:
       com.dgx.platform: ai-platform
@@ -180,7 +180,7 @@ services:
       # mounted migration/rust-routes.txt below (docs/rust-migration.md).
       DGX_RUST_URL: ${DGX_RUST_URL:-}
       # What no migrated prefix covers goes to portal-rs as well.
-      BACKEND_URL: ${DGX_RUST_URL:-http://portal-rs:${PORTAL_RUST_PORT:-5100}}
+      BACKEND_URL: ${DGX_RUST_URL:-http://portal-rs:5100}
     volumes:
       - ./migration/rust-routes.txt:/app/migration/rust-routes.txt:ro
     security_opt:
@@ -221,7 +221,8 @@ services:
       - no-new-privileges:true
     environment:
       DATABASE_URL: sqlite:/app/data/portal.db
-      PORTAL_RUST_PORT: ${PORTAL_RUST_PORT:-5100}
+      # Fixed 5100: part of the Traefik forwardAuth and OCR firewall contract.
+      PORTAL_RUST_PORT: "5100"
       RUST_LOG: info
       # Upstreams as in the rest of the stack. The runner address is the
       # 172.19.x gateway the firewall allows, not host-gateway.
@@ -283,10 +284,10 @@ services:
       # Weights, read-only: the launch plan needs their size. Never written.
       - ${MODELS_DIR:-/root/models}:/models:ro
     ports:
-      - "127.0.0.1:${PORTAL_RUST_PORT:-5100}:${PORTAL_RUST_PORT:-5100}"
+      - "127.0.0.1:5100:5100"
     healthcheck:
-      # Keep Traefik's forwardAuth target (portal-rs:5100) in sync if this port is changed.
-      test: ["CMD", "curl", "-f", "http://127.0.0.1:${PORTAL_RUST_PORT:-5100}/healthz"]
+      # 5100 is fixed: Traefik forwardAuth and systemd/ocr-restrict.sh rely on it.
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:5100/healthz"]
       interval: 5s
       timeout: 5s
       retries: 3

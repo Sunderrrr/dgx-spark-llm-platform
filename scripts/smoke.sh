@@ -69,7 +69,9 @@ echo "· web search finds something"
 # SearXNG, asked the way the portal asks it (websearch.rs). crawl4ai is not probed.
 # The minimal stack (compose.minimal.yaml) has no SearXNG; skip the probe there
 # instead of failing a healthy minimal deployment.
-if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx 'dgx-searxng'; then
+# Container existence, not running state: a present-but-stopped searxng must
+# still fail the probe (a minimal stack has no dgx-searxng container at all).
+if docker inspect dgx-searxng >/dev/null 2>&1; then
   if docker exec dgx-portal-rs sh -c 'curl -s -m 15 -G "$SEARXNG_URL/search" --data-urlencode q=test -d format=json -d language=fr' 2>/dev/null \
       | python3 -c 'import json, sys; sys.exit(0 if json.load(sys.stdin).get("results") else 1)' >/dev/null 2>&1; then
     ok "SearXNG returns results"

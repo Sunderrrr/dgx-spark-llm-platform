@@ -93,7 +93,8 @@ relay for ComfyUI. `litellm` is alone on the default network and can reach none
 of them. `portal-rs` is the only process on all of them, so it carries the
 OpenAI-shaped routes (`/v1/images/generations`, `/v1/audio/transcriptions`,
 `/v1/audio/speech`) and LiteLLM calls it as an `openai/...` model with
-`api_base: http://portal-rs:<PORTAL_RUST_PORT>/v1` (`5100` unless `.env` overrides it; the value is never written literally in a tracked file — the secret hooks compare against `.env`).
+`api_base: http://portal-rs:5100/v1` (port fixed: Traefik forwardAuth and the OCR
+firewall rule depend on it).
 
 **Why not pass-through endpoints.** The pinned LiteLLM (1.114.2, see `compose.yaml`) has them, and they
 authenticate the caller's key — but they also require

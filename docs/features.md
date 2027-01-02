@@ -154,8 +154,9 @@ probabilities, not prose. The page is not the playground: it has a state field
 
 Each answer shows the decision, its probabilities (highest first) and the
 confidence when the model provides one; the state and the questions are theirs to
-compose, and the default set shows the three types at once. The engine is managed
-by systemd (`sudo systemctl start|stop d1-decisions`); the page points to
+compose, and the default set shows the three types at once. The engine is the
+full stack's `d1-decisions` service (`docker compose up -d d1-decisions` /
+`docker compose stop d1-decisions`); the page points to
 Admin ▸ Modèles, but those runner buttons are legacy and do not control the d1
 container. The status line says whether it runs, on which port and how much
 memory is left. When the engine is not running, an explicit request is refused

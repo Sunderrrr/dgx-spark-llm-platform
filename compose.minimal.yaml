@@ -140,7 +140,9 @@ services:
         export PROXY_BASE_URL
         exec /app/docker-entrypoint.sh --config /app/config.yaml --port 4001 >> /run/dgx/litellm.log 2>&1
     extra_hosts:
-      - "host.docker.internal:host-gateway"
+      # Pinned, not host-gateway: with several networks attached, the gateway
+      # depends on attach order and caused two silent outages (docs/agent-guide.md).
+      - "host.docker.internal:172.19.0.1"
     depends_on:
       postgres:
         condition: service_healthy
@@ -219,7 +221,7 @@ services:
       - no-new-privileges:true
     environment:
       DATABASE_URL: sqlite:/app/data/portal.db
-      PORTAL_RUST_PORT: "5100"
+      PORTAL_RUST_PORT: ${PORTAL_RUST_PORT:-5100}
       RUST_LOG: info
       # Upstreams as in the rest of the stack. The runner address is the
       # 172.19.x gateway the firewall allows, not host-gateway.
@@ -244,7 +246,7 @@ services:
       LITELLM_URL: http://litellm:4001
       LITELLM_DATABASE_URL: postgresql://litellm:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env (run setup.sh)}@postgres/litellm
       DGX_WEB: ${DGX_WEB:?set DGX_WEB in .env (see .env.example)}
-      TZ_DISPLAY: Europe/Paris
+      TZ_DISPLAY: ${TZ_DISPLAY:-Europe/Paris}
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?LITELLM_MASTER_KEY must be set in .env (run setup.sh)}
       PUBLIC_API_URL: ${DGX_API:?set DGX_API in .env (see .env.example)}/v1
       DGX_INFLIGHT_DB: /run/dgx/litellm/inflight.db
@@ -281,9 +283,10 @@ services:
       # Weights, read-only: the launch plan needs their size. Never written.
       - ${MODELS_DIR:-/root/models}:/models:ro
     ports:
-      - "127.0.0.1:5100:5100"
+      - "127.0.0.1:${PORTAL_RUST_PORT:-5100}:${PORTAL_RUST_PORT:-5100}"
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://127.0.0.1:5100/healthz"]
+      # Keep Traefik's forwardAuth target (portal-rs:5100) in sync if this port is changed.
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:${PORTAL_RUST_PORT:-5100}/healthz"]
       interval: 5s
       timeout: 5s
       retries: 3

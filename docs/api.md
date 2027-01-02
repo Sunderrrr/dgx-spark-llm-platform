@@ -255,7 +255,7 @@ Facts worth knowing before writing a client:
   stamped at 1 like the other self-hosted models.
 - The engine is the **`d1-decisions` service**: it comes up with its systemd
   unit, stays warm (5.9 GiB of bf16 weights) and never replaces the chat model.
-  `systemctl status d1-decisions` or `curl http://172.19.0.1:8002/health` tells
+  `docker compose ps d1-decisions` or `curl http://172.19.0.1:8002/health` tells
   you whether it answers. A 503 from the API means the container is loading or
   down.
 

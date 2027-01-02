@@ -54,6 +54,11 @@ The host-local middleware `ipallowlist-public` / `ipallowlist-private`, the
 Cloudflare WARP plugin, ACME and TLS settings are operator configuration and
 are intentionally absent from the repository fragment.
 
+`PORTAL_RUST_PORT` defaults to `5100`; the Compose healthcheck and published
+port interpolate it. If you ever change it, update Traefik's
+`maintenance-authcheck` target (`http://portal-rs:5100/internal/authcheck`) in
+the same change — the DNS name does not carry the port.
+
 ## Required middlewares
 
 The fragment references these middleware names; define them in the operator

@@ -66,12 +66,18 @@ code=$(printf 'Authorization: Bearer %s\n' "$LITELLM_MASTER_KEY" | docker exec -
 unset LITELLM_MASTER_KEY
 
 echo "· web search finds something"
-# SearXNG, asked the way the portal asks it (websearch.rs). crawl4ai is not probed here.
-if docker exec dgx-portal-rs sh -c 'curl -s -m 15 -G "$SEARXNG_URL/search" --data-urlencode q=test -d format=json -d language=fr' 2>/dev/null \
-    | python3 -c 'import json, sys; sys.exit(0 if json.load(sys.stdin).get("results") else 1)' >/dev/null 2>&1; then
-  ok "SearXNG returns results"
+# SearXNG, asked the way the portal asks it (websearch.rs). crawl4ai is not probed.
+# The minimal stack (compose.minimal.yaml) has no SearXNG; skip the probe there
+# instead of failing a healthy minimal deployment.
+if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx 'dgx-searxng'; then
+  if docker exec dgx-portal-rs sh -c 'curl -s -m 15 -G "$SEARXNG_URL/search" --data-urlencode q=test -d format=json -d language=fr' 2>/dev/null \
+      | python3 -c 'import json, sys; sys.exit(0 if json.load(sys.stdin).get("results") else 1)' >/dev/null 2>&1; then
+    ok "SearXNG returns results"
+  else
+    ko "web search returns nothing"
+  fi
 else
-  ko "web search returns nothing"
+  echo "  – searxng not running (minimal stack): web-search probe skipped"
 fi
 
 echo "· the services answer"

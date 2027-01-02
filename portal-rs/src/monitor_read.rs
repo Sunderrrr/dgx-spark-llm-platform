@@ -1,6 +1,6 @@
 //! Read-only answers for the host monitor (monitoring/monitor.py). Its unit has
 //! no capability left and the data volume is 0700, so it cannot open the
-//! database itself: it runs `docker exec portal-rs portal monitor-<what>`,
+//! database itself: it runs `docker exec dgx-portal-rs portal monitor-<what>`,
 //! as it did with Python inside the Flask container. The database is opened
 //! read-only; nothing here writes.
 use sqlx::sqlite::SqliteConnectOptions;

@@ -98,8 +98,8 @@ Or manually:
 git clone https://github.com/Sunderrrr/dgx-spark-llm-platform.git
 cd dgx-spark-llm-platform
 sudo ./install.sh        # packages + systemd units + a generated .env
-#   → fill the remaining secrets in .env (LDAP/OIDC/SMTP/Discord)
-docker compose up -d     # portal + API gateway + database + web search
+#   → set DGX_WEB / DGX_API in .env (LDAP/OIDC/SMTP are configured in Admin)
+docker compose up -d     # portal + API gateway + database + web search + decisions
 ./scripts/deploy.sh      # build + replace + verify the running service
 ```
 
@@ -119,7 +119,8 @@ The GPU runtime (chat engine, `vllm-runner`, ComfyUI video and the on-demand
 media sidecars) stays host-managed; see [architecture](docs/architecture.md) and
 [traefik](docs/traefik.md) for the edge integration.
 
-Then open the portal (`http://<host>:5000`, or your HTTPS domain behind Traefik),
+Then open the portal at `http://127.0.0.1:5000` on the host (or your HTTPS
+domain behind Traefik; set `DGX_WEB_PUBLISH=5000` only for direct LAN access),
 go to **Admin**, and launch a model from the catalog. The detailed guide
 (upgrades, host state, shipping a change to a running box):
 [docs/deployment.md](docs/deployment.md). The keys to fill in:

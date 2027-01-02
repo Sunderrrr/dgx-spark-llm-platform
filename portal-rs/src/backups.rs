@@ -1,7 +1,7 @@
 //! Backups, parity with dgx-portal/backups.py: the settings the host reads
 //! (Admin → Stockage) and the upload of an archive to the bucket, read back
 //! and checked, then pruned to the most recent ones. The host reaches both
-//! through `docker exec portal-rs portal backup-settings | backup-upload`
+//! through `docker exec dgx-portal-rs portal backup-settings | backup-upload`
 //! (scripts/backup.sh), so the S3 credentials never leave the portal.
 use serde_json::{json, Value};
 use sqlx::SqliteConnection;

@@ -356,16 +356,17 @@ Next steps:
      to start without them). Nothing else is required there.
   2. Start the stack:      cd $REPO_DIR && docker compose up -d        # full (portal + API + search + decisions)
                            docker compose -f compose.minimal.yaml up -d # minimal (portal + API)
-  3. Open the portal: http://<host>:5000 for a first look, or DGX_WEB behind
-     your reverse proxy. The login page creates the OWNER account; it asks for
-     the setup token printed in the portal's log:
+  3. Open the portal: http://127.0.0.1:5000 on the host for a first look, or
+     DGX_WEB behind your reverse proxy. The login page creates the OWNER account;
+     it asks for the setup token printed in the portal's log:
        docker logs dgx-portal-rs 2>&1 | grep setup
   4. Admin → Config: LDAP, SSO and e-mail (all optional). Then Admin → launch
      a model from the catalog.
 
 Exposure (see .env.example, « Host ports »):
-  - Web UI: host port 5000 on every interface by default. Behind a reverse
-    proxy on the stack's Docker network, bind it to loopback (DGX_WEB_PUBLISH).
+  - Web UI: loopback 127.0.0.1:5000 by default. Set DGX_WEB_PUBLISH=5000 (or
+    address:port) only if you need direct LAN access without a reverse proxy;
+    behind Traefik on the stack's Docker network, keep it on loopback.
   - LiteLLM: loopback only by default; the API is meant to be reached through
     DGX_API, which keeps the maintenance gate in the path (DGX_LITELLM_PUBLISH).
   - Model engine (8000), runner (8001), ComfyUI (8188): local and Docker

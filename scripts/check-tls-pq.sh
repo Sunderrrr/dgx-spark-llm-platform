@@ -9,7 +9,8 @@
 #   ./scripts/check-tls-pq.sh 127.0.0.1 443   # any other endpoint
 set -u
 
-HOST=${1:-$(grep -E '^DGX_WEB=' "${DGX_ROOT:-/root/ai-platform}/.env" 2>/dev/null | cut -d= -f2- | sed -E 's#^https?://##; s#/.*##')}
+REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd)
+HOST=${1:-$(grep -E '^DGX_WEB=' "${DGX_ROOT:-$REPO_ROOT}/.env" 2>/dev/null | cut -d= -f2- | sed -E 's#^https?://##; s#/.*##')}
 PORT=${2:-443}
 [ -n "$HOST" ] || { echo "no host: pass one, or set DGX_WEB" >&2; exit 2; }
 

@@ -2,9 +2,21 @@
 
 ## [Unreleased]
 
+- **Scrub des données de site et remise à jour de la documentation (02/01/2027)** :
+  le nom d'hôte réel et l'email non génériques de l'historique courant sont
+  remplacés par des valeurs d'exemple ; les exemples de comptes et les chemins
+  `/root/ai-platform` des docs/scripts sont génériques ; les renvois vers
+  `CLAUDE.md` (non publié) sont retirés des documents et commentaires publics.
+  Correction des contradictions
+  d'exposition (portail derrière Cloudflare, API servie directement par Traefik),
+  des prérequis (pas de compte owner avant le premier lancement, toolchain Rust
+  pour le runner), des restes Flask et des ancres cassées.
+  `COMPOSE_PROJECT_NAME=ai-platform` est épinglé pour que le nom du dossier de
+  clone ne change plus réseaux et volumes.
+
 - **Surface publique de l'API durcie (29/12/2026, suite au pentest externe)** :
   seul `/v1/*` (plus `/models` et les sondes de santé) reste exposé sur
-  `api.cronos.website` ; l'UI admin, les routes login/SSO, les découvertes
+  `api.example.org` ; l'UI admin, les routes login/SSO, les découvertes
   OAuth/OIDC/MCP, Swagger/Scalar/OpenAPI, `/routes` et `/public/*` sont
   restreints aux réseaux d'exploitation au niveau de Traefik. `PROXY_BASE_URL`
   est fixé à l'origine HTTPS publique (`DGX_API`) pour que les métadonnées
@@ -1658,7 +1670,7 @@ moteur, qui répondait 401 à son tour. Une fois la sonde corrigée, la page aff
 `edge0-145b`, 22,6 tok/s, TTFT 2,4 s.
 
 **Licence** : `edge0-community-model-1.0`, commercial sur demande
-(info@edge0.ai), base Qwen3.8-Flash-Next — ce n'est pas une licence libre, à
+(maintainers@example.org), base Qwen3.8-Flash-Next — ce n'est pas une licence libre, à
 savoir avant d'en faire le modèle par défaut.
 
 ## 2026-11-16 (suite 2) — voix réparée, recherche web vérifiée et accélérée

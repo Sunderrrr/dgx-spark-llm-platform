@@ -1,3 +1,9 @@
+# The project name is pinned so the checkout directory name never changes the
+# state: it prefixes the networks (ai-platform_default, ai-platform_web_net…)
+# and the volumes (ai-platform_portal_data, ai-platform_postgres_data) that
+# Traefik, the firewall units and the monitor depend on.
+name: ai-platform
+
 # Docker log rotation (audit of 2026-10-02): with no cap, a log grows until it
 # fills the disk. Observed outside compose (a sidecar at 696 MB, traefik 172 MB, no
 # /etc/docker/daemon.json) and growing here too. The anchor avoids copying four
@@ -316,7 +322,7 @@ services:
       - ./secrets/crawl4ai_token:/run/secrets/api_token:ro
     # Chromium needs shared memory: without it it crashes on somewhat heavy
     # pages. This is /dev/shm, NOT a memory limit — NEVER set `mem_limit` on a
-    # sidecar of this machine (unified memory, see CLAUDE.md).
+    # sidecar of this machine (unified memory, see docs/troubleshooting.md).
     shm_size: 1g
     security_opt:
       - no-new-privileges:true

@@ -6,8 +6,8 @@
 # documentation instead of its training data — and a database that is rebuilt
 # (or a new account) should not quietly lose them.
 #
-#   scripts/mcp-essentials.sh mdupont        # one account
-#   scripts/mcp-essentials.sh mdupont demo   # several
+#   scripts/mcp-essentials.sh alice        # one account
+#   scripts/mcp-essentials.sh alice demo   # several
 #
 # Both servers are public MCP endpoints (Streamable HTTP, no key):
 #   · context7  — up-to-date library/framework docs (API, versions, changes)

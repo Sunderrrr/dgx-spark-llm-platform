@@ -2,7 +2,8 @@
 # -*- coding: utf-8 -*-
 """Journey « security » — closed holes, checked from the outside.
 
-From the outside (the same path as any visitor: Cloudflare → Traefik):
+From the outside (the portal hostname goes through Cloudflare; the API hostname
+is served directly by Traefik):
   - /metrics is NOT served publicly (an explicit refusal, not a 200);
   - /internal/authcheck (Traefik's forwardAuth) is NOT reachable from outside
     the proxy's network — neither on the web domain nor on the API domain;

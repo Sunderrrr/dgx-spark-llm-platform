@@ -8,12 +8,13 @@ day-to-day runbook, [operations](operations.md).
 
 ```mermaid
 flowchart LR
-  U[Users] -->|https://dgx.example.org| CF[Cloudflare + Traefik]
-  U -->|https://api.example.org/v1| CF
-  CF -->|forwardAuth: maintenance gate| AC[/internal/authcheck/]
+  U[Users] -->|https://dgx.example.org| CF[Cloudflare]
+  CF --> T[Traefik]
+  U -->|https://api.example.org/v1 · direct| T
+  T -->|forwardAuth: maintenance gate| AC[/internal/authcheck/]
   AC -->|checked against| P
-  CF -->|:5000| F[dgx-portal-frontend]
-  CF -->|api.example.org · loopback only| L[LiteLLM]
+  T -->|:3000| F[dgx-portal-frontend]
+  T -->|:4001 · API host| L[LiteLLM]
   F -->|internal docker network| P[portal-rs]
   P -->|LDAP / OIDC auth| IDP[Authentik · LDAP outpost + OIDC]
   P -->|issues keys + budgets| L

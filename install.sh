@@ -41,10 +41,6 @@ apt-get update -y
 # earlyoom acts on MemAvailable first (drop-in installed in step 7).
 apt-get install -y ca-certificates curl git iptables acl python3 python3-pip pipx earlyoom sudo
 
-# Flask for the host runner (system python3). PEP 668-safe. Pinned version
-# (audit M5).
-apt-get install -y python3-flask 2>/dev/null || pip3 install --break-system-packages "flask==3.1.3"
-
 # ── 2. Docker + compose plugin ──────────────────────────────────────────────
 # get.docker.com is the official script, but we no longer pipe it straight into
 # sh: we download it, check the download is neither empty nor truncated, then
@@ -147,10 +143,13 @@ fi
 # model. Compose adopts a network created beforehand with its labels (verified,
 # Compose v5.2), so a fresh install creates it with the expected subnet. An
 # existing network is never touched (recreating it detaches running stacks).
-# Compose names the project from COMPOSE_PROJECT_NAME (environment, then .env),
-# else from the directory.
-PROJECT=${COMPOSE_PROJECT_NAME:-$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' .env 2>/dev/null | tail -1)}
-PROJECT=${PROJECT:-$(basename "$REPO_DIR" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')}
+# The Compose project is pinned to ai-platform (compose top-level `name` and
+# COMPOSE_PROJECT_NAME in .env). Ask Compose for the resolved project name so
+# dotenv quoting/comments and the environment are interpreted exactly the same
+# way; fall back to ai-platform when .env is missing or Compose cannot parse
+# the file yet (the installer still has to finish and print its summary).
+PROJECT=$(docker compose config 2>/dev/null | sed -n 's/^name:[[:space:]]*//p' | head -1 || true)
+PROJECT=${PROJECT:-ai-platform}
 NET="${PROJECT}_default"
 if ! docker network inspect "$NET" >/dev/null 2>&1; then
   docker network create --subnet "$DEFAULT_SUBNET" --gateway "$DEFAULT_GATEWAY" \

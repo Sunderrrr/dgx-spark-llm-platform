@@ -2,8 +2,7 @@
 
 The known traps, in the order they bite: the GB10's unified memory, docker
 networking, and the model runner. Symptom first, cause second. For the full
-measurement history, the operating guide kept on the machine
-(`CLAUDE.md`, not published in this repository) is the reference.
+measurement history, the operator keeps private notes outside this repository.
 
 | Symptom | Jump to |
 |---|---|

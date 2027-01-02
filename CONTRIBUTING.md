@@ -86,9 +86,14 @@ records may still display pre-rewrite commit objects from before the rewrite.
 git clone https://github.com/Sunderrrr/dgx-spark-llm-platform.git
 cd dgx-spark-llm-platform
 ./scripts/install-git-hooks.sh     # wires the pre-push gate into .git/hooks
-cp .env.example .env               # then fill in the secrets by hand
-./install.sh                       # Docker, Python/pipx, vLLM, units, stack up
+sudo ./install.sh                  # Docker, Python/pipx, vLLM, Rust check, units, generated .env
+#   → fill the remaining secrets in .env, then: docker compose up -d
 ```
+
+Do not copy `.env.example` to `.env` before running `install.sh`: that skips
+`setup.sh` and leaves the sample `changeme` secrets in place. The Compose project
+is pinned to `ai-platform` (`COMPOSE_PROJECT_NAME`), so the checkout directory
+name does not matter.
 
 `.env` is git-ignored and holds real credentials: never commit it, never paste
 its contents into an issue, a log or a commit message.
@@ -110,11 +115,11 @@ npx tsc --noEmit
 npx eslint .
 ```
 
-The backend suite runs in a container built from the portal image, with a fresh
-SQLite database and no mounted volume — it can never touch real data. The
-pre-push gate is the same thing plus an i18n coverage check and a secret scan of
-the commits about to be pushed. **A red gate is a stop, not an obstacle**: fix
-the cause, or say in the pull request why the check itself is wrong.
+The backend suite runs directly on the host/CI (`cargo test --locked` in
+`portal-rs/`), against a throwaway SQLite database. The pre-push gate adds the
+frontend checks, an i18n coverage check and a secret scan of the commits about to
+be pushed. **A red gate is a stop, not an obstacle**: fix the cause, or say in the
+pull request why the check itself is wrong.
 
 ## Conventions
 
@@ -147,9 +152,9 @@ the cause, or say in the pull request why the check itself is wrong.
 Top level: `portal-rs/` (Rust API), `dgx-portal-frontend/` (Next.js app),
 `vllm-runner-rs/` (host model-lifecycle daemon), `systemd/` (units),
 `monitoring/` (host-side checks and backups), one directory per media sidecar
-(`ocr/`, `voice/`, `voice-qwen/`, `asr/`, `image-gen/`),
-`scripts/` (developer tooling), `assets/` (README screenshots).
-The per-file module map is in [`README.md`](README.md#repository-layout).
+(`ocr/`, `voice/`, `voice-kyutai/`, `voice-qwen/`, `asr/`, `image-gen/`,
+`decisions-d1/`), `scripts/` (developer tooling), `assets/` (README screenshots).
+The per-file module map is in [`docs/architecture.md`](docs/architecture.md#repository-layout).
 
 ## Screenshots
 

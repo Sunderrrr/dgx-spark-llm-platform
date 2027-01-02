@@ -22,8 +22,8 @@ NAME=${1:-}
 [ -n "$NAME" ] || { echo "usage: $0 <catalogue-name>"; exit 2; }
 RT=$(grep -E '^RUNNER_TOKEN=' .env 2>/dev/null | cut -d= -f2-)
 [ -n "$RT" ] || { echo "✗ RUNNER_TOKEN is missing from .env" >&2; exit 1; }
-VOL=$(docker inspect portal-rs -f '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Name}}{{end}}{{end}}' 2>/dev/null)
-[ -n "$VOL" ] || { echo "✗ portal-rs data volume not found" >&2; exit 1; }
+VOL=$(docker inspect dgx-portal-rs -f '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Name}}{{end}}{{end}}' 2>/dev/null)
+[ -n "$VOL" ] || { echo "✗ dgx-portal-rs data volume not found" >&2; exit 1; }
 
 # Build the launch body itself in the same Python that reads the row: the name
 # travels through the environment, the query is parameterized and json.dumps

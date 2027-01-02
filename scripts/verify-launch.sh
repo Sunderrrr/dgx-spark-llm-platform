@@ -23,7 +23,7 @@ cd "$ROOT" || exit 1
 MODEL=${1:-${SERVED_MODEL:-}}
 MT=$(grep -E '^LITELLM_MASTER_KEY=' .env 2>/dev/null | cut -d= -f2-)
 RT=$(grep -E '^RUNNER_TOKEN=' .env 2>/dev/null | cut -d= -f2-)
-VOL=$(docker inspect portal-rs -f '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Name}}{{end}}{{end}}' 2>/dev/null)
+VOL=$(docker inspect dgx-portal-rs -f '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Name}}{{end}}{{end}}' 2>/dev/null)
 fails=0
 ok() { printf '  ✓ %s\n' "$1"; }
 ko() { printf '  ✗ %s\n' "$1"; fails=$((fails + 1)); }

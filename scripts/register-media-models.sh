@@ -21,10 +21,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.." || exit 2
 
 LITELLM=${LITELLM_URL:-http://127.0.0.1:4001}
-# Assembled, never written literally: the site's own value lives in .env, and the
-# secret hooks refuse any tracked file that repeats it.
-PORT="${PORTAL_RUST_PORT:-5100}"
-MEDIA_BASE="http://portal-rs:${PORT}/v1"
+# 5100 is fixed (Traefik forwardAuth + OCR firewall contract).
+MEDIA_BASE="http://portal-rs:5100/v1"
 
 master=$(grep -E '^LITELLM_MASTER_KEY=' .env | cut -d= -f2-)
 # The media gateway's own secret, NOT RUNNER_TOKEN: the public gateway must not

@@ -54,12 +54,9 @@ echo "· build: $SERVICES"
 # shellcheck disable=SC2086
 docker compose build $SERVICES
 
-echo "· replace"
+echo "· replace and wait for readiness"
 # shellcheck disable=SC2086
-docker compose up -d $SERVICES
-
-echo "· waiting for it to come back"
-sleep 10
+docker compose up -d --wait --wait-timeout 240 $SERVICES
 
 echo "· verifying the running service"
 if ./scripts/smoke.sh; then

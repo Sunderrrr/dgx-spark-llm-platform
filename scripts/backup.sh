@@ -81,7 +81,7 @@ if [ -z "$BACKUP_PASSPHRASE" ]; then
   fail "BACKUP_PASSPHRASE is empty: refusing to write an unencrypted archive of .env and secrets/ (see docs/operations.md)"
 fi
 
-CFG=$(docker exec portal-rs portal backup-settings) || fail "the portal did not answer (settings)"
+CFG=$(docker exec dgx-portal-rs portal backup-settings) || fail "the portal did not answer (settings)"
 get() { python3 -c 'import json,sys; print(json.loads(sys.argv[1])[sys.argv[2]])' "$CFG" "$1"; }
 DEST=$(get destination); KEEP_LOCAL=$(get keep_local); KEEP_S3=$(get keep_s3); S3_READY=$(get s3_ready)
 echo "· destination: $DEST (keep: local $KEEP_LOCAL, S3 $KEEP_S3)"
@@ -90,7 +90,7 @@ echo "· portal database"
 # The online backup API of Python's sqlite3 (the same consistency guarantee as
 # `sqlite3 .backup`, and no extra package), run on the host against the file
 # of portal-rs's data volume. The source is opened read-only.
-PORTAL_DB="$(docker inspect portal-rs -f '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Source}}{{end}}{{end}}' 2>/dev/null)/portal.db" \
+PORTAL_DB="$(docker inspect dgx-portal-rs -f '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Source}}{{end}}{{end}}' 2>/dev/null)/portal.db" \
   || fail "portal-rs data volume not found"
 [ -f "$PORTAL_DB" ] || fail "portal database not found"
 python3 - "$PORTAL_DB" "$DATA/portal.db" <<'PY' || fail "portal database snapshot failed"
@@ -102,10 +102,12 @@ dst.close(); src.close()
 PY
 
 echo "· LiteLLM database (postgres)"
-docker exec litellm-postgres pg_dump -U litellm -d litellm > "$DATA/litellm.sql" 2>/dev/null || fail "LiteLLM dump failed"
+docker exec dgx-litellm-postgres pg_dump -U litellm -d litellm > "$DATA/litellm.sql" 2>/dev/null || fail "LiteLLM dump failed"
 
 echo "· configuration and identity"
-cp "${DGX_ROOT}/docker-compose.yml" "$DATA/docker-compose.yml"
+for f in compose.yaml compose.minimal.yaml compose.release.yaml; do
+  [ -f "${DGX_ROOT}/$f" ] && cp "${DGX_ROOT}/$f" "$DATA/$f"
+done
 cp "${DGX_ROOT}/.env" "$DATA/env" 2>/dev/null || true
 tar -C "${DGX_ROOT}" -czf "$DATA/secrets.tar.gz" secrets 2>/dev/null || true
 
@@ -128,7 +130,7 @@ if [ "$DEST" != "local" ]; then
     UPLOAD_ERROR="S3 is not configured (Admin → Config)"
   else
     echo "· upload to S3"
-    S3_RESULT=$(docker exec -i portal-rs portal backup-upload "$NAME" "$KEEP_S3" < "$ARCHIVE") \
+    S3_RESULT=$(docker exec -i dgx-portal-rs portal backup-upload "$NAME" "$KEEP_S3" < "$ARCHIVE") \
       || UPLOAD_ERROR=$(python3 -c 'import json,sys
 try: print(json.loads(sys.argv[1]).get("error") or "upload failed")
 except Exception: print("upload failed")' "$S3_RESULT")
@@ -174,7 +176,7 @@ fi
 LOCAL_COUNT=$(find "$LOCAL_DIR" -maxdepth 1 -name 'dgx-*.tar.gz*' ! -name '*.sha256' 2>/dev/null | wc -l)
 
 echo "· orphan sweep of the generated files"
-docker exec portal-rs portal media-sweep || echo "  (sweep failed — see the portal logs)"
+docker exec dgx-portal-rs portal media-sweep || echo "  (sweep failed — see the portal logs)"
 
 FIELDS=$(python3 - "$NAME" "$SIZE" "$DEST" "$LOCAL_COUNT" "$KEPT_LOCAL" "$S3_RESULT" "$UPLOAD_ERROR" <<'PY'
 import json, sys

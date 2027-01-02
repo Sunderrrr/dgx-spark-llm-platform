@@ -142,7 +142,7 @@ updates:
   #
   # BLIND SPOTS, deliberately documented: `Dockerfile.portal-rs` (non-standard
   # filename — Dependabot only reads files named `Dockerfile`) and the
-  # digest-pinned third-party images in docker-compose.yml (litellm, postgres,
+  # digest-pinned third-party images in compose.yaml (litellm, postgres,
   # traefik, searxng…). Both move by hand: when you re-pin one, check
   # <image>/tags on the registry and pick the digest, not the tag.
   - package-ecosystem: docker

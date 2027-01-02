@@ -1,0 +1,78 @@
+# Platform-only reference fragment for an external Traefik v3 configured with
+# the FILE provider. Sanitized: placeholder hostnames, no IP allowlist ranges,
+# no credentials, no site-specific values.
+#
+# This is NOT the live file. On the DGX host, `/opt/traefik/dynamic/routes.yml`
+# is owned by Traefik Manager (TMA): apply new rules through TMA, never by
+# editing that file by hand. See docs/traefik.md.
+#
+# Required middlewares (owned by the operator/TMA; definitions are deliberately
+# not duplicated here):
+#   api-headers            HSTS, Referrer-Policy: no-referrer, Permissions-Policy
+#   ipallowlist-public     Cloudflare + operator networks (dgx and metrics)
+#   ipallowlist-private    LAN/VPN/loopback only (unused LiteLLM admin surfaces)
+#   cloudflarewarp         optional WARP compatibility plugin
+#   maintenance-authcheck  forwardAuth -> http://portal-rs:5100/internal/authcheck
+#
+# The upstreams are the Compose service DNS names on ai-platform_default:
+# dgx-portal-frontend:3000, litellm:4001, and portal-rs:5100 for forwardAuth.
+# Keep those names when renaming containers (container_name is not DNS).
+http:
+  routers:
+    # Portal hostname: Cloudflare-proxied → Traefik.
+    dgx:
+      rule: Host(`dgx.example.org`)
+      entryPoints: [websecure]
+      tls:
+        certResolver: cloudflare
+      service: dgx
+      middlewares: [ipallowlist-public, cloudflarewarp]
+
+    # API hostname: direct HTTPS to Traefik (no Cloudflare).
+    api:
+      rule: Host(`api.example.org`)
+      entryPoints: [websecure]
+      tls:
+        certResolver: cloudflare
+      service: api
+      middlewares: [api-headers, cloudflarewarp, maintenance-authcheck]
+
+    # Private LiteLLM surfaces (admin UI, login/SSO, OAuth/OIDC & MCP
+    # discovery, OpenAPI/Swagger/Scalar, /routes, /public/*): LAN/VPN only.
+    # Priority MUST stay above `api`.
+    api-ops:
+      rule: >-
+        Host(`api.example.org`) && (
+        Path(`/`) || PathPrefix(`/ui`) || PathPrefix(`/login`) || PathPrefix(`/v2/login`) ||
+        PathPrefix(`/v3/login`) || PathPrefix(`/sso`) || PathPrefix(`/mcp`) || PathPrefix(`/mcp-rest`) ||
+        PathPrefix(`/oauth`) || PathPrefix(`/.well-known`) || PathPrefix(`/authorize`) ||
+        PathPrefix(`/token`) || PathPrefix(`/callback`) || PathPrefix(`/register`) || PathPrefix(`/revoke`) ||
+        PathPrefix(`/introspect`) || PathPrefix(`/swagger`) || PathPrefix(`/scalar`) || PathPrefix(`/public`) ||
+        PathPrefix(`/routes`) || PathPrefix(`/openapi.json`) || PathPrefix(`/get_logo_url`) ||
+        PathPrefix(`/get_image`) || PathPrefix(`/get_favicon`) || PathPrefix(`/lens`) || PathPrefix(`/session`))
+      priority: 1000
+      entryPoints: [websecure]
+      tls:
+        certResolver: cloudflare
+      service: api
+      middlewares: [api-headers, ipallowlist-private, cloudflarewarp, maintenance-authcheck]
+
+    # Public /metrics stays behind the allowlist + the portal maintenance gate;
+    # LiteLLM itself still requires a bearer token (METRICS_TOKEN).
+    metrics-guard:
+      rule: Host(`api.example.org`) && Path(`/metrics`)
+      entryPoints: [websecure]
+      tls:
+        certResolver: cloudflare
+      service: api
+      middlewares: [api-headers, cloudflarewarp, ipallowlist-public, maintenance-authcheck]
+
+  services:
+    dgx:
+      loadBalancer:
+        servers:
+          - url: http://dgx-portal-frontend:3000
+    api:
+      loadBalancer:
+        servers:
+          - url: http://litellm:4001

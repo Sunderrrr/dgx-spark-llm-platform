@@ -14,7 +14,7 @@ disable or block. It asks for the **setup token** printed in the portal's log
 (and written to `data/setup-token` in the portal volume):
 
 ```
-docker logs portal-rs 2>&1 | grep setup
+docker logs dgx-portal-rs 2>&1 | grep setup
 ```
 
 The page is public, and a fresh instance can be reachable from the internet
@@ -37,7 +37,7 @@ admin right). Then Admin → Config for the rest.
 
 ## `.env` keys
 
-`docker-compose.yml` injects these into `portal-rs` / `litellm`. `install.sh`
+`compose.yaml` injects these into `portal-rs` / `litellm`. `install.sh`
 (via `setup.sh`) generates the random secrets. Fill in the rest. See [`.env.example`](../.env.example).
 The backend (`portal-rs`) reads each setting where it is used (`std::env::var` in
 `portal-rs/src/`), with two exceptions worth knowing: `WEBUI_SECRET_KEY` is read by
@@ -58,7 +58,7 @@ is never read by the backend at all — it belongs to Postgres and LiteLLM.
 | `IMAGE_URL` | Internal URL of the text-to-image container (default `http://image:8007`) |
 | `COMFYUI_URL` | Internal URL of the ComfyUI video backend (default `http://host.docker.internal:8188`) |
 | `PUBLIC_API_URL` | Public API URL shown to users (default `https://api.example.org/v1`) |
-| `DECISIONS_API_BASE` | Where **LiteLLM** and the portal reach the decision engine (default `http://172.19.0.1:8002/v1`), i.e. the `d1-decisions` container. Used as the route's `api_base` when the LiteLLM route is (re)registered (`hosted_vllm`, `mode: decisions`), and by the page's direct call for image requests. **This is the setting that matters** for the served model: the container takes its weights, port, behaviour from `systemd/d1-decisions.service`, not from here |
+| `DECISIONS_API_BASE` | Where **LiteLLM** and the portal reach the decision engine (default `http://172.19.0.1:8002/v1`), i.e. the `d1-decisions` service. Used as the route's `api_base` when the LiteLLM route is (re)registered (`hosted_vllm`, `mode: decisions`), and by the page's direct call for image requests. The container takes its weights, port and behaviour from the `d1-decisions` service in `compose.yaml`, not from here |
 | `DECISIONS_NAME` | Public name of the decision route in LiteLLM and in the page. **It must be the name LiteLLM actually knows** — the default is the legacy catalog name `clef-q4km`, while the route served here is `d1-3b`. On a mismatch the page's requests are refused with `Invalid model name`. Never `auto-model`: that alias follows the *chat* model |
 | `DECISIONS_MODEL`, `DECISIONS_PORT`, `DECISIONS_ARGS`, `LLAMA_BIN_DECISIONS` | **Legacy runner-process settings.** They configure the old on-demand `llama-server` path still present in `vllm-runner-rs/src/decisions.rs` (and the portal's status fallback). The d1 container ignores them — its weights path, port and request handling are fixed by the unit and `decisions-d1/server.py`. `DECISIONS_MODEL` empty (the default) disables that runner path, not d1 |
 
@@ -135,7 +135,7 @@ nor twice, and LiteLLM's warning about uncosted cache fields stays silent.
 
 Default on a running deployment: **200,000,000 tokens/week** per account
 (`KEY_MAX_BUDGET` / `KEY_BUDGET_DURATION`; `.env.example` ships those values, and
-**Admin → token limit** changes them without a restart). `docker-compose.yml` does
+**Admin → token limit** changes them without a restart). `compose.yaml` does
 not override them: a fresh install starts with the same 200 M / 7 d policy, so set
 the policy you want before opening the box to users. Admins are uncapped:
 the quota guard skips them and their LiteLLM envelope is kept at

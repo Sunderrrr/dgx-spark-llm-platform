@@ -9,8 +9,8 @@ What is probed (always supposed to be up):
   - vllm-runner          → systemd daemon (port 8001, answers 200/401)
   - traefik              → container (docker inspect)
   - litellm              → container (docker inspect)
-  - litellm-postgres     → container (docker inspect)
-  - portal-rs            → container (docker inspect)
+  - dgx-litellm-postgres → container (docker inspect)
+  - dgx-portal-rs        → container (docker inspect)
   - dgx-portal-frontend  → container (docker inspect)
 
 What is NOT probed: vLLM (:8000) and the media sidecars (OCR/voice/
@@ -49,9 +49,9 @@ APP_NAME = "DGX platform"
 SERVICES = [
     ("vllm-runner", "http", "http://127.0.0.1:8001/status", (200, 401)),
     ("traefik", "container", "traefik", None),
-    ("litellm", "container", "litellm", None),
-    ("litellm-postgres", "container", "litellm-postgres", None),
-    ("portal-rs", "container", "portal-rs", None),
+    ("litellm", "container", "dgx-litellm", None),
+    ("litellm-postgres", "container", "dgx-litellm-postgres", None),
+    ("portal-rs", "container", "dgx-portal-rs", None),
     ("dgx-portal-frontend", "container", "dgx-portal-frontend", None),
 ]
 
@@ -79,7 +79,7 @@ DATA_FLOOR = 20         # never an alert while the watermark is < 20
 # database.
 # The portal binary answers these read-only questions itself
 # (portal-rs/src/monitor_read.rs) and opens the database read-only.
-PORTAL_READ = ["docker", "exec", "portal-rs", "portal"]
+PORTAL_READ = ["docker", "exec", "dgx-portal-rs", "portal"]
 
 
 def _data_intact(watermark):

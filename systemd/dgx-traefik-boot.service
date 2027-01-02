@@ -8,7 +8,7 @@
 # `docker restart traefik` that fixed the symptom.
 #
 # Deliberately in systemd and not in /opt/traefik: the Traefik config files
-# (docker-compose.yml, dynamic/routes.yml) are rewritten by the
+# (compose.yaml, dynamic/routes.yml) are rewritten by the
 # traefik-manager-agent and would be overwritten. This boot guard survives it.
 Description=Restarts Traefik once at boot, when DNS is ready (fixes the plugins/ACME race)
 After=network-online.target docker.service

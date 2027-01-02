@@ -1,0 +1,330 @@
+# Minimal stack: the portal and its API gateway.
+#
+#   postgres + litellm + portal-rs + dgx-portal-frontend
+#
+# Exposes the portal (DGX_WEB) and the OpenAI-compatible API (DGX_API /v1).
+# Web search and the decisions service are not included; use the full stack,
+# compose.yaml (which includes this file), for those:
+#
+#   docker compose -f compose.minimal.yaml up -d --wait   # minimal
+#   docker compose up -d --wait                           # full
+#
+# The project name is pinned so the checkout directory name never changes the
+# state: it prefixes the networks (ai-platform_default, ai-platform_web_net…)
+# and the volumes (ai-platform_portal_data, ai-platform_postgres_data) that
+# Traefik, the firewall units and the monitor depend on.
+name: ai-platform
+
+# Docker log rotation (audit of 2026-10-02): with no cap, a log grows until it
+# fills the disk. max-size is PER container, not global.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+
+  # ─── LiteLLM database ──────────────────────────────────────────────────────
+  postgres:
+    logging: *logging
+    # Pinned by digest (repro + anti supply-chain). Original tag: 15-alpine,
+    # embedded version verified: PostgreSQL 15.20 (image of 2026-12-16).
+    # STAY ON MAJOR 15: the postgres_data volume holds the cluster, and
+    # PostgreSQL refuses to start on a data directory created by another major
+    # version (a 15 → 17 move is a dump/restore, not an update).
+    image: postgres:15-alpine@sha256:9b8a3e9df409af98166c2faa940273f65a7a09fe4d5639c12027106aaaf3f8c1
+    container_name: dgx-litellm-postgres
+    labels:
+      com.dgx.platform: ai-platform
+      com.dgx.component: postgres
+      com.dgx.lifecycle: core
+      com.dgx.managed-by: compose
+    restart: unless-stopped
+    # Hardening: single-user postgres (uid 70) with no capability and no
+    # elevation. The server runs non-root; the database stays unpublished.
+    user: "70:70"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      POSTGRES_DB: litellm
+      POSTGRES_USER: litellm
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env (run setup.sh)}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U litellm -d litellm && psql -U litellm -d litellm -c 'SELECT 1' > /dev/null 2>&1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  # ─── LiteLLM — API gateway + key management ────────────────────────────────
+  litellm:
+    logging: *logging
+    # Pinned by digest (repro + anti supply-chain). Tag: v1.114.2, multi-arch
+    # index of 2026-12-19. Re-check after ANY bump that the dgx_inflight callback
+    # is still dispatched: send a real request and look at runtime/inflight.db
+    # (one row during the call, none after). The full history of verified
+    # versions lives in the operator notes.
+    image: ghcr.io/berriai/litellm@sha256:bbd6a42197374609fba9da8ca2e4a48d96cae2c60662d94ecd4627fe3481bec3
+    container_name: dgx-litellm
+    labels:
+      com.dgx.platform: ai-platform
+      com.dgx.component: litellm
+      com.dgx.lifecycle: core
+      com.dgx.managed-by: compose
+    restart: unless-stopped
+    # Run tini as PID 1: the Prisma bootstrap spawns node helpers, and without
+    # an init to reap them they pile up as zombies (visible on the host MOTD).
+    init: true
+    # Hardening: no capability, no elevation. The upstream image runs as uid 0
+    # by default and its Prisma bootstrap does not support a non-root uid.
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # Traefik (`http://litellm:4001`) and the portal (LITELLM_URL) reach
+    # LiteLLM over the Docker network; public access goes through DGX_API/v1,
+    # which also applies the maintenance forwardAuth. DGX_LITELLM_PUBLISH
+    # optionally publishes it on the host (default: loopback only). Filter that
+    # port at the host firewall yourself: this direct path skips maintenance.
+    ports:
+      - "${DGX_LITELLM_PUBLISH:-127.0.0.1:4001}:4001"
+    volumes:
+      # The proxy config is READ-ONLY: LiteLLM reads it at startup and never
+      # writes it (its models live in Postgres, `store_model_in_db: true`).
+      - ./litellm/config.yaml:/app/config.yaml:ro
+      # IN-FLIGHT activity (who is generating right now): small SQLite written
+      # by the `dgx_inflight` callback, read by the portal.
+      - ./litellm/litellm_inflight.py:/app/dgx_inflight.py:ro
+      # Turns `reasoning_effort` into thinking (see config.yaml callbacks).
+      - ./litellm/thinking_effort.py:/app/dgx_thinking.py:ro
+      # NOT the whole `runtime/`: that tree also carries validation/demande.txt,
+      # a privileged control input. The gateway gets its own directory.
+      - ./runtime/litellm:/run/dgx
+    environment:
+      PYTHONPATH: /app
+      DGX_INFLIGHT_DB: /run/dgx/inflight.db
+      DATABASE_URL: postgresql://litellm:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env (run setup.sh)}@postgres/litellm
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?LITELLM_MASTER_KEY must be set in .env (run setup.sh)}
+      # The media proxy's internal guard: this token only proves the call comes
+      # from this gateway. It never leaves the docker network. NOT RUNNER_TOKEN.
+      MEDIA_TOKEN: ${MEDIA_TOKEN:-}
+      # Turns off the admin UI (/ui, /sso); admin goes through the portal.
+      DISABLE_ADMIN_UI: "True"
+      # Public HTTPS origin of this gateway: OAuth/OIDC/MCP discovery metadata
+      # is built from it, so it must match the public URL clients use.
+      PROXY_BASE_URL: ${DGX_API:?set DGX_API in .env (see .env.example)}
+      # HSTS is set by LiteLLM's own security-headers middleware so it survives
+      # a Traefik routing sync (Traefik adds Referrer-Policy/Permissions-Policy).
+      LITELLM_ENABLE_HSTS: "True"
+    # The proxy also writes to /run/dgx/litellm.log (mounted read-only in the
+    # portal) and rotates it once at startup when it exceeds 20 MB. `exec`
+    # forwards SIGTERM directly to the proxy. `$$` escapes Compose interpolation.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        sleep 5
+        size=$$(stat -c%s /run/dgx/litellm.log 2>/dev/null || echo 0)
+        size=$${size:-0}
+        case "$$size" in *[!0-9]*) size=0 ;; esac
+        if [ "$$size" -gt 20000000 ]; then mv /run/dgx/litellm.log /run/dgx/litellm.log.1; fi
+        # PROXY_BASE_URL must never carry a trailing slash (metadata is built by
+        # appending paths to it). Strip it so a trailing slash in DGX_API cannot
+        # produce `https://api.example.org//authorize`.
+        while [ "$${PROXY_BASE_URL%/}" != "$$PROXY_BASE_URL" ]; do PROXY_BASE_URL=$${PROXY_BASE_URL%/}; done
+        export PROXY_BASE_URL
+        exec /app/docker-entrypoint.sh --config /app/config.yaml --port 4001 >> /run/dgx/litellm.log 2>&1
+    extra_hosts:
+      # Pinned, not host-gateway: with several networks attached, the gateway
+      # depends on attach order and caused two silent outages (docs/agent-guide.md).
+      - "host.docker.internal:172.19.0.1"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4001/health/liveliness', timeout=4)"]
+      interval: 10s
+      timeout: 6s
+      retries: 6
+      start_period: 30s
+
+  # ─── DGX Portal Frontend — Next.js + Astryx ────────────────────────────────
+  # Behind Traefik on the same Docker network (it targets dgx-portal-frontend:3000),
+  # the host port is not needed; it defaults to loopback so a first install can
+  # still open http://127.0.0.1:5000 (set DGX_WEB_PUBLISH to expose it).
+  dgx-portal-frontend:
+    logging: *logging
+    image: dgx-portal-frontend:${DGX_IMAGE_TAG:-latest}
+    build:
+      context: ./dgx-portal-frontend
+      # Baked into the rewrites at build time (next.config.ts), same value as runtime.
+      args:
+        BACKEND_URL: ${DGX_RUST_URL:-http://portal-rs:5100}
+    container_name: dgx-portal-frontend
+    labels:
+      com.dgx.platform: ai-platform
+      com.dgx.component: frontend
+      com.dgx.lifecycle: core
+      com.dgx.managed-by: compose
+    restart: unless-stopped
+    environment:
+      # Server rendering formats hours on THIS clock (the playground greeting):
+      # the operator's time zone, not the container's UTC.
+      TZ: ${TZ_DISPLAY:-Europe/Paris}
+      # The portal's address (lib/backend.ts). The migrated prefixes are the
+      # mounted migration/rust-routes.txt below (docs/rust-migration.md).
+      DGX_RUST_URL: ${DGX_RUST_URL:-}
+      # What no migrated prefix covers goes to portal-rs as well.
+      BACKEND_URL: ${DGX_RUST_URL:-http://portal-rs:5100}
+    volumes:
+      - ./migration/rust-routes.txt:/app/migration/rust-routes.txt:ro
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    ports:
+      - "${DGX_WEB_PUBLISH:-127.0.0.1:5000}:3000"
+    healthcheck:
+      # Node's fetch is enough: no curl in the frontend image. /login renders the
+      # portal shell and answers 200 once Next.js is ready.
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r => { if (!r.ok) process.exit(1); }).catch(() => process.exit(1));"]
+      interval: 15s
+      timeout: 8s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      portal-rs:
+        condition: service_healthy
+
+  # ─── Portal Rust ───────────────────────────────────────────────────────────
+  portal-rs:
+    logging: *logging
+    image: dgx-portal-rs:${DGX_IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: Dockerfile.portal-rs
+    container_name: dgx-portal-rs
+    labels:
+      com.dgx.platform: ai-platform
+      com.dgx.component: portal-rs
+      com.dgx.lifecycle: core
+      com.dgx.managed-by: compose
+    restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      DATABASE_URL: sqlite:/app/data/portal.db
+      # Fixed 5100: part of the Traefik forwardAuth and OCR firewall contract.
+      PORTAL_RUST_PORT: "5100"
+      RUST_LOG: info
+      # Upstreams as in the rest of the stack. The runner address is the
+      # 172.19.x gateway the firewall allows, not host-gateway.
+      VLLM_RUNNER_URL: http://172.19.0.1:8001
+      RUNNER_TOKEN: ${RUNNER_TOKEN:?RUNNER_TOKEN must be set in .env (run setup.sh)}
+      # Scrape secret for GET /metrics. Unset leaves it at 403.
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+      # At-rest key for the secret columns (see docs/security.md).
+      PORTAL_DB_KEY: ${PORTAL_DB_KEY:-}
+      # The media gateway's own secret (distinct from RUNNER_TOKEN).
+      MEDIA_TOKEN: ${MEDIA_TOKEN:-}
+      VLLM_API_URL: http://172.19.0.1:8000/v1
+      # LiteLLM reaches the engine through the same gateway: its routes are written
+      # with this address (host.docker.internal resolves to docker0, not to the publish).
+      VLLM_API_BASE: http://172.19.0.1:8000/v1
+      # The declared decision model: shown in Admin → Models before the decisions
+      # route answers. Same keys as the runner's own environment (.env).
+      DECISIONS_NAME: ${DECISIONS_NAME:-clef-q4km}
+      DECISIONS_MODEL: ${DECISIONS_MODEL:-}
+      DECISIONS_ARGS: ${DECISIONS_ARGS:-}
+      DECISIONS_API_BASE: ${DECISIONS_API_BASE:-http://172.19.0.1:8002/v1}
+      LITELLM_URL: http://litellm:4001
+      LITELLM_DATABASE_URL: postgresql://litellm:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env (run setup.sh)}@postgres/litellm
+      DGX_WEB: ${DGX_WEB:?set DGX_WEB in .env (see .env.example)}
+      TZ_DISPLAY: ${TZ_DISPLAY:-Europe/Paris}
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?LITELLM_MASTER_KEY must be set in .env (run setup.sh)}
+      PUBLIC_API_URL: ${DGX_API:?set DGX_API in .env (see .env.example)}/v1
+      DGX_INFLIGHT_DB: /run/dgx/litellm/inflight.db
+      # Media sidecars (host-managed): same addresses as the rest of the stack.
+      OCR_URL: http://ocr:8000/v1
+      VOICE_URL: http://voice:8004
+      ASR_URL: http://asr:8006
+      IMAGE_URL: ${IMAGE_URL:-http://image:8007}
+      COMFYUI_URL: http://172.19.0.1:8188
+      # Dictation's on-demand state: the ASR reaper here stops the idle sidecar.
+      ASR_ONDEMAND_DIR: /app/data/.asr-ondemand
+      # Web search, present in the full stack (web_net). In the minimal stack
+      # those services are absent; web search then answers unavailable.
+      SEARXNG_URL: http://searxng:8080
+      CRAWL4AI_URL: http://crawl4ai:11235
+    volumes:
+      - portal_data:/app/data
+      # The LiteLLM callback's in-flight requests, READ-ONLY, from the gateway's
+      # own directory.
+      - ./runtime/litellm:/run/dgx/litellm:ro
+      # The validation run's request file and log, the host monitor's state and
+      # the backups' state.
+      - ./runtime/validation:/run/dgx/validation
+      - /var/lib/dgx-monitor:/var/lib/dgx-monitor:ro
+      - /var/backups/dgx:/var/backups/dgx:ro
+      # ComfyUI's output directory, READ-ONLY: past videos are served from disk
+      # even while ComfyUI is stopped.
+      - "${COMFYUI_OUTPUT_DIR:-${HOME}/ComfyUI/output}:/comfyui-output:ro"
+      # crawl4ai's API token, read-only (the playground's page reads).
+      - ./secrets/crawl4ai_token:/run/secrets/crawl4ai_token:ro
+      # Hugging Face token for the model search, read-only; missing file =
+      # anonymous search, no error.
+      - ./secrets/hf_token:/run/secrets/hf_token:ro
+      # Weights, read-only: the launch plan needs their size. Never written.
+      - ${MODELS_DIR:-/root/models}:/models:ro
+    ports:
+      - "127.0.0.1:5100:5100"
+    healthcheck:
+      # 5100 is fixed: Traefik forwardAuth and systemd/ocr-restrict.sh rely on it.
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:5100/healthz"]
+      interval: 5s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    # `priority` keeps `default` carrying the default route, so calls to
+    # 172.19.0.1 (runner, engine, ComfyUI relay) leave from the 172.19.x address
+    # vllm-restrict.service allows.
+    networks:
+      default:
+        priority: 100
+      ocr_net: {}
+      voice_net: {}
+      asr_net: {}
+      image_net: {}
+      web_net: {}
+
+volumes:
+  postgres_data:
+  portal_data:
+
+networks:
+  # The URLs above target 172.19.0.1 and vllm-restrict.service admits
+  # 172.19.0.0/16, so this network MUST have that subnet. It is not pinned
+  # here: on an existing install, pinning forces Docker to recreate the
+  # network, which it refuses while another stack (e.g. a reverse proxy) is
+  # attached. install.sh creates it with that subnet on a fresh install
+  # (Compose adopts it), and scripts/smoke.sh fails loudly if it differs.
+  default:
+  # Dedicated OCR network: only portal-rs is multi-homed on both; arbitrary
+  # code executed in the OCR container has no direct L3 route to LiteLLM/Postgres.
+  ocr_net:
+  # Dedicated voice network (third-party model code, user audio/text).
+  voice_net:
+  # Dedicated transcription network (user audio).
+  asr_net:
+  # Image generation network (user prompt, third-party model code).
+  image_net:
+  # Web search: crawl4ai drives a browser over third-party pages; SearXNG
+  # queries external engines. Only portal-rs is multi-homed onto it.
+  web_net:

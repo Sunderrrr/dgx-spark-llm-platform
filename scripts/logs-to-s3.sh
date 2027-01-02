@@ -21,7 +21,7 @@ trap 'rm -rf "$TMP"' EXIT
 S3="s3cmd -c $S3CFG"
 
 echo "· container logs"
-for c in portal-rs litellm litellm-postgres traefik; do
+for c in dgx-portal-rs dgx-litellm dgx-litellm-postgres traefik; do
   docker logs "$c" > "$TMP/$c.log" 2>&1 || true
 done
 

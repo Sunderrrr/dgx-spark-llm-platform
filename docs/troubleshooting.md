@@ -110,7 +110,7 @@ Act there before touching the context.
   hardcodes. Compose's `priority:` on networks did *not* fix this when tried.
 - **Adding a network to `portal-rs` is never free.** After any such change,
   check from inside the container that the runner still answers:
-  `docker exec portal-rs curl -s -o /dev/null -w '%{http_code}' http://172.19.0.1:8001/status`
+  `docker exec dgx-portal-rs curl -s -o /dev/null -w '%{http_code}' http://172.19.0.1:8001/status`
   (401 = reachable, 000 = you broke the route).
 - LiteLLM listens on **4001**, not the upstream default 4000 — the code fallback
   does not answer here (`LITELLM_URL=http://litellm:4001`).

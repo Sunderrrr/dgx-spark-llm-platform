@@ -31,17 +31,23 @@ flowchart LR
 > **The backend is `portal-rs/` (Rust).** It serves every route and job; the
 > Flask backend it replaced was removed on 2026-10-17. See [Repository layout](#repository-layout).
 
+Compose ships in two layers: `compose.minimal.yaml` runs the portal, the API
+gateway and the database; `compose.yaml` (the full stack) includes it and adds
+web search and the decisions service. The GPU runtime (chat engine,
+`vllm-runner`, ComfyUI, on-demand media sidecars) stays host-managed. Edge
+integration is documented in [traefik](traefik.md).
+
 ### Components
 
 | Component | Role | Port | Runs as |
 |---|---|---|---|
 | **litellm** | OpenAI-compatible gateway: per-user keys, budgets, token accounting | `4001` | Docker container |
-| **litellm-postgres** | LiteLLM database (keys, spend logs) | `5432` (internal) | Docker container |
+| **postgres** (container `dgx-litellm-postgres`) | LiteLLM database (keys, spend logs) | `5432` (internal) | Docker container |
 | **dgx-portal-frontend** | The UI (Next.js + Astryx): login, home, playground, media pages, support, find-a-model, leaderboard, admin, users (keys and memory live in the Settings dialog) | `5000` | Docker container (non-root) |
 | **portal-rs** | Backend (Rust): LDAP/OIDC auth, sessions, JSON API, business logic, jobs | `5100` (loopback only) | Docker container (non-root) |
 | **vllm-runner** | Daemon driving **one** chat model process (start/stop/logs and engines `vllm`, `vllm-docker`, `llamacpp`, `ds4`, `exllamav3`, `edge0` (one list, shared with the console: `models::ENGINES`)) with auto-resume, plus scoped start/stop/recreate of every media sidecar | `8001` | systemd service on the host |
 | **vLLM** | OpenAI-compatible inference server (the main chat engine) | `8000` | process spawned by the runner |
-| **Decision engine** | `LiquidAI/d1-3B` behind the System One API (`d1-decisions.service`, a container): **bf16** weights from the models directory, serving `/v1/systemone` and nothing else. It is no longer spawned by the runner and never replaces the chat model | `8002`, docker bridge only | Docker container (`d1-decisions.service`, `decisions-d1/`) |
+| **Decision engine** | `LiquidAI/d1-3B` behind the System One API (`d1-decisions` Compose service in the full stack, container `dgx-d1-decisions`): **bf16** weights from the models directory, serving `/v1/systemone` and nothing else. It is no longer spawned by the runner and never replaces the chat model | `8002`, docker bridge only | Docker container (Compose, `decisions-d1/`) |
 | **OCR container** | vLLM serving an OCR-capable VLM (baidu/Unlimited-OCR by default, chandra-ocr-2 also supported), swappable via an admin catalog | internal only | Docker container, own network + GPU slice |
 | **ComfyUI** | Video generation graph engine (MiniMax H3 in **NVFP4** — the Blackwell-native 4-bit format the GB10 supports. Measured on disk: 11.7 GiB ≈ 12.5 GB per UNET, two UNET variants) | `8188`, host-restricted | systemd service on the host |
 | **Image container** | Text-to-image (diffusers). FLUX.2 Klein 4B by default; steps/guidance come from the per-model `image_configs` row (4 steps, guidance 1.0), passed by `image-recreate.sh` | internal only | Docker container, own network + GPU slice |
@@ -51,8 +57,8 @@ flowchart LR
 
 > Only one **chat** model runs on the GPU at a time (launching another replaces the
 > current one). The decision engine is the one exception to "one model": a small,
-> always-warm container (5.9 GiB of bf16 weights) on its own port, started by its
-> own systemd unit — it never replaces the chat model. The media sidecars are
+> always-warm container (5.9 GiB of bf16 weights) on its own port, started by the
+> full Compose stack — it never replaces the chat model. The media sidecars are
 > **on-demand**: they start at first use (or from Admin), are absent from memory
 > when idle, and carry no container `--memory` limit (on unified memory that would
 > also cap GPU memory). On a single 128 GB unified-memory box the budget is
@@ -72,7 +78,10 @@ used to sit behind it was removed on 2026-10-17.
 .
 ├── install.sh                 # one-shot host bootstrap (packages + systemd + .env)
 ├── setup.sh                   # generates .env with random secrets
-├── docker-compose.yml         # postgres + litellm + portal-rs + frontend + search sidecars
+├── compose.yaml               # full stack (includes compose.minimal.yaml + search + decisions)
+├── compose.minimal.yaml       # minimal stack: postgres + litellm + portal-rs + frontend
+├── images.yaml                # canonical image catalogue
+├── Makefile                   # up / up-minimal / stop / logs / smoke / doctor
 ├── .env.example               # placeholders (no real secrets)
 ├── README.md · SECURITY.md
 ├── litellm/config.yaml        # proxy, router and callback settings (the model
@@ -84,6 +93,7 @@ used to sit behind it was removed on 2026-10-17.
 ├── needrestart/               # needrestart policy (keeps vllm-runner out of its restarts)
 ├── ocr/ · voice/ · voice-qwen/ · asr/ · image-gen/   # sidecar images and host wrappers
 ├── searxng/settings.yml.example  # web-search config template (setup.sh writes the real one)
+├── deploy/traefik/            # sanitized platform route fragment + README
 └── systemd/                   # host units (runner, firewalls, ComfyUI, recreate scripts)
 ```
 

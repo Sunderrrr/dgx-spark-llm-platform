@@ -18,7 +18,7 @@ import unittest
 from unittest import mock
 
 # The module lives in litellm/, next to the proxy config: it is mounted into
-# the proxy as `dgx_inflight` — see docker-compose.yml.
+# the proxy as `dgx_inflight` — see compose.yaml.
 import litellm_inflight
 
 

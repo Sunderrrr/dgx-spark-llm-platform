@@ -77,7 +77,7 @@ while the LiteLLM headers above survive a routing sync.
 - **Known open items** (§3.3), starting with the third-party edge agent above.
 - **Host services accepted, not vulnerabilities**: the portal hostname is
   Cloudflare-proxied, while the API hostname is served directly by Traefik with
-  TLS at the edge (see [api](api.md)). A few host
+  TLS at the edge (see [api](api.md) and [traefik](traefik.md)). A few host
   services are **deliberately** exposed on `0.0.0.0` with no firewall DROP and
   are used by the operator. The specifics are operator-private and live in a
   machine-local, git-ignored note — do not copy that inventory into any public

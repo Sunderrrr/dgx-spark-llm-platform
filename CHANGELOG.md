@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+- **Images portail allégées et publication Docker Hub (02/01/2027)** : le
+  binaire Rust est désormais strippé et copié sans duplication (`dgx-portal-rs`
+  188 → 139 Mo) ; l'image frontend utilise un runtime Debian minimal avec Node
+  strippé, sans npm ni en-têtes (`dgx-portal-frontend` 324 → 270 Mo). Ajout du
+  workflow `publish-images.yml` (tag `v*`, runner arm64 natif, tags `vX.Y.Z`,
+  `X.Y.Z`, `sha-<court>`, `latest`, SBOM/provenance, skip propre si les secrets
+  Docker Hub manquent), de `compose.release.yaml` (images épinglées, sans build)
+  et des docs `release`/`upgrade`. Le manifeste `images.yaml` reste la source
+  unique des noms.
+
 - **Socle Compose normalisé (02/01/2027)** : `compose.yaml` (full : portail + API
   + recherche web + décisions) et `compose.minimal.yaml` (portail + API) ; le
   projet reste épinglé `ai-platform` ; services/DNS inchangés, conteneurs et

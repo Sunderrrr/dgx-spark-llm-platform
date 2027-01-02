@@ -288,12 +288,13 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # The two images the deploy builds on the box (compose: portal-rs and
+  # The two portal images the deploy builds on the box (compose: portal-rs and
   # dgx-portal-frontend). Until 2026-10-24 CI never ran a `docker build`: a
   # Dockerfile or a `next build` break reached production untested — the
   # frontend build bakes the BACKEND_URL rewrite at build time, exactly the
   # kind of step that rots silently. Build ONLY, never push: the box stays the
-  # builder of record (install.sh), CI proves the recipe still works.
+  # builder of record (install.sh), CI proves the recipe still works. The
+  # arm64 publication is a separate tag-triggered workflow (publish-images.yml).
   # Known boundary: runners are amd64, the Spark is aarch64 — this validates
   # the recipe and the build inputs, not the arm compilation. The arm build
   # happens at deploy, as before.
@@ -304,7 +305,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Build the portal-rs image
-        run: docker build -f Dockerfile.portal-rs -t ci-portal-rs .
+        run: docker build -f Dockerfile.portal-rs -t dgx-portal-rs:ci .
       - name: Build the frontend image
         working-directory: dgx-portal-frontend
         # Same value as compose's default: next.config.ts bakes it into the
@@ -314,7 +315,7 @@ jobs:
         # the secret hooks refuse any diff repeating it literally.
         run: |
           PORT="${PORTAL_RUST_PORT:-5100}"
-          docker build -f Dockerfile --build-arg BACKEND_URL="http://portal-rs:${PORT}" -t ci-frontend .
+          docker build -f Dockerfile --build-arg BACKEND_URL="http://portal-rs:${PORT}" -t dgx-portal-frontend:ci .
 
   # The repo's own rules, beyond tests: static analysis of Python and shell,
   # English-only code, no monolith, valid compose file, sudoers rules, and the
@@ -401,7 +402,7 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
           printf '%s\n' "${unpinned:-✓ every base image is pinned by digest}"
-      - name: Compose file parses
+      - name: Compose files parse (minimal, full, release override)
         env:
           DGX_WEB: https://dgx.example.org
           DGX_API: https://api.example.org
@@ -409,7 +410,13 @@ jobs:
           LITELLM_MASTER_KEY: ci-placeholder
           RUNNER_TOKEN: ci-placeholder
           SEARXNG_SECRET: ci-placeholder
-        run: docker compose config -q
+          DGX_IMAGE_NAMESPACE: ci
+          DGX_IMAGE_TAG: v0.0.0
+        run: |
+          docker compose -f compose.minimal.yaml config -q
+          docker compose -f compose.yaml config -q
+          docker compose -f compose.yaml -f compose.release.yaml config -q
+          docker compose -f compose.minimal.yaml -f compose.release.yaml config -q
 
   # Dependency watch, two layers with opposite contracts.
   #

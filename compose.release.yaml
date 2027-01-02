@@ -1,0 +1,24 @@
+# Release override: run published portal images instead of building them.
+#
+#   export DGX_IMAGE_NAMESPACE=<dockerhub-account>   # or put it in .env
+#   export DGX_IMAGE_TAG=v1.0.0
+#   docker compose -f compose.yaml -f compose.release.yaml pull --ignore-buildable
+#   docker compose -f compose.yaml -f compose.release.yaml up -d --wait
+#
+# Works with the minimal stack too:
+#   docker compose -f compose.minimal.yaml -f compose.release.yaml pull --ignore-buildable
+#   docker compose -f compose.minimal.yaml -f compose.release.yaml up -d --wait
+#
+# Only the two portal images are published to Docker Hub for now (linux/arm64).
+# The full stack's d1-decisions service still needs its local image
+# (docker compose build d1-decisions, or a prebuilt dgx-d1-decisions tag);
+# --ignore-buildable makes `pull` skip it instead of failing. The minimal stack
+# needs no local first-party build at all. Keep -f compose.release.yaml on
+# every `up`: without it Compose uses the local build sections.
+services:
+  portal-rs:
+    image: docker.io/${DGX_IMAGE_NAMESPACE:?set DGX_IMAGE_NAMESPACE in .env (Docker Hub account)}/dgx-portal-rs:${DGX_IMAGE_TAG:?set DGX_IMAGE_TAG in .env (release tag)}
+    build: !reset null
+  dgx-portal-frontend:
+    image: docker.io/${DGX_IMAGE_NAMESPACE:?set DGX_IMAGE_NAMESPACE in .env (Docker Hub account)}/dgx-portal-frontend:${DGX_IMAGE_TAG:?set DGX_IMAGE_TAG in .env (release tag)}
+    build: !reset null

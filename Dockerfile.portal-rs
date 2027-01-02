@@ -8,15 +8,16 @@ WORKDIR /app
 ARG CARGO_BUILD_JOBS=4
 ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
 
-# Install cargo-chef for faster layer caching
-RUN cargo install cargo-chef
+# cargo-chef is pinned so two builds of the same commit resolve the same
+# recipe. `--locked` keeps its own dependency tree reproducible.
+RUN cargo install cargo-chef --version 0.1.79 --locked
 
 COPY portal-rs/Cargo.* ./portal-rs/
 WORKDIR /app/portal-rs
 
 RUN cargo chef prepare --recipe-path recipe.json
 
-RUN cargo chef cook --release --recipe-path recipe.json
+RUN cargo chef cook --release --locked --recipe-path recipe.json
 
 COPY portal-rs/src ./src
 # The schema. `sqlx::migrate!("./migrations")` embeds the files at COMPILE time, so
@@ -26,18 +27,28 @@ COPY portal-rs/migrations ./migrations
 # The ComfyUI video graphs are compiled in (include_str!, handlers/video_routes.rs).
 COPY portal-rs/workflows ./workflows
 
-RUN cargo build --release
+# `[profile.release] strip = true` in Cargo.toml removes symbols here in the
+# builder; the runtime image only ships the stripped binary.
+RUN cargo build --release --locked
 
 # Runtime stage
 FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 
-RUN apt-get update && apt-get install -y \
+# curl is the Compose healthcheck client; ca-certificates is required for the
+# portal's outbound HTTPS calls (Hugging Face, LiteLLM). No build tools, no
+# package lists, no docs.
+RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* /usr/share/doc /usr/share/man
 
-COPY --from=builder /app/portal-rs/target/release/portal /usr/local/bin/
+RUN groupadd --gid 10001 portal \
+    && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin portal \
+    && mkdir -p /app \
+    && chown portal:portal /app
 
-RUN useradd -u 10001 portal && mkdir -p /app && chown -R portal:portal /app /usr/local/bin/portal
+# COPY --chown sets ownership at copy time: a later `chown -R` would duplicate
+# the 27 MB binary in another image layer.
+COPY --from=builder --chown=10001:10001 /app/portal-rs/target/release/portal /usr/local/bin/portal
 
 USER portal
 WORKDIR /app

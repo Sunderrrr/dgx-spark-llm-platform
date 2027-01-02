@@ -42,8 +42,9 @@ checked; what ships as *behaviour* is checked where it runs.
 | `runner-rs` | The second shipped binary — the GPU supervisor. Until 2026-10-24 it had no CI at all. |
 | `frontend` | `next typegen` → `tsc` → `eslint --max-warnings 0` → i18n coverage → `node --test`. |
 | `python` | The LiteLLM callbacks are mounted **into the proxy** and run on every chat request. 17 stdlib tests + bandit (high-only blocking). |
-| `images` | Builds the two images the deploy builds. Recipe rot (a `next build`, a base image) is caught here, not at deploy. |
-| `static` | ruff, shellcheck, **actionlint**, YAML parse, English-only code, no monolith, compose parse, sudoers parse. |
+| `images` | Builds the two portal images (amd64) the deploy builds; recipe rot (a `next build`, a base image) is caught here, not at deploy. The arm64 publication is a separate tag-triggered workflow (`publish-images.yml`). |
+| `static` | ruff, shellcheck, **actionlint**, YAML parse, English-only code, no monolith, compose parse (minimal, full, release override), sudoers parse. |
+| `publish-images` (separate workflow) | Tag-triggered arm64 publication of the two portal images to Docker Hub, with provenance/SBOM; verifies `release.sh --check` and skips cleanly when the Docker Hub secrets are not configured. |
 | `dependencies` | `npm audit` (advisory) + `check-deps.py` (**blocking** on fixable CVEs, npm **and both Rust lockfiles**). |
 
 ## Decisions worth their sentence
